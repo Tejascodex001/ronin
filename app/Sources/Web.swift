@@ -1,0 +1,108 @@
+import Foundation
+
+struct Hit: Identifiable, Sendable { let id = UUID(); var title: String; var target: String; var note = ""; var isFile = false }
+
+/// Searching and reading the web directly, so it works whatever browser you use.
+enum Web {
+    static let agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+
+    static func search(_ q: String) async -> [Hit] {
+        let a = await duck(q); return a.isEmpty ? await bing(q) : a
+    }
+    static func resultsPage(_ q: String) -> URL { var c = URLComponents(string: "https://duckduckgo.com/")!; c.queryItems = [.init(name: "q", value: q)]; return c.url! }
+
+    static func duck(_ q: String) async -> [Hit] {
+        var c = URLComponents(string: "https://html.duckduckgo.com/html/")!; c.queryItems = [.init(name: "q", value: q)]
+        guard let html = try? await get(c.url!, limit: 1_500_000, seconds: 8).text else { return [] }
+        return html.components(separatedBy: "class=\"result__a\"").dropFirst().compactMap { part -> Hit? in
+            guard let m = part.groups("^[^>]*href=\"([^\"]+)\"[^>]*>([\\s\\S]*?)</a>") else { return nil }
+            var link = plain(m[1]); if link.contains("duckduckgo.com/y.js") { return nil }
+            if let u = URLComponents(string: link.hasPrefix("//") ? "https:" + link : link)?.queryItems?.first(where: { $0.name == "uddg" })?.value { link = u }
+            guard link.hasPrefix("http"), !link.contains("duckduckgo.com/y.js") else { return nil }
+            return Hit(title: plain(m[2]), target: link, note: part.groups("class=\"result__snippet\"[^>]*>([\\s\\S]*?)</a>").map { plain($0[1]) } ?? "")
+        }.prefix(8).map { $0 }
+    }
+    static func bing(_ q: String) async -> [Hit] {
+        var c = URLComponents(string: "https://www.bing.com/search")!; c.queryItems = [.init(name: "q", value: q), .init(name: "format", value: "rss")]
+        guard let xml = try? await get(c.url!, limit: 1_000_000, seconds: 8).text else { return [] }
+        return xml.components(separatedBy: "<item>").dropFirst().prefix(8).compactMap { i in
+            guard let t = i.groups("<title>([\\s\\S]*?)</title>"), let l = i.groups("<link>([\\s\\S]*?)</link>") else { return nil }
+            return Hit(title: plain(t[1]), target: plain(l[1]), note: i.groups("<description>([\\s\\S]*?)</description>").map { plain(plain($0[1])) } ?? "")
+        }
+    }
+
+    /// The readable text of a public page.
+    static func page(_ url: URL) async throws -> String {
+        let r = try await get(url, limit: 3_000_000, seconds: 15)
+        guard r.type.contains("html") || r.type.contains("text") || r.type.contains("json") || r.type.contains("xml") else { return "This link is a \(r.type) file, not a page I can read." }
+        let title = r.text.groups("<title[^>]*>([\\s\\S]*?)</title>").map { plain($0[1]) } ?? ""
+        return String((title.isEmpty ? "" : title + "\n\n") .appending(r.type.contains("html") ? text(r.text) : r.text).prefix(9000))
+    }
+    static func text(_ html: String) -> String {
+        html.replacing(regex: "<(script|style|noscript|svg|nav|header|footer|form|aside|template)\\b[\\s\\S]*?</\\1>", with: " ").replacing(regex: "<!--[\\s\\S]*?-->", with: " ")
+            .replacing(regex: "<(br|/p|/div|/li|/h[1-6]|/tr)[^>]*>", with: "\n").replacing(regex: "<[^>]+>", with: " ").entities
+            .replacing(regex: "[ \\t\\u00a0]+", with: " ").replacing(regex: " *\\n[ \\n]*", with: "\n").trimmed
+    }
+    static func plain(_ s: String) -> String { s.replacing(regex: "<!\\[CDATA\\[|\\]\\]>", with: "").replacing(regex: "<[^>]+>", with: "").entities.replacing(regex: "\\s+", with: " ").trimmed }
+
+    enum Blocked: LocalizedError { case link, inside, status(Int); var errorDescription: String? {
+        switch self { case .link: "I only open http and https links."; case .inside: "That address is inside a private network, so I won't fetch it."; case .status(let n): "The site answered with an error (\(n))." } } }
+
+    static func allowed(_ u: URL) -> Bool { ["http", "https"].contains(u.scheme?.lowercased() ?? "") && !(u.host() ?? "").isEmpty }
+    /// True when a name points at this Mac, the local network or Tailscale.
+    static func isPrivate(_ host: String) -> Bool {
+        var hints = addrinfo(); hints.ai_socktype = SOCK_STREAM; var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host.trimmingCharacters(in: ["[", "]"]), nil, &hints, &res) == 0 else { return false }
+        defer { freeaddrinfo(res) }
+        var p = res
+        while let a = p?.pointee {
+            if a.ai_family == AF_INET {
+                let v = a.ai_addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+                if inside(v) { return true }
+            } else if a.ai_family == AF_INET6 {
+                let b = a.ai_addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { withUnsafeBytes(of: $0.pointee.sin6_addr) { Array($0) } }
+                if b.dropLast().allSatisfy({ $0 == 0 }) || b[0] & 0xfe == 0xfc || (b[0] == 0xfe && b[1] & 0xc0 == 0x80) { return true }
+                if b[0..<10].allSatisfy({ $0 == 0 }), b[10] == 0xff, inside(b[12...].reduce(0) { $0 << 8 | UInt32($1) }) { return true }
+            }
+            p = a.ai_next
+        }
+        return false
+    }
+    private static func inside(_ v: UInt32) -> Bool {
+        let a = v >> 24, b = v >> 16 & 255
+        return a == 0 || a == 10 || a == 127 || a >= 224 || (a == 172 && (16...31).contains(b)) || (a == 192 && b == 168) || (a == 169 && b == 254) || (a == 100 && (64...127).contains(b))
+    }
+
+    private final class Guard: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest q: URLRequest) async -> URLRequest? {
+            guard let u = q.url, Web.allowed(u), !Web.isPrivate(u.host() ?? "") else { return nil }; return q
+        }
+    }
+    static func get(_ url: URL, limit: Int, seconds: Double) async throws -> (text: String, type: String) {
+        guard allowed(url) else { throw Blocked.link }
+        let host = url.host() ?? ""
+        if await Task.detached(operation: { isPrivate(host) }).value { throw Blocked.inside }
+        var q = URLRequest(url: url, timeoutInterval: seconds); q.setValue(agent, forHTTPHeaderField: "User-Agent"); q.setValue("en-IN,en;q=0.8", forHTTPHeaderField: "Accept-Language")
+        let s = URLSession(configuration: .ephemeral); defer { s.finishTasksAndInvalidate() }
+        let (bytes, resp) = try await s.bytes(for: q, delegate: Guard())
+        let h = resp as? HTTPURLResponse; if let c = h?.statusCode, !(200..<300).contains(c) { throw Blocked.status(c) }
+        var d = Data(); d.reserveCapacity(200_000); let end = Date() + seconds
+        for try await b in bytes { d.append(b); if d.count >= limit || (d.count & 0xffff == 0 && Date() > end) { break } }
+        return (String(decoding: d, as: UTF8.self), h?.mimeType ?? "text/html")
+    }
+}
+
+extension String {
+    var entities: String {
+        guard contains("&") else { return self }
+        var s = self
+        for (k, v) in ["&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&apos;": "'", "&rsquo;": "’", "&lsquo;": "‘", "&ldquo;": "“", "&rdquo;": "”", "&ndash;": "–", "&mdash;": "—", "&hellip;": "…"] { s = s.replacingOccurrences(of: k, with: v) }
+        if let r = try? NSRegularExpression(pattern: "&#(x?)([0-9a-fA-F]{1,6});") {
+            for m in r.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() {
+                guard let w = Range(m.range, in: s), let x = Range(m.range(at: 1), in: s), let n = Range(m.range(at: 2), in: s), let v = UInt32(s[n], radix: s[x].isEmpty ? 10 : 16), let u = UnicodeScalar(v) else { continue }
+                s.replaceSubrange(w, with: String(Character(u)))
+            }
+        }
+        return s.replacingOccurrences(of: "&amp;", with: "&")
+    }
+}

@@ -1,0 +1,188 @@
+import AppKit
+import SwiftUI
+
+/// The conversation: takes what you say, does the quick things itself and sends the rest to the brain.
+@MainActor final class Ronin: ObservableObject {
+    enum Mood: String { case idle, listening, thinking, working, speaking, asking }
+    struct Ask { var title: String, detail: String }
+
+    @Published var you = ""
+    @Published var reply = ""
+    @Published var steps: [String] = []
+    @Published var hits: [Hit] = []
+    @Published var ask: Ask?
+    @Published var draft = ""
+    @Published var open = false
+    @Published var typing = false
+    @Published private(set) var mood: Mood = .idle
+    @Published var cfg = Config.load() { didSet { if !headless { cfg.save() } } }
+    let voice: Voice, ear = Ear()
+    var onMood: ((Mood) -> Void)?, onLevel: ((Float) -> Void)?, onOpen: ((Bool) -> Void)?
+    var headless = false, agree = false
+    lazy var brain = Brain(self)
+    private var job: Task<Void, Never>?, answer: CheckedContinuation<Bool, Never>?, hide: Task<Void, Never>?, unsaid = "", hearing = false
+    private var appNames: [String] = []
+
+    init(resources: URL) {
+        voice = Voice(folder: resources.appending(path: "voice"))
+        voice.onLevel = { v in Task { @MainActor [weak self] in self?.onLevel?(v) } }
+        voice.onStart = { Task { @MainActor [weak self] in guard let self, self.mood != .asking, self.mood != .listening else { return }; self.set(.speaking) } }
+        voice.onDone = { Task { @MainActor [weak self] in self?.settle() } }
+        appNames = Mac.apps().map(\.name)
+    }
+
+    func set(_ m: Mood) { guard m != mood else { return }; mood = m; onMood?(m) }
+    func show(_ v: Bool) { hide?.cancel(); if open != v { open = v; onOpen?(v) } }
+    private func settle() {
+        guard job == nil, ask == nil, mood != .listening, !voice.busy else { return }
+        set(.idle); hide?.cancel()
+        hide = Task { try? await Task.sleep(for: .seconds(hits.isEmpty ? 14 : 40)); if !Task.isCancelled, !typing, draft.isEmpty, mood == .idle { show(false) } }
+    }
+
+    // MARK: talking to him
+    func beginListening() {
+        voice.stop(); hearing = true; show(true); typing = false; if ask == nil { you = ""; reply = ""; steps = []; hits = [] }
+        set(.listening)
+        Task {
+            do { try await ear.start(hints: ["Ronin"] + appNames) { t in Task { @MainActor [weak self] in if self?.hearing == true { self?.you = t } } }
+                if !hearing { _ = await ear.stop() }
+            } catch { hearing = false; reply = "I can't hear you yet. Allow the microphone for Ronin in System Settings, Privacy & Security."; set(.idle); settle() }
+        }
+    }
+    func endListening() {
+        guard hearing else { return }; hearing = false; set(.thinking)
+        Task { let t = await ear.stop(); if t.isEmpty { if ask != nil { set(.asking) } else { reply = "I didn't catch that."; settle() } } else { handle(t) } }
+    }
+    func cancelListening() { hearing = false; Task { _ = await ear.stop() }; set(ask == nil ? .idle : .asking) }
+    func startTyping() { show(true); typing = true }
+    func stop() { voice.stop(); job?.cancel(); job = nil; decide(false); if hearing { cancelListening() }; set(.idle) }
+    func close() { stop(); typing = false; draft = ""; show(false) }
+
+    func handle(_ raw: String) {
+        let text = raw.trimmed; guard !text.isEmpty else { return }
+        if ask != nil {   // you can answer a Yes/No card by voice too
+            if text.groups("^(yes|yeah|yep|sure|ok|okay|do it|go ahead)\\b[^a-z]*$") != nil { return decide(true) }
+            if text.groups("^(no|nope|don't|cancel|stop)\\b") != nil { return decide(false) }
+            set(.asking); return
+        }
+        job?.cancel(); voice.stop(); show(true); you = text; reply = ""; steps = []; hits = []; unsaid = ""; set(.thinking)
+        job = Task { await work(text); if !Task.isCancelled { job = nil; settle() } }
+    }
+    /// Does the whole job; also used by the headless test mode.
+    func work(_ text: String) async {
+        if let done = await quick(text) { tell(done); return }
+        guard cfg.brainOn else {
+            tell("My brain is switched off while the DGX is being rebuilt. I can still open apps and sites, search the web, find files, set reminders, take notes, and control sound."); return
+        }
+        do {
+            try await brain.answer(text, cfg) { [weak self] c in self?.stream(c) }
+            flush(); if reply.trimmed.isEmpty { tell("Done.") }
+        } catch is CancellationError {} catch {
+            if Task.isCancelled { return }
+            unsaid = ""; tell((error as? URLError) != nil ? "I can't reach DeepSeek on the DGX right now." : error.localizedDescription)
+        }
+    }
+    private func tell(_ s: String) { reply = s; if cfg.speak && !headless { voice.say(s, cfg) } }
+    /// Speaks sentence by sentence, so he starts before the whole answer has arrived.
+    private func stream(_ c: String) {
+        if !(reply.isEmpty && c.trimmed.isEmpty) { reply += c }; unsaid += c
+        while let r = unsaid.range(of: "[.!?…][\"”']?\\s+|\\n+", options: .regularExpression) {
+            let s = String(unsaid[..<r.upperBound]); unsaid.removeSubrange(..<r.upperBound); if cfg.speak && !headless { voice.say(s, cfg) }
+        }
+    }
+    private func flush() { reply = reply.trimmed; if cfg.speak && !headless { voice.say(unsaid, cfg) }; unsaid = "" }
+
+    // MARK: used by the tools
+    func step(_ s: String) { steps.append(s); set(.working); if headless { print("  step:", s) } }
+    func confirm(_ title: String, _ detail: String) async -> Bool {
+        if headless { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree ? "-> yes" : "-> refused in test mode"); return agree }
+        if Task.isCancelled { return false }
+        ask = Ask(title: title, detail: detail); show(true); set(.asking); if cfg.speak { voice.say(title, cfg) }
+        let ok = await withCheckedContinuation { answer = $0 }
+        set(job == nil ? .idle : .thinking); return ok
+    }
+    func decide(_ yes: Bool) { ask = nil; answer?.resume(returning: yes); answer = nil }
+    func media(_ a: String) -> String {
+        let c: [String: Int32] = ["play": 0, "pause": 1, "next": 4, "previous": 5]; guard let v = c[a.lowercased()] else { return "I can play, pause, or skip." }
+        step(a.capitalized); return Mac.media(v) ? ["play": "Playing.", "pause": "Paused.", "next": "Next one.", "previous": "Going back."][a.lowercased()]! : "Nothing answered the music controls."
+    }
+    func timer(_ minutes: Double, _ label: String) -> String {
+        let n = minutes < 1 ? "\(Int(minutes * 60)) seconds" : minutes == 1 ? "1 minute" : "\(minutes.formatted(.number.precision(.fractionLength(0...1)))) minutes"
+        step("Timer: \(n)")
+        Task { try? await Task.sleep(for: .seconds(minutes * 60)); show(true); if !headless { NSSound(named: "Glass")?.play() }; let s = label.isEmpty ? "Your \(n) are up." : "Time's up: \(label)."; if job == nil { you = "Timer"; steps = []; hits = []; tell(s) } else if cfg.speak { voice.say(s, cfg) }; if headless { print("  timer:", s) } }
+        return "Timer set for \(n)."
+    }
+    func pick(_ h: Hit) {
+        if !h.isFile { if let u = URL(string: h.target) { _ = Mac.openURL(u) }; return }
+        let u = URL(filePath: h.target); if Mac.isSafe(u) { _ = Mac.openFile(u) } else { NSWorkspace.shared.activateFileViewerSelecting([u]) }
+    }
+
+    // MARK: quick commands: instant, and they work with no brain at all
+    private func quick(_ raw: String) async -> String? {
+        let t = raw.replacing(regex: "^(hey |ok |okay )?ronin[,. ]+", with: "").replacing(regex: "^(please|can you|could you|will you) ", with: "").replacing(regex: "[.!?]+$| please[.!?]*$", with: "").trimmed
+        // "open Hum and set the volume to 30": every part must be a quick command, otherwise the brain takes all of it.
+        let parts = t.replacing(regex: ",? (?:and then|then|and) ", with: "\u{1}").split(separator: "\u{1}").map(String.init)
+        guard parts.count > 1, parts.count < 5, parts.allSatisfy({ simple($0) }) else { return await one(t) }
+        var said: [String] = []; for p in parts { if let r = await one(p) { said.append(r) } }
+        return said.joined(separator: " ")
+    }
+    private func simple(_ t: String) -> Bool {
+        if !cfg.brainOn, t.groups("^(?:search|google|look up)\\b .+$") != nil { return true }
+        if let g = t.groups("^(?:open|launch|start) (.+)$") { return Mac.app(g[1]) != nil || Mac.site(g[1]) != nil }
+        return t.groups("^(?:(?:set |turn |put )?(?:the )?(?:volume|sound)\\b.*\\d+|(?:turn |the |volume )*(?:volume )?(?:up|down)|mute|unmute|play|pause|next(?: song| track)?|previous(?: song| track)?)$") != nil
+    }
+    private func one(_ t: String) async -> String? {
+        if t.groups("^(stop|quiet|shut up|be quiet|never ?mind)$") != nil { return "" }
+        if let g = t.groups("^(?:set |start )?(?:a |an )?(?:timer (?:for|of) )?(\\d+(?:\\.\\d+)?|an?) ?-?(second|minute|min|hour)s?(?: timer)?(?: for (.+))?$"), t.groups("timer") != nil {
+            let n = Double(g[1]) ?? 1; return timer(g[2].hasPrefix("s") ? n / 60 : g[2].hasPrefix("h") ? n * 60 : n, g[3])
+        }
+        if t.groups("^(what(?:'s| is) the time|what time is it|time)$") != nil { let f = DateFormatter(); f.dateFormat = "h:mm a"; return "It's \(f.string(from: Date()))." }
+        if t.groups("^(what(?:'s| is) (?:the date|today's date)|what day is it(?: today)?)$") != nil { let f = DateFormatter(); f.dateFormat = "EEEE, d MMMM"; return "It's \(f.string(from: Date()))." }
+        if let g = t.groups("^(?:open|launch|start) (.+)$") {
+            let named = g[1].groups(" app$") != nil
+            if let a = Mac.app(g[1]) { step("Opening \(a.name)"); return await Mac.openApp(a.name) }
+            if !named, let u = Mac.site(g[1]) { step("Opening \(u.host() ?? "")"); return Mac.openURL(u) }
+            if cfg.brainOn { return nil }
+            let w = g[1].replacing(regex: "^(the|my) | (file|document|folder)$", with: ""); step("Finding \(w)"); hits = await Mac.findFiles(w)
+            return hits.isEmpty ? "I can't find an app, site or file called \(w)." : "No app by that name, but these files match. Pick one."
+        }
+        if let g = t.groups("^(?:quit|close) (.+)$"), let a = Mac.app(g[1]) { step("Closing \(a.name)"); return Mac.quitApp(a.name) }
+        if let g = t.groups("^(?:set |turn |put )?(?:the )?(?:volume|sound)(?: up| down)?(?: to| at)? (\\d{1,3}) ?(?:%|percent)?$") { step("Volume \(g[1])"); return await Mac.volume(Int(g[1]) ?? 50) }
+        if let g = t.groups("^(?:turn (?:the )?(?:volume|sound) (up|down)|(?:turn |volume )(up|down)(?: the (?:volume|sound))?|(louder|quieter))$") {
+            let up = ["up", "louder"].contains((g[1] + g[2] + g[3]).lowercased()), now = await Mac.volumeNow(); step(up ? "Louder" : "Quieter"); return await Mac.volume(now + (up ? 15 : -15))
+        }
+        if t.groups("^mute(?: the)?(?: sound| volume)?$") != nil { step("Muting"); return await Mac.mute(true) }
+        if t.groups("^unmute(?: the)?(?: sound| volume)?$") != nil { step("Unmuting"); return await Mac.mute(false) }
+        if t.groups("^(?:play|resume)(?: (?:the )?(?:music|song))?$") != nil { return media("play") }
+        if t.groups("^pause(?: (?:the )?(?:music|song))?$") != nil { return media("pause") }
+        if t.groups("^(?:next|skip)(?: (?:the |this )?(?:song|track))?$") != nil { return media("next") }
+        if t.groups("^previous(?: (?:song|track))?$") != nil { return media("previous") }
+        if let g = t.groups("^(?:search|google|look up)(?: the web| online| google)?(?: for)? (.+?)( (?:in|on) (?:my |the )?browser)?$") {
+            if !g[2].isEmpty { step("Searching in your browser"); return Mac.openURL(Web.resultsPage(g[1])) }
+            if cfg.brainOn { return nil }   // the brain searches, reads and answers
+            step("Searching: \(g[1])"); hits = await Web.search(g[1])
+            guard let h = hits.first else { return "The search came back empty." }
+            return "Here's what I found. The top result is \(h.title.components(separatedBy: " | ")[0].components(separatedBy: " - ")[0])."
+        }
+        if let g = t.groups("^(?:find|where is|where's|locate) (?:the |my |a )?(?:(?:file|files|document|folder)s? (?:called |named |about )?)?(.+?)(?: files?| documents?| folder)?$"), !cfg.brainOn || t.groups("\\b(file|files|document|folder|pdf)\\b") != nil {
+            step("Finding files: \(g[1])"); hits = await Mac.findFiles(g[1]); return hits.isEmpty ? "I found no file for \(g[1])." : hits.count == 1 ? "Found one: \(hits[0].title)." : "Found \(hits.count). The newest is \(hits[0].title)."
+        }
+        if let g = t.groups("^(?:take a |make a |add a )?note(?: that| down)?[:,]? (.+)$") { step("Writing a note"); return Mac.note(g[1]) }
+        if let g = t.groups("^remember(?: that)? (.+)$") { step("Remembering"); return Mac.append("- " + g[1], to: Config.memory) ? "I'll remember that." : "I couldn't save that." }
+        if let g = t.groups("^remind me (?:to |about )?(.+)$") {
+            var what = g[1], when: Date?
+            if let d = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue), let m = d.firstMatch(in: what, range: NSRange(what.startIndex..., in: what)), let r = Range(m.range, in: what) { when = m.date; what.removeSubrange(r) }
+            if when == nil, what.groups("\\bin (\\d+|a|an|half) (min|hour|day)") != nil || cfg.brainOn {
+                if let m = what.groups("^(.*?) ?\\bin (\\d+|an?) (minute|min|hour|day)s?\\b(.*)$") { let n = Double(m[2]) ?? 1; when = Date() + n * (m[3].hasPrefix("m") ? 60 : m[3].hasPrefix("h") ? 3600 : 86400); what = m[1] + m[4] } else { return nil }
+            }
+            what = what.replacing(regex: "\\s+", with: " ").replacing(regex: "^(to |at |on )+| (to|at|on|by)$", with: "").trimmed
+            step("Adding a reminder"); return await Mac.remind(what, at: when)
+        }
+        if let g = t.groups("^what(?:'s| is| do i have)(?: there)? (?:on )?(?:my )?(?:calendar|schedule)(?: for)? ?(today|tomorrow)?$") ?? t.groups("^what do i have (today|tomorrow)$") {
+            step("Checking your calendar"); let day = g[1].lowercased() == "tomorrow" ? 1 : 0, start = Calendar.current.date(byAdding: .day, value: day, to: Calendar.current.startOfDay(for: Date()))!
+            guard let e = await Mac.events(from: start, days: 1) else { return "I don't have permission for your calendar yet. Allow it in System Settings, Privacy." }
+            let d = day == 1 ? "tomorrow" : "today"; return e.isEmpty ? "Nothing on your calendar \(d)." : "\(e.count) thing\(e.count == 1 ? "" : "s") \(d). " + e.prefix(6).joined(separator: ". ") + "."
+        }
+        return nil
+    }
+}

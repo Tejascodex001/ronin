@@ -1,0 +1,165 @@
+import AppKit
+import EventKit
+
+/// The things Ronin can do on the Mac. Each one returns a plain sentence.
+enum Mac {
+    // MARK: apps
+    static func apps() -> [(name: String, url: URL)] {
+        let home = NSHomeDirectory()
+        var out: [(String, URL)] = [("Finder", URL(filePath: "/System/Library/CoreServices/Finder.app"))]
+        for d in ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", home + "/Applications"] {
+            for f in (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [] where f.hasSuffix(".app") { out.append((String(f.dropLast(4)), URL(filePath: d + "/" + f))) }
+        }
+        return out
+    }
+    static func key(_ s: String) -> String { String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }) }
+    static func app(_ name: String) -> (name: String, url: URL)? {
+        let k = key(name.replacing(regex: "^(the|my) | app(lication)?$", with: "")); guard k.count > 1 else { return nil }
+        let nick = ["vscode": "visualstudiocode", "code": "visualstudiocode", "chrome": "googlechrome", "word": "microsoftword", "excel": "microsoftexcel", "settings": "systemsettings", "calender": "calendar"]
+        let all = apps(), want = [k, nick[k]].compactMap { $0 }
+        for w in want { if let a = all.first(where: { key($0.name) == w }) { return a } }
+        if k.count > 2, let a = all.filter({ key($0.name).hasPrefix(k) }).min(by: { $0.name.count < $1.name.count }) { return a }
+        // Speech can be a letter or two off ("Arda" for "Ardia").
+        let near = all.map { ($0, distance(key($0.name), k)) }.min { $0.1 < $1.1 }
+        if k.count > 3, let n = near, n.1 <= max(1, k.count / 5) { return n.0 }
+        return nil
+    }
+    static func distance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b); var r = Array(0...b.count)
+        for i in 0..<a.count { var last = r[0]; r[0] = i + 1; for j in 0..<b.count { let t = r[j + 1]; r[j + 1] = min(t + 1, r[j] + 1, last + (a[i] == b[j] ? 0 : 1)); last = t } }
+        return r[b.count]
+    }
+    static func openApp(_ name: String) async -> String {
+        guard let a = app(name) else { return "I can't find an app called \(name)." }
+        let c = NSWorkspace.OpenConfiguration(); c.activates = true
+        do { _ = try await NSWorkspace.shared.openApplication(at: a.url, configuration: c); return "Opening \(a.name)." } catch { return "\(a.name) didn't open: \(error.localizedDescription)" }
+    }
+    static func quitApp(_ name: String) -> String {
+        guard let a = app(name), let r = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.standardizedFileURL == a.url.standardizedFileURL }) else { return "\(name) isn't running." }
+        return r.terminate() ? "Closing \(a.name)." : "\(a.name) refused to close."
+    }
+
+    // MARK: web and files
+    static let sites = ["youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "github": "https://github.com", "google": "https://www.google.com", "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai", "instagram": "https://www.instagram.com", "reddit": "https://www.reddit.com", "linkedin": "https://www.linkedin.com", "netflix": "https://www.netflix.com", "twitter": "https://x.com", "x": "https://x.com", "whatsapp": "https://web.whatsapp.com", "spotify": "https://open.spotify.com", "googlecalendar": "https://calendar.google.com", "googledrive": "https://drive.google.com", "amazon": "https://www.amazon.in", "wikipedia": "https://en.wikipedia.org"]
+    static func site(_ s: String) -> URL? {
+        if let u = sites[key(s)] { return URL(string: u) }
+        let t = s.lowercased().replacingOccurrences(of: " dot ", with: ".").trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
+        guard t.groups("^(https?://)?([a-z0-9-]+\\.)+[a-z]{2,}(:\\d+)?(/\\S*)?$") != nil else { return nil }
+        return URL(string: t.hasPrefix("http") ? t : "https://" + t)
+    }
+    /// Always uses the default browser, whichever that is.
+    static func openURL(_ u: URL) -> String {
+        guard Web.allowed(u) else { return "I only open http and https links." }
+        return NSWorkspace.shared.open(u) ? "Opening \(u.host() ?? "the page")." : "The browser didn't open it."
+    }
+
+    static let secretName = "credential|secret|password|passwd|\\.env|\\.pem|\\.key|\\.p12|\\.keychain|id_rsa|id_ed25519|/\\.ssh|/\\.aws|/\\.gnupg|token"
+    /// Hidden files, app bundles and Library folders can change how the Mac starts or behaves, and only the home folder is his to change.
+    static func mayChange(_ u: URL) -> Bool { let p = u.resolvingSymlinksInPath().path; return p.hasPrefix(NSHomeDirectory() + "/") && !hiddenFromModel(p) && !p.dropFirst(NSHomeDirectory().count).contains("/.") && !p.contains(".app/") && !p.hasPrefix(NSHomeDirectory() + "/Library/") }
+    static func hiddenFromModel(_ path: String) -> Bool { path.groups(secretName) != nil }
+    static func findFiles(_ words: String) async -> [Hit] {
+        let terms = words.components(separatedBy: CharacterSet(charactersIn: "'\"*\\()&|=<> ")).filter { !$0.isEmpty }; guard !terms.isEmpty else { return [] }
+        let home = NSHomeDirectory()
+        func look(_ q: [String]) async -> [String] {
+            (await run("/usr/bin/mdfind", ["-onlyin", home] + q, timeout: 8, cap: 2_000_000)).out.split(separator: "\n").map(String.init)
+                .filter { $0.hasPrefix("/") && !$0.contains("/Library/") && !$0.contains("/node_modules/") && !$0.contains("/.") && !$0.contains(".app/") && !hiddenFromModel($0) }
+        }
+        var found = await look([terms.map { "kMDItemFSName == '*\($0)*'cd" }.joined(separator: " && ")])
+        if found.isEmpty { found = await look([terms.map { "kMDItemTextContent == '\($0)*'cd" }.joined(separator: " && ")]) }
+        let dated = found.prefix(3000).map { ($0, (try? URL(filePath: $0).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
+        let f = DateFormatter(); f.dateFormat = "d MMM yyyy"
+        return dated.sorted { $0.1 > $1.1 }.prefix(8).map { Hit(title: ($0.0 as NSString).lastPathComponent, target: $0.0, note: "\((($0.0 as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath) · \(f.string(from: $0.1))", isFile: true) }
+    }
+    static let safe: Set<String> = ["pdf", "txt", "md", "rtf", "doc", "docx", "xls", "xlsx", "csv", "ppt", "pptx", "key", "pages", "numbers", "png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "mp3", "m4a", "wav", "flac", "mp4", "mov", "mkv", "epub", "json"]
+    static func path(_ p: String) -> URL { URL(filePath: (p as NSString).expandingTildeInPath).standardizedFileURL.resolvingSymlinksInPath() }
+    /// Documents, media and plain folders open straight away. Anything that could run code asks first.
+    static func isSafe(_ u: URL) -> Bool {
+        var dir: ObjCBool = false; guard FileManager.default.fileExists(atPath: u.path, isDirectory: &dir) else { return false }
+        return safe.contains(u.pathExtension.lowercased()) || (dir.boolValue && !NSWorkspace.shared.isFilePackage(atPath: u.path))
+    }
+    static func openFile(_ u: URL) -> String {
+        guard FileManager.default.fileExists(atPath: u.path) else { return "That file isn't there." }
+        return NSWorkspace.shared.open(u) ? "Opening \(u.lastPathComponent)." : "\(u.lastPathComponent) didn't open."
+    }
+
+    // MARK: the page you're looking at
+    static func browserScript(_ id: String) -> String {
+        id == "com.apple.Safari"
+            ? "tell application id \"\(id)\"\nset t to current tab of front window\nset r to (URL of t) & linefeed & (name of t)\ntry\nset r to r & linefeed & (do JavaScript \"document.body.innerText.slice(0,9000)\" in t)\nend try\nreturn r\nend tell"
+            : "tell application id \"\(id)\"\nset t to active tab of front window\nset r to (URL of t) & linefeed & (title of t)\ntry\nset r to r & linefeed & (execute t javascript \"document.body.innerText.slice(0,9000)\")\nend try\nreturn r\nend tell"
+    }
+    /// The browser in use: the front one, else the default one, else any that is running.
+    static func browser() -> String? {
+        let probe = URL(string: "https://example.com")!
+        let browsers = Set(NSWorkspace.shared.urlsForApplications(toOpen: probe).compactMap { Bundle(url: $0)?.bundleIdentifier })
+        let main = NSWorkspace.shared.urlForApplication(toOpen: probe).flatMap { Bundle(url: $0)?.bundleIdentifier }
+        let up = NSWorkspace.shared.runningApplications.filter { browsers.contains($0.bundleIdentifier ?? "") }
+        guard let id = (up.first { $0.isActive } ?? up.first { $0.bundleIdentifier == main } ?? up.first)?.bundleIdentifier, id.groups("^[A-Za-z0-9.-]+$") != nil else { return nil }
+        return id
+    }
+    static func currentPage() async -> (url: String, text: String)? {
+        guard let id = browser() else { return nil }
+        let r = await run("/usr/bin/osascript", ["-e", browserScript(id)], timeout: 45); guard r.code == 0 else { return nil }
+        let parts = r.out.split(separator: "\n", maxSplits: 2, omittingEmptySubsequences: false).map(String.init); guard let u = parts.first, u.hasPrefix("http") else { return nil }
+        let title = parts.count > 1 ? parts[1] : "", body = parts.count > 2 ? parts[2].trimmed : ""
+        if body.count > 40, body != "missing value" { return (u, title + "\n\n" + body) }
+        return (u, title + "\n\n" + ((try? await Web.page(URL(string: u)!)) ?? "(I can see the address and title, but not the text of this page.)"))
+    }
+
+    static func isFolder(_ u: URL) -> Bool { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: u.path, isDirectory: &d) && d.boolValue }
+    static func tabsScript(_ id: String) -> String {
+        "set d to character id 9\nset r to \"\"\ntell application id \"\(id)\"\nrepeat with w in windows\nrepeat with t in tabs of w\nset r to r & (\(id == "com.apple.Safari" ? "name" : "title") of t) & d & (URL of t) & linefeed\nend repeat\nend repeat\nend tell\nreturn r"
+    }
+    static func tabs() async -> String? {
+        guard let id = browser() else { return nil }; let r = await run("/usr/bin/osascript", ["-e", tabsScript(id)], timeout: 45)
+        return r.code == 0 ? String(r.out.trimmed.prefix(9000)) : nil
+    }
+    static func status() async -> String {
+        async let bat = run("/usr/bin/pmset", ["-g", "batt"]), mem = run("/usr/bin/memory_pressure", ["-Q"])
+        let v = try? URL(filePath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]), gb = { (n: Int64) in "\(n / 1_000_000_000) GB" }
+        let b = (await bat).out.groups("(\\d+)%; ([a-zA-Z ]+)"), m = (await mem).out.groups("free percentage: (\\d+)")
+        return "Battery \(b.map { "\($0[1])%, \($0[2])" } ?? "unknown"). Disk: \(gb(v?.volumeAvailableCapacityForImportantUsage ?? 0)) free of \(gb(Int64(v?.volumeTotalCapacity ?? 0))). Memory: \(m?[1] ?? "?")% free of \(ProcessInfo.processInfo.physicalMemory >> 30) GB."
+    }
+
+    // MARK: sound
+    static func volume(_ n: Int) async -> String { let v = max(0, min(100, n)); _ = await run("/usr/bin/osascript", ["-e", "set volume output volume \(v) without output muted"]); return "Volume \(v)." }
+    static func volumeNow() async -> Int { Int((await run("/usr/bin/osascript", ["-e", "output volume of (get volume settings)"])).out.trimmed) ?? 50 }
+    static func mute(_ on: Bool) async -> String { _ = await run("/usr/bin/osascript", ["-e", "set volume \(on ? "with" : "without") output muted"]); return on ? "Muted." : "Sound is back." }
+    /// play 0, pause 1, toggle 2, next 4, previous 5: the same commands the keyboard's media keys send, so Hum and others answer.
+    static func media(_ c: Int32) -> Bool {
+        guard let h = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW), let s = dlsym(h, "MRMediaRemoteSendCommand") else { return false }
+        typealias F = @convention(c) (Int32, CFDictionary?) -> Bool; return unsafeBitCast(s, to: F.self)(c, nil)
+    }
+
+    // MARK: calendar, reminders, notes
+    static let store = EKEventStore()
+    static func events(from: Date, days: Int) async -> [String]? {
+        guard await within(60, { try? await store.requestFullAccessToEvents() }) == true else { return nil }
+        let end = Calendar.current.date(byAdding: .day, value: max(1, min(31, days)), to: from)!
+        let f = DateFormatter(); f.dateFormat = days > 1 ? "EEE d MMM, h:mm a" : "h:mm a"
+        return store.events(matching: store.predicateForEvents(withStart: from, end: end, calendars: nil)).sorted { $0.startDate < $1.startDate }.prefix(40).map { ($0.isAllDay ? "All day" : f.string(from: $0.startDate)) + ": " + ($0.title ?? "Untitled") }
+    }
+    static func remind(_ text: String, at: Date?) async -> String {
+        guard await within(60, { try? await store.requestFullAccessToReminders() }) == true else { return "I don't have permission for Reminders yet. Allow it in System Settings, Privacy." }
+        guard let list = store.defaultCalendarForNewReminders() else { return "Reminders has no list to add to." }
+        let r = EKReminder(eventStore: store); r.title = text; r.calendar = list
+        if let at { r.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at); r.addAlarm(EKAlarm(absoluteDate: at)) }
+        do { try store.save(r, commit: true) } catch { return "I couldn't save that reminder." }
+        let f = DateFormatter(); f.dateFormat = "EEEE d MMMM 'at' h:mm a"; return "Reminder set: \(text)" + (at.map { ", " + f.string(from: $0) } ?? "") + "."
+    }
+    static func addEvent(_ title: String, _ at: Date, _ minutes: Int) async -> String {
+        guard await within(60, { try? await store.requestFullAccessToEvents() }) == true, let c = store.defaultCalendarForNewEvents else { return "I don't have permission for your calendar yet." }
+        let e = EKEvent(eventStore: store); e.title = title; e.startDate = at; e.endDate = at + Double(minutes) * 60; e.calendar = c
+        do { try store.save(e, span: .thisEvent); return "Added to your calendar." } catch { return "I couldn't save that event." }
+    }
+    static func append(_ line: String, to u: URL) -> Bool {
+        try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: u.path) { FileManager.default.createFile(atPath: u.path, contents: nil) }
+        guard let h = try? FileHandle(forWritingTo: u) else { return false }; defer { try? h.close() }
+        return (try? h.seekToEnd()) != nil && (try? h.write(contentsOf: Data((line + "\n").utf8))) != nil
+    }
+    static func note(_ t: String) -> String {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"
+        return append("- \(f.string(from: Date())) \(t.replacingOccurrences(of: "\n", with: " "))", to: URL(filePath: NSHomeDirectory() + "/Documents/Ronin/Notes.md")) ? "Noted." : "I couldn't write the note."
+    }
+}

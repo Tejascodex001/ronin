@@ -1,0 +1,17 @@
+# built apps and other people's big files (see README)
+app/build*/
+!app/build.sh
+app/vendor/lib/
+app/vendor/voice/
+app/web/
+node_modules/
+web/humanoit/
+character/
+*.glb
+shots/
+old/
+# this Mac only
+app/brain.local
+*.keychain-db
+*.pass
+.DS_Store

@@ -1,0 +1,156 @@
+import AppKit
+import EventKit
+
+/// Everything DeepSeek can call. To add a tool, add one entry to `Tools.all`: its name, what it does, what it needs, and the code.
+@MainActor struct Tool {
+    struct Need { var name: String, type: String, about: String, optional = false }
+    var name: String, about: String, needs: [Need], run: (Args, Brain) async -> String
+    init(_ n: String, _ a: String, _ needs: [Need] = [], _ run: @escaping (Args, Brain) async -> String) { name = n; about = a; self.needs = needs; self.run = run }
+    /// The description in the format DeepSeek (and any OpenAI-style model) expects.
+    var schema: [String: Any] {
+        var p: [String: Any] = [:]; for n in needs { p[n.name] = ["type": n.type, "description": n.about] }
+        return ["type": "function", "function": ["name": name, "description": about, "parameters": ["type": "object", "properties": p, "required": needs.filter { !$0.optional }.map(\.name)] as [String: Any]] as [String: Any]]
+    }
+}
+
+struct Args {
+    let raw: [String: Any]
+    init?(_ json: String) { guard let o = (try? JSONSerialization.jsonObject(with: Data((json.trimmed.isEmpty ? "{}" : json).utf8))) as? [String: Any] else { return nil }; raw = o }
+    func text(_ k: String) -> String { (raw[k] as? String ?? (raw[k] as? NSNumber)?.stringValue ?? "").trimmed }
+    func body(_ k: String) -> String { raw[k] as? String ?? "" }
+    func int(_ k: String) -> Int? { (raw[k] as? NSNumber)?.intValue ?? Int(text(k)) }
+    func date(_ k: String) -> Date? {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); let s = text(k).replacingOccurrences(of: "T", with: " ")
+        for p in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] { f.dateFormat = p; if let d = f.date(from: s) { return d } }
+        return nil
+    }
+}
+
+@MainActor enum Tools {
+    static let no = "The user said no. Do not try again."
+    static let locked = "That may hold passwords or keys, so it is off limits."
+    static let settings = "That is outside the user's own files, or a hidden or settings file, so I don't change it."
+    static func need(_ n: String, _ a: String, _ t: String = "string", optional: Bool = false) -> Tool.Need { .init(name: n, type: t, about: a, optional: optional) }
+    static func when(_ d: Date) -> String { let f = DateFormatter(); f.dateFormat = "EEEE d MMMM, h:mm a"; return f.string(from: d) }
+    static func exists(_ u: URL) -> Bool { FileManager.default.fileExists(atPath: u.path) }
+
+    static let all: [Tool] = [
+        // MARK: apps
+        Tool("open_app", "Open an app on the Mac, or bring it to the front.", [need("name", "App name")]) { a, b in b.ronin.step("Opening \(a.text("name"))"); return await Mac.openApp(a.text("name")) },
+        Tool("quit_app", "Close an app. The user is asked first.", [need("name", "App name")]) { a, b in
+            await b.ronin.confirm("Close \(a.text("name"))?", "The app will be asked to quit.") ? Mac.quitApp(a.text("name")) : no },
+        Tool("running_apps", "List the apps that are open now, front one first.") { _, b in
+            b.ronin.step("Checking open apps"); let r = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+            return (r.filter(\.isActive) + r.filter { !$0.isActive }).compactMap(\.localizedName).joined(separator: ", ") },
+        // MARK: web
+        Tool("web_search", "Search the web. Returns titles, links and snippets.", [need("query", "Search words")]) { a, b in
+            b.ronin.step("Searching: \(a.text("query"))"); let h = await Web.search(a.text("query")); b.sawOutside = true; b.trust(h.map(\.target)); b.ronin.hits = h
+            return h.isEmpty ? "No results, or the search sites did not answer." : h.enumerated().map { "\($0.offset + 1). \($0.element.title)\n\($0.element.target)\n\($0.element.note)" }.joined(separator: "\n\n") },
+        Tool("read_page", "Fetch a public web page and return its text.", [need("url", "Full link")]) { a, b in
+            guard let u = URL(string: a.text("url")), Web.allowed(u) else { return "That is not a web link." }
+            guard await b.mayOpen(u) else { return no }; b.ronin.step("Reading \(u.host() ?? "")"); b.sawOutside = true
+            do { return try await Web.page(u) } catch { return "Could not read it: \(error.localizedDescription)" } },
+        Tool("open_url", "Open a web page in the user's default browser, for them to see.", [need("url", "Full https link")]) { a, b in
+            guard let u = URL(string: a.text("url")), Web.allowed(u) else { return "That is not a web link." }
+            guard await b.mayOpen(u) else { return no }; b.ronin.step("Opening \(u.host() ?? "")"); return Mac.openURL(u) },
+        Tool("browser_page", "Read the page the user is looking at in their browser right now. Only when they refer to it.") { _, b in
+            b.ronin.step("Looking at your browser"); b.sawPrivate = true; b.sawOutside = true
+            guard let p = await Mac.currentPage() else { return "Could not read the browser. It may need permission in System Settings, Privacy & Security, Automation, or this browser may not support it." }
+            b.trust([p.url]); return p.url + "\n" + p.text },
+        Tool("browser_tabs", "List the titles and links of the tabs open in the user's browser. Only when they ask about their tabs.") { _, b in
+            b.ronin.step("Listing your tabs"); b.sawPrivate = true; b.sawOutside = true
+            guard let t = await Mac.tabs() else { return "Could not list tabs. It may need permission in System Settings, Privacy & Security, Automation, or this browser may not support it." }
+            b.trust(t.components(separatedBy: "\n").compactMap { $0.components(separatedBy: "\t").last }); return t },
+        // MARK: files
+        Tool("find_files", "Find the user's files by name, or by words inside them. Newest first.", [need("words", "Part of the name or content")]) { a, b in
+            b.ronin.step("Finding files: \(a.text("words"))"); let h = await Mac.findFiles(a.text("words")); b.sawPrivate = true; b.ronin.hits = h
+            return h.isEmpty ? "Nothing found." : h.map { "\($0.target) (\($0.note))" }.joined(separator: "\n") },
+        Tool("list_folder", "List what is in a folder.", [need("path", "Folder path, such as ~/Downloads")]) { a, b in
+            let u = Mac.path(a.text("path")); b.ronin.step("Looking in \(u.lastPathComponent)"); b.sawPrivate = true
+            guard !Mac.hiddenFromModel(u.path), let l = try? FileManager.default.contentsOfDirectory(at: u, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey], options: .skipsHiddenFiles) else { return "I can't look in that folder." }
+            func d(_ x: URL) -> Date { (try? x.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+            let s = l.filter { !Mac.hiddenFromModel($0.path) }.sorted { d($0) > d($1) }
+            return "\(s.count) items, newest first:\n" + s.prefix(80).map { $0.lastPathComponent + ($0.hasDirectoryPath ? "/" : "") }.joined(separator: "\n") },
+        Tool("open_file", "Open a file or folder.", [need("path", "Full path")]) { a, b in
+            let u = Mac.path(a.text("path")); if !Mac.isSafe(u) { guard exists(u) else { return "That file isn't there." }; guard await b.ronin.confirm("Open this file?", u.path) else { return no } }
+            b.ronin.step("Opening \(u.lastPathComponent)"); return Mac.openFile(u) },
+        Tool("read_file", "Read a text file. The user is asked first.", [need("path", "Full path")]) { a, b in
+            let u = Mac.path(a.text("path")); if Mac.hiddenFromModel(u.path) { return locked }
+            guard exists(u) else { return "That file isn't there." }
+            guard await b.ronin.confirm("Read this file? Its text goes to DeepSeek on the DGX.", u.path) else { return no }
+            b.ronin.step("Reading \(u.lastPathComponent)"); b.sawPrivate = true; b.sawOutside = true
+            guard let d = try? Data(contentsOf: u, options: .mappedIfSafe), d.count < 5_000_000, let t = String(data: d, encoding: .utf8) else { return "It is not a text file I can read." }
+            return String(t.prefix(12_000)) },
+        Tool("write_file", "Create a text file, or replace one. The user sees it and must agree. A replaced file goes to the Trash first.", [need("path", "Full path"), need("text", "The whole content")]) { a, b in
+            let u = Mac.path(a.text("path")), old = exists(u); if !Mac.mayChange(u) { return settings }
+            if old, Mac.isFolder(u) { return "That is a folder." }
+            guard await b.ronin.confirm(old ? "Replace \(u.lastPathComponent)?" : "Create \(u.lastPathComponent)?", "\(u.path)\n\n\(a.body("text"))") else { return no }
+            b.ronin.step("Writing \(u.lastPathComponent)")
+            do { try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); if old { try FileManager.default.trashItem(at: u, resultingItemURL: nil) }
+                try a.body("text").write(to: u, atomically: true, encoding: .utf8); return "Saved \(u.path)." + (old ? " The old version is in the Trash." : "") } catch { return "Could not write it: \(error.localizedDescription)" } },
+        Tool("move_file", "Move or rename a file or folder. The user must agree. Never overwrites.", [need("from", "Full path now"), need("to", "Full path after, including the name")]) { a, b in
+            let f = Mac.path(a.text("from")), t = Mac.path(a.text("to")); if !Mac.mayChange(f) || !Mac.mayChange(t) { return settings }
+            guard exists(f) else { return "That file isn't there." }; guard !exists(t) else { return "Something is already at \(t.path)." }
+            guard await b.ronin.confirm("Move \(f.lastPathComponent)?", "From \(f.path)\nTo \(t.path)") else { return no }
+            b.ronin.step("Moving \(f.lastPathComponent)"); do { try FileManager.default.createDirectory(at: t.deletingLastPathComponent(), withIntermediateDirectories: true); try FileManager.default.moveItem(at: f, to: t); return "Moved to \(t.path)." } catch { return "Could not move it: \(error.localizedDescription)" } },
+        Tool("trash_file", "Put a file or folder in the Trash. The user must agree. It can be restored from there.", [need("path", "Full path")]) { a, b in
+            let u = Mac.path(a.text("path")); guard exists(u) else { return "That file isn't there." }
+            guard Mac.mayChange(u) else { return settings }; guard u.pathComponents.count > 4 else { return "I won't trash a main folder." }
+            let n = Mac.isFolder(u) ? "\n\nA folder with \((try? FileManager.default.subpathsOfDirectory(atPath: u.path).count) ?? 0) items inside." : ""
+            guard await b.ronin.confirm("Move \(u.lastPathComponent) to the Trash?", u.path + n) else { return no }
+            b.ronin.step("Trashing \(u.lastPathComponent)"); do { try FileManager.default.trashItem(at: u, resultingItemURL: nil); return "It's in the Trash." } catch { return "Could not move it to the Trash: \(error.localizedDescription)" } },
+        // MARK: calendar, reminders, time
+        Tool("calendar_events", "Read the user's calendar.", [need("start", "First day, YYYY-MM-DD"), need("days", "Number of days, 1 to 31", "integer")]) { a, b in
+            b.ronin.step("Checking your calendar"); b.sawPrivate = true; b.sawOutside = true
+            guard let e = await Mac.events(from: Calendar.current.startOfDay(for: a.date("start") ?? Date()), days: a.int("days") ?? 1) else { return "No calendar permission yet." }
+            return e.isEmpty ? "Nothing on the calendar." : e.joined(separator: "\n") },
+        Tool("add_event", "Put an event on the user's calendar. The user must agree. Invites nobody.", [need("title", "Event name"), need("start", "YYYY-MM-DD HH:MM, local time"), need("minutes", "Length in minutes", "integer")]) { a, b in
+            guard let d = a.date("start") else { return "I need a start like 2026-12-26 10:00." }; let m = max(5, min(1440, a.int("minutes") ?? 60))
+            guard await b.ronin.confirm("Add this to your calendar?", "\(a.text("title"))\n\(when(d)), \(m) minutes") else { return no }
+            b.ronin.step("Adding to your calendar"); return await Mac.addEvent(a.text("title"), d, m) },
+        Tool("add_reminder", "Add a reminder to the Reminders app.", [need("text", "What"), need("at", "When, YYYY-MM-DD HH:MM in local time; leave out for none", optional: true)]) { a, b in
+            if !a.text("at").isEmpty, a.date("at") == nil { return "I need a time like 2026-12-26 10:00." }
+            b.ronin.step("Adding a reminder"); return await Mac.remind(a.text("text"), at: a.date("at")) },
+        Tool("set_timer", "Start a countdown. Ronin speaks when it ends.", [need("minutes", "Length in minutes, fractions allowed", "number"), need("label", "What it is for", optional: true)]) { a, b in
+            guard let m = Double(a.text("minutes")), m > 0, m <= 1440 else { return "Give me a length between 0 and 1440 minutes." }; return b.ronin.timer(m, a.text("label")) },
+        // MARK: the Mac
+        Tool("mac_status", "Battery, free disk space and memory of this Mac.") { _, b in b.ronin.step("Checking the Mac"); return await Mac.status() },
+        Tool("volume", "Set the Mac's volume.", [need("percent", "0 to 100", "integer")]) { a, b in
+            guard let n = a.int("percent") else { return "I need a number from 0 to 100." }; b.ronin.step("Volume \(n)"); return await Mac.volume(n) },
+        Tool("media", "Control whatever is playing music.", [need("action", "play, pause, next or previous")]) { a, b in b.ronin.media(a.text("action")) },
+        Tool("copy_text", "Put text on the clipboard, ready to paste.", [need("text", "The text")]) { a, b in
+            b.ronin.step("Copying"); NSPasteboard.general.clearContents(); return NSPasteboard.general.setString(a.body("text"), forType: .string) ? "Copied." : "Could not copy it." },
+        Tool("read_clipboard", "Read the text the user last copied. The user is asked first.") { _, b in
+            guard await b.ronin.confirm("Read your clipboard?", "What you last copied goes to DeepSeek on the DGX.") else { return no }
+            b.ronin.step("Reading the clipboard"); b.sawPrivate = true; b.sawOutside = true; return String((NSPasteboard.general.string(forType: .string) ?? "There is no text on the clipboard.").prefix(12_000)) },
+        // MARK: writing
+        Tool("draft_email", "Open a filled-in email draft in the user's mail app. Never sends it.", [need("to", "Address, or empty", optional: true), need("subject", "Subject"), need("body", "The message")]) { a, b in
+            var c = URLComponents(); c.scheme = "mailto"; c.path = a.text("to"); c.queryItems = [.init(name: "subject", value: a.text("subject")), .init(name: "body", value: a.body("body"))]
+            b.ronin.step("Drafting an email"); guard let u = c.url, NSWorkspace.shared.open(u) else { return "No mail app opened." }; return "The draft is open. It has not been sent." },
+        Tool("take_note", "Add a line to the user's notes file.", [need("text", "The note")]) { a, b in b.ronin.step("Writing a note"); return Mac.note(a.text("text")) },
+        Tool("remember", "Remember a lasting fact or preference about the user.", [need("fact", "One short sentence")]) { a, b in
+            if b.sawOutside { guard await b.ronin.confirm("Remember this?", a.text("fact")) else { return no } }
+            b.ronin.step("Remembering"); return Mac.append("- " + a.text("fact").replacingOccurrences(of: "\n", with: " "), to: Config.memory) ? "Remembered." : "Could not save it." },
+        // MARK: power tools
+        Tool("run_command", "Run a zsh command on the Mac, for things no other tool can do. The user sees the exact command and must agree.", [need("command", "The command")]) { a, b in
+            guard await b.ronin.confirm("Run this command?", a.body("command")) else { return no }
+            b.ronin.step("Running a command"); b.sawPrivate = true; b.sawOutside = true
+            let r = await Ronin_run("/bin/zsh", ["-c", a.body("command")], URL(filePath: NSHomeDirectory()), 60)
+            return "Exit code \(r.code)\(r.timedOut ? " (stopped after 60 seconds)" : "")\n" + r.out.prefix(10_000) },
+        Tool("code_task", "Give a coding job in a project folder to Claude Code. The user must agree. Takes minutes.", [need("folder", "Full path of the project"), need("task", "What to do")]) { a, b in
+            let u = Mac.path(a.text("folder")); guard Mac.isFolder(u), u.path != NSHomeDirectory(), u.path != "/" else { return "Give me an existing project folder." }
+            guard await b.ronin.confirm("Let Claude Code change files in \(u.lastPathComponent)?", "\(u.path)\n\n\(a.body("task"))") else { return no }
+            b.ronin.step("Claude Code is working in \(u.lastPathComponent)"); b.sawOutside = true
+            let r = await Ronin_run(NSHomeDirectory() + "/.local/bin/claude", ["-p", "--permission-mode", "acceptEdits", "--", a.body("task")], u, 1200)
+            return (r.timedOut ? "Stopped after 20 minutes. " : r.code == 0 ? "Finished. " : "It ended with an error. ") + r.out.suffix(6000) },
+    ]
+    /// `Tool` has its own `run`, so the program starter is reached by this name here.
+    static func Ronin_run(_ e: String, _ a: [String], _ d: URL, _ t: Double) async -> Ran { await run(e, a, cwd: d, timeout: t) }
+
+    static func call(_ name: String, _ json: String, _ b: Brain) async -> String {
+        guard let t = all.first(where: { $0.name == name }) else { return "There is no tool called \(name)." }
+        guard let a = Args(json) else { return "The arguments were not valid JSON. Send them again." }
+        let missing = t.needs.filter { !$0.optional && a.text($0.name).isEmpty }.map(\.name)
+        return missing.isEmpty ? await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
+    }
+}
