@@ -56,6 +56,8 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | The line to the brain breaks, or the server restarts, in the middle of a job | once | ended an hour of work; now he waits up to three minutes and goes on, `bench/providers` |
 | Each kind of brain, wrong key, no network, limit reached, half an answer | once | `bench/providers`, pretend servers |
 | Real Claude login, real DeepSeek server | ok | |
+| "Switch to Claude 2", "use DeepSeek for this", "switch model", also misheard | once | `bench/providers`, 41 ways to say it and to not mean it |
+| Programming goes to Claude, everything else stays; at its limit the next one goes on | once | `bench/providers` with a pretend Claude; the real DeepSeek's choice with `route.py` |
 | Real ChatGPT login, Gemini key, Ollama, LM Studio | no | |
 | A smaller, weaker model | no | |
 | Connected services | once | `bench/connect`, pretend service |

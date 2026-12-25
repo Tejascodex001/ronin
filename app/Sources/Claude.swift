@@ -30,12 +30,12 @@ import Foundation
 
     /// Answers one message. `earlier` is the talk so far, used only when a new session has to start.
     /// Cancelling the task cuts the answer off but keeps the session, so Claude still knows what was said and done.
-    func ask(_ text: String, earlier: String, account: T3.Account, model: String, system: String, brain: Brain, chunk: @escaping (String) -> Void) async throws {
+    func ask(_ text: String, earlier: String, account: T3.Account, model: String, effort: String = "low", system: String, brain: Brain, chunk: @escaping (String) -> Void) async throws {
         idle?.cancel()
         // The answer before this one was cut off: Claude needs a moment to put it down.
         let since = Date(); while winding, pid != nil, Date().timeIntervalSince(since) < 4 { try await Task.sleep(for: .milliseconds(15)) }
         try Task.checkCancellation()
-        let k = account.id + "|" + model + "|" + Connect.mark, fresh = k != key || pid == nil || winding; if fresh { quit(); try start(account, model, system); key = k }
+        let k = account.id + "|" + model + "|" + effort + "|" + Connect.mark, fresh = k != key || pid == nil || winding; if fresh { quit(); try start(account, model, effort, system); key = k }
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         let t = Turn(brain, "[Now: \(f.string(from: Date()))]\n" + (fresh && !earlier.isEmpty ? "[Earlier in this conversation]\n\(earlier)\n[New message]\n" : "") + text)
         turn = t; heard = Date()
@@ -82,7 +82,7 @@ import Foundation
         }
         return (r.err.trimmed.isEmpty ? nil : explain(r.err.trimmed, a.name).text, [])
     }
-    private func start(_ a: T3.Account, _ model: String, _ system: String) throws {
+    private func start(_ a: T3.Account, _ model: String, _ effort: String, _ system: String) throws {
         guard FileManager.default.isExecutableFile(atPath: Claude.exe) else { throw Trouble(text: "Claude Code isn't installed on this Mac. Get it from Anthropic, sign in there once, and try again.") }
         let room = Config.dir.appending(path: "empty"); try? FileManager.default.createDirectory(at: room, withIntermediateDirectories: true)
         let q = Process(), i = Pipe(), o = Pipe(), e = Pipe(), errs = Buffer(); errors = errs
@@ -91,7 +91,7 @@ import Foundation
         q.executableURL = URL(filePath: Claude.exe); q.currentDirectoryURL = room
         q.arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--tools", "", "--strict-mcp-config",
                        "--mcp-config", #"{"mcpServers":{"ronin":{"type":"sdk","name":"ronin"}}}"#, "--allowedTools", "mcp__ronin", "--setting-sources", "", "--no-session-persistence", "--disable-slash-commands",
-                       "--effort", "low", "--model", model, "--system-prompt-file", words.path]
+                       "--effort", effort, "--model", model, "--system-prompt-file", words.path]
         var env = cleanEnvironment(); env["ENABLE_TOOL_SEARCH"] = "false"; env["MCP_TOOL_TIMEOUT"] = "3600000"   // you may take a while to answer a Yes/No card
         if let h = a.home { env["CLAUDE_CONFIG_DIR"] = h }   // the first account must have this unset
         q.environment = env; q.standardInput = i; q.standardOutput = o; q.standardError = e

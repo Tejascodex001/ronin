@@ -95,6 +95,7 @@ struct SettingsView: View {
         wrong = Words.add(write, heard: heard.components(separatedBy: ",")) ?? ""; if wrong.isEmpty { write = ""; heard = "" }; known = Words.all
     }
     @ViewBuilder private var coding: some View {
+        Section { Picker("Coding is done by", selection: $r.cfg.coding) { Text("Ask me which Claude").tag("ask"); ForEach(Switch.doors(r.cfg), id: \.mind.id) { Text($0.title).tag($0.mind.id) }; Text("The same brain as everything else").tag("same") } } header: { Text("Fixing bugs and building things") } footer: { foot("Your first brain in the list does everything else and hands real programming over. You can always say \"switch to Claude 2\" or \"use DeepSeek for this\".") }
         Section { who("Account", $r.cfg.coder); model($r.cfg.coderModel) } header: { Text("New threads in T3 Code") } footer: { foot("Big coding jobs go to T3 Code. An existing thread keeps its own account. Ronin always asks which project and thread.") }
     }
     @ViewBuilder private var memory: some View {

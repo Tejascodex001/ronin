@@ -151,6 +151,7 @@ import SwiftUI
     /// Does the whole job; also used by the headless test mode.
     func work(_ text: String) async {
         smile?.cancel(); glad = false
+        var text = text; let (said, job) = await brain.turn(text, cfg); if Task.isCancelled { return }; if let said { Trail.add("ASKED \(text)"); Trail.add("  \(said)"); tell(said); return }; text = job
         if let s = Knowhow.teach(text) { tell(s); return }
         if let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); tell(done); return }
         guard hasBrain else {

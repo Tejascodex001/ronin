@@ -12,6 +12,14 @@ A small helper for the Mac. Press **Control+Option+Space**, say or type what you
 
 Open Settings, Brain, and click "Add a brain…". The first one in the list answers. If it can't be reached, the next one takes over, but only when nothing was done yet.
 
+**More than one brain at a time.** The first one does your everyday jobs and hands real programming to Claude. With several Claude logins Ronin asks which one, once in each talk; Settings, Coding can fix it. You can also just say it:
+
+- "switch to Claude 2", "switch model", "switch back": from now on, until this talk ends
+- "use DeepSeek for this: …", "use Claude 3 to fix the tests": only this job
+- "use Claude 2 for coding": always
+
+When a login reaches its limit in the middle of a job, the next brain goes on from there.
+
 | What you have | What to do |
 | --- | --- |
 | Claude login | Install [Claude Code](https://code.claude.com) and sign in there once. For your own use only: Anthropic [doesn't allow](https://code.claude.com/docs/en/legal-and-compliance) an app to pass a Claude login on to other people. |
@@ -64,6 +72,7 @@ What you ask, and what is in the windows and files he works with, goes to the br
 | `Ronin.swift` | The panel's logic, instant commands, questions to you |
 | `Brain.swift` | A job from question to answer, and who takes over |
 | `Providers.swift`, `BrainPage.swift` | The list of brains, and its page in Settings |
+| `Switch.swift` | Which brain does what, and "switch to…" |
 | `Wire.swift`, `Claude.swift`, `Codex.swift` | Talking to servers, Claude Code and Codex |
 | `Repair.swift`, `Keychain.swift` | Mending tool calls, keeping keys |
 | `Tools.swift` | Everything he can do |

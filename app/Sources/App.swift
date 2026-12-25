@@ -23,7 +23,7 @@ import SwiftUI
     func applicationDidFinishLaunching(_ n: Notification) {
         Config.lock(); ronin = Ronin(resources: res); Hand.pace = ronin.cfg.pointer
         #if RONIN_TEST
-        if args.contains(where: { ["--ask", "--pointer", "--say", "--hear", "--tool", "--guard", "--compose", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--job", "--pretend", "--connections"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--ask", "--pointer", "--say", "--hear", "--tool", "--guard", "--compose", "--heard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--job", "--pretend", "--connections"].contains($0) }) { Task { await headless() }; return }
         #endif
         #if RONIN_TEST
         let shown = args.contains("--demo")
@@ -175,6 +175,12 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
                 HStack(spacing: 20) { Image(nsImage: Delegate.menuMark()); Image(nsImage: Delegate.menuMark()).resizable().frame(width: 72, height: 72) }.foregroundStyle(.white) }.padding(20), 940, 340, "moods")
             await draw(AppPicture(), 1024, 1024, "app-icon")
         }
+        for (i, x) in args.enumerated() where x == "--heard" && i + 1 < args.count {
+            let l = ["DeepSeek", "Claude 1", "Claude 2 (a.b)", "Claude 3 (c.d)"].enumerated().map { i, n -> Switch.Door in var m = i == 0 ? Mind.deepseek("http://127.0.0.1:1/v1") : .claude("\(i)"); m.id = n; m.name = n; return .init(title: n, note: "", mind: m) }
+            guard let w = Switch.hear(args[i + 1], names: l.map(\.title)) else { print("NOTHING"); continue }
+            func f(_ n: String) -> String { let r = Switch.find(n, l); return r.doors.map { $0.title.components(separatedBy: " (")[0] }.joined(separator: "/") + (r.model.map { " " + $0 } ?? "") }
+            print({ switch w.kind { case .to(let n): "TO " + f(n); case .any: "ANY"; case .back: "BACK"; case .coding(let n): "CODING " + f(n) } }() + (w.once ? " ONCE" : "") + (w.job.isEmpty ? "" : " | " + w.job))
+        }
         for (i, x) in args.enumerated() where x == "--compose" && i + 2 < args.count { print(Compose.project(args[i + 2], Mac.path(args[i + 1])) == nil ? "ALONE" : "COVERED") }
         for (i, x) in args.enumerated() where x == "--guard" && i + 1 < args.count { print({ switch Guard.verdict($0) { case .run: "RUNS "; case .ask: "ASKS "; case .block: "BLOCK" } }(args[i + 1]), args[i + 1]) }
         if args.contains("--tools"), let d = try? JSONSerialization.data(withJSONObject: Tools.all.map(\.schema), options: [.prettyPrinted, .sortedKeys]) { print(String(decoding: d, as: UTF8.self)) }
@@ -206,7 +212,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         func json<T: Decodable>(_ f: String, _ t: T.Type) -> T? { value(f).flatMap { try? JSONDecoder().decode(t, from: Data(contentsOf: URL(filePath: $0))) } }
         if let k = json("--keys", [String: String].self) { Keys.fake = k }; if let c = value("--config") { ronin.cfg = Config.load(URL(filePath: c)) }
         if args.contains("--show-config"), let d = { let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]; return try? e.encode(ronin.cfg) }() { print(String(decoding: d, as: UTF8.self)) }
-        Claude.fake = value("--claude-exe"); Codex.fake = value("--codex-exe"); if let t = value("--tailscale") { Near.tailscale = [t] }
+        Claude.fake = value("--claude-exe"); if let l = value("--accounts") { T3.pretend = l.components(separatedBy: ",").map { T3.Account(id: $0, name: $0, home: nil) } }; if let c = value("--coding") { ronin.cfg.coding = c }; Codex.fake = value("--codex-exe"); if let t = value("--tailscale") { Near.tailscale = [t] }
         if let b = value("--brain") { var m = mine.first { $0.id == "deepseek" } ?? .deepseek(b); m.url = b; m.on = true; if let x = value("--model"), value("--claude") == nil { m.model = x }; ronin.cfg.minds.append(m) }
         if let l = json("--minds", [Mind].self) { ronin.cfg.minds += l }
         if let c = value("--claude") { var m = Mind.claude(c, value("--model") ?? "claude-haiku-5-5"); m.ask = mine.first { $0.kind == .claude }?.ask ?? "never"; ronin.cfg.minds.append(m) }

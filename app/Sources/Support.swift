@@ -4,7 +4,8 @@ import Foundation
 struct Config: Codable {
     /// The brains, first choice first. The next one answers when the one before it can't be reached.
     var minds = Mind.first()
-    var coder = "claudeAgent", coderModel = "claude-opus-5-6"   // for new T3 Code threads
+    var coder = "claudeAgent", coderModel = "claude-opus-5-6"   // for new T3 Code threads, and for coding here
+    var coding = "ask"       // who does the programming: "ask" me which Claude, "same" brain as everything else, or the id of one
     var listen = true        // opening him also switches the microphone on, hands-free
     var spot: [Double]? = nil   // where you dragged the icon to
     var speak = false        // most people would rather read
@@ -41,6 +42,7 @@ struct Config: Codable {
         metallic = try c.decodeIfPresent(Bool.self, forKey: .metallic) ?? z.metallic
         coder = try c.decodeIfPresent(String.self, forKey: .coder) ?? z.coder
         coderModel = try c.decodeIfPresent(String.self, forKey: .coderModel) ?? z.coderModel
+        coding = try c.decodeIfPresent(String.self, forKey: .coding) ?? z.coding
         listen = try c.decodeIfPresent(Bool.self, forKey: .listen) ?? z.listen
         spot = try c.decodeIfPresent([Double].self, forKey: .spot)
         showSteps = try c.decodeIfPresent(Bool.self, forKey: .showSteps) ?? z.showSteps

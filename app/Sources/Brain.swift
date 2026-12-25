@@ -42,8 +42,12 @@ import Foundation
     /// What the last knock on each door told: when, whether somebody was there, and whether it can see.
     private var doors: [Mind: (at: Date, up: Bool, eyes: Bool?)] = [:]
     func knockAgain() { doors = [:] }
+    /// The brain you switched to for this talk, the one for only this job, and the one you picked for coding. `mine`: the everyday brain does the coding too. See Switch.
+    var chosen: Mind?, once: Mind?, coder: Mind?, mine = false
+    /// The brain this job goes to now, and what the one before it found out.
+    var next: Mind?, handing = "", handed = false
     init(_ r: Ronin) { ronin = r }
-    func forget() { warming?.cancel(); warming = nil; quitLogins(); Servers.stop(); Tester.shared.close(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    func forget() { warming?.cancel(); warming = nil; chosen = nil; coder = nil; mine = false; quitLogins(); Servers.stop(); Tester.shared.close(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
@@ -72,8 +76,10 @@ import Foundation
         if last != .distantPast, Date().timeIntervalSince(last) > 600 { forget() }
         last = Date(); hear(text); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = ""; let out: (String) -> Void = { if !$0.trimmed.isEmpty { spoke = true }; full += $0; chunk($0) }
-        let all = cfg.minds.filter(\.on); var why: [String] = []; mind = nil
-        for (i, m) in all.enumerated() {
+        var all = cfg.minds.filter(\.on), why: [String] = [], text = text, i = -1; mind = nil; next = nil; handed = false; let plain = text
+        if let f = once ?? chosen { all = [f] + all.filter { !Switch.same($0, f) } }; once = nil
+        while i + 1 < all.count {
+            i += 1; let m = all[i]
             mind = m; who = m.who; ronin.by = m.by
             do {
                 if m.isLogin { try await login(m, text, out); history += [["role": "user", "content": text], ["role": "assistant", "content": full.trimmed]]; trim() }
@@ -82,14 +88,24 @@ import Foundation
                     sees = m.eyes ?? doors[m]?.eyes ?? Quirks.of(m).eyes ?? false; aims = m.aims; try await work(m, text, out)
                 }
                 quitLogins(but: m.kind); return
+            } catch is Switch.Handed where next != nil {
+                let n = next!, did = ronin.did.suffix(20).joined(separator: "; "); next = nil; keep(plain, "\(m.name) handed this to \(n.name)."); Trail.add("  handed over to \(n.name)"); if ronin.headless { print("  handed over to \(n.name)") }
+                // If that one can't be reached, this one does it after all.
+                all.insert(contentsOf: [n, m], at: i + 1); handed = true; acted = false
+                text = plain + "\n(The app: \(m.name) looked at this first and handed it to you, because it is programming. Do the whole job yourself with your tools, not with code_task unless it is about a project in T3 Code." + (did.isEmpty ? "" : " Steps so far: \(did).") + (handing.isEmpty ? "" : " What it found: \(handing.prefix(3000))") + ")"
             } catch {
                 if Task.isCancelled { cutOff(text, full); throw CancellationError() }
-                let next = i + 1 < all.count ? all[i + 1].name : nil
+                let after = i + 1 < all.count ? all[i + 1].name : nil
                 // Nothing was done or said yet, so the next one can simply take the question.
-                if !acted, !spoke { guard m.isLogin || Brain.down(error), next != nil || !why.isEmpty || error is URLError else { throw error }; if !m.isLogin { doors[m] = (Date(), false, nil) }; why.append(error is URLError ? "I can't reach \(m.name) right now." : error.localizedDescription); full = ""; continue }
+                if !acted, !spoke { guard m.isLogin || Brain.down(error), after != nil || !why.isEmpty || error is URLError else { throw error }; if !m.isLogin { doors[m] = (Date(), false, nil) }; why.append(error is URLError ? "I can't reach \(m.name) right now." : error.localizedDescription); full = ""; continue }
+                // The limit of a login is used up: the next one goes on from there, with the list of what was done.
+                if m.isLogin, let n = after, error.localizedDescription.groups("usage limit") != nil {
+                    let did = ronin.did.suffix(40).joined(separator: "; "); out("\n\(m.name) has reached its limit, so \(n) goes on.\n"); acted = false
+                    text = plain + "\n(The app: \(m.name) began this and was stopped by its limit. Steps so far: \(did). Look at what is there before you do anything again, then finish the job.)"; continue
+                }
                 guard m.isLogin || Brain.down(error) else { throw error }
                 if !m.isLogin { doors[m] = (Date(), false, nil) }; keep(text, "\(m.name) was lost here, before the job was finished.")
-                throw Claude.Trouble(text: (m.isLogin ? error.localizedDescription + " " : "I lost \(m.name) halfway. ") + "I didn't start over, so nothing gets done twice. Ask me again to continue\(next.map { " with \($0)" } ?? " later").")
+                throw Claude.Trouble(text: (m.isLogin ? error.localizedDescription + " " : "I lost \(m.name) halfway. ") + "I didn't start over, so nothing gets done twice. Ask me again to continue\(after.map { " with \($0)" } ?? " later").")
             }
         }
         try Task.checkCancellation(); throw Claude.Trouble(text: why.isEmpty ? Brain.none : why.joined(separator: " "))
@@ -102,7 +118,7 @@ import Foundation
         ronin.by = "\(a.name) · \(m.maker ?? "")"; who = "\(m.maker ?? ""), through \(a.name)"; sees = m.eyes ?? true; aims = m.aims
         let earlier = history.compactMap { m -> String? in guard let r = m["role"] as? String, r != "tool", let c = (m["content"] as? String)?.trimmed, !c.isEmpty else { return nil }; return (r == "user" ? "User: " : "Ronin: ") + c }.suffix(12).joined(separator: "\n")
         if m.kind == .codex { try await codex.ask(text, earlier: earlier, account: a, model: m.model, system: system(clock: false), brain: self, chunk: out) }
-        else { try await claude.ask(text, earlier: earlier, account: a, model: m.model, system: system(clock: false), brain: self, chunk: out) }
+        else { try await claude.ask(text, earlier: earlier, account: a, model: m.model, effort: coder.map { Switch.same($0, m) } == true ? "high" : m.id.hasPrefix("claude:") ? "medium" : "low", system: system(clock: false), brain: self, chunk: out) }
     }
     /// Remembers an answer that was cut off, so "go on" and "no, the other one" make sense whichever brain answers next.
     private func cutOff(_ text: String, _ partial: String) {
@@ -220,7 +236,7 @@ import Foundation
                 // The same call with the same result again and again leads nowhere.
                 did.append(.init(name: c.name, args: ok ? c.args : "", result: r)); let mark = c.name + c.args + "\n" + r; seen = seen.suffix(15) + [mark]; let n = seen.filter { $0 == mark }.count
                 if n >= 6 { stuck = true } else if n >= 3 { r += "\n(The app: you have now done exactly this \(n) times with the same result. Do something different.)" }
-                now.append(["role": "tool", "tool_call_id": c.id, "content": r])
+                now.append(["role": "tool", "tool_call_id": c.id, "content": r]); if next != nil { throw Switch.Handed() }
             }
             // Pictures are for this answer only: the next message leaves them out again.
             if let p = picture, sees { now.append(["role": "user", "content": [["type": "text", "text": "The picture you asked for:"], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + p.base64EncodedString()]]] as [[String: Any]]]); Brain.dropPictures(&now, keep: 12) }; picture = nil

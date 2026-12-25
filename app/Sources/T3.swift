@@ -11,7 +11,8 @@ enum T3 {
     private static let data = Agents.home + "/.t3/userdata/"
 
     /// The Claudes set up in T3 Code. The first one has no name of its own there.
-    static func accounts() -> [Account] { accounts("claudeAgent", "Claude 1") }
+    static func accounts() -> [Account] { pretend ?? accounts("claudeAgent", "Claude 1") }
+    nonisolated(unsafe) static var pretend: [Account]?   // the test mode puts made-up ones here
     /// The same for another program, such as "codex". Without T3 Code there is one account: the normal login of that program.
     static func accounts(_ driver: String, _ plain: String) -> [Account] {
         guard let d = FileManager.default.contents(atPath: data + "settings.json"), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let all = j["providerInstances"] as? [String: [String: Any]] else { return [Account(id: driver, name: plain, home: nil)] }
@@ -64,8 +65,11 @@ enum T3 {
         let ts: [Thread]; do { ts = try await threads(p) } catch { return error.localizedDescription }
         let ago = RelativeDateTimeFormatter(), names = Dictionary(accounts().map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         func note(_ t: Thread) -> String { [t.waiting ? "waiting for your answer" : t.status == "running" ? "working now" : t.settled ? "settled" : t.status, names[t.account] ?? t.account, ago.localizedString(for: t.when, relativeTo: Date())].filter { !$0.isEmpty }.joined(separator: " · ") }
-        let coder = account(r.cfg.coder) ?? accounts()[0], model = Claude.modelName(r.cfg.coderModel)
+        var coder = account(b.coder?.account ?? "") ?? account(r.cfg.coder) ?? accounts()[0]; let model = Claude.modelName(r.cfg.coderModel)
         guard let tid = await r.choose("Which thread in \(p.title)?", [.init(id: "new", title: "New thread", note: "\(coder.name) · \(model)")] + ts.map { .init(id: $0.id, title: $0.title, note: note($0)) }, detail: "The task: " + task.prefix(400) + (task.count > 400 ? "…" : "")) else { return Tools.no }
+        if tid == "new", b.coder == nil, r.cfg.coding == "ask", accounts().count > 1 {
+            guard let id = await r.choose("Which Claude?", accounts().map { .init(id: $0.id, title: $0.name, note: model) }), let a = account(id) else { return Tools.no }; coder = a
+        }
         let old = ts.first { $0.id == tid }; guard tid == "new" || old != nil else { return Tools.no }
         let how = old.map { "Thread: \($0.title)\nClaude: \(names[$0.account] ?? $0.account)" + ($0.waiting ? "\nThis thread is waiting for an answer, so your text becomes that answer." : $0.status == "running" ? "\nIt is busy, so this runs next." : "") } ?? "New thread\nClaude: \(coder.name), \(model)"
         guard await r.confirm("Send this to T3 Code?", "Project: \(p.title)\n\(how)\n\n\(task)") else { return Tools.no }
