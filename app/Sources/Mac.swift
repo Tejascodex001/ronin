@@ -1,6 +1,5 @@
 import AppKit
 import EventKit
-import UniformTypeIdentifiers
 
 /// The things Ronin can do on the Mac. Each one returns a plain sentence.
 enum Mac {
@@ -95,10 +94,10 @@ enum Mac {
             : "tell application id \"\(id)\"\nset t to active tab of front window\nset r to (URL of t) & linefeed & (title of t)\ntry\nset r to r & linefeed & (execute t javascript \"document.body.innerText.slice(0,9000)\")\nend try\nreturn r\nend tell"
     }
     /// The browser in use: the front one, else the default one, else any that is running.
-    /// `mine`: the user's own default browser, running or not. Apps that only catch links of their own site aren't browsers: a browser opens web files too.
+    /// `mine`: the user's own default browser, running or not. Some other apps take web links too, so a browser is one that says it browses the web.
     static func browser(mine: Bool = false) -> String? {
         let probe = URL(string: "https://example.com")!
-        let browsers = Set(NSWorkspace.shared.urlsForApplications(toOpen: probe)).intersection(NSWorkspace.shared.urlsForApplications(toOpen: UTType.html)).compactMap { Bundle(url: $0)?.bundleIdentifier }
+        let browsers = Set(NSWorkspace.shared.urlsForApplications(toOpen: probe).compactMap { u in Bundle(url: u).flatMap { b in (b.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String])?.contains("NSUserActivityTypeBrowsingWeb") == true ? b.bundleIdentifier : nil } })
         let main = NSWorkspace.shared.urlForApplication(toOpen: probe).flatMap { Bundle(url: $0)?.bundleIdentifier }
         if mine, let main { return main }
         let up = NSWorkspace.shared.runningApplications.filter { browsers.contains($0.bundleIdentifier ?? "") }

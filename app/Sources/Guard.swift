@@ -13,7 +13,7 @@ enum Guard {
         (at + "(shutdown|reboot|halt)\\b|\\bkill\\s+(-\\S+\\s+)*-1(\\s|$)|\\bkill\\s+(-\\S+\\s+)*1(\\s|$)|\\b(killall|pkill)\\b.*(loginwindow|WindowServer|launchd|-u\\b)|:\\(\\)\\s*\\{|\\bwhile\\s+true.*&\\s*done", "it can take the whole Mac down"),
         ("/dev/(tcp|udp)/|\\b(nc|ncat|netcat)\\b.*\\s-\\w*[ec]\\b|" + at + "(masscan|zmap|hydra|medusa|hashcat|john|aircrack\\S*|airodump\\S*|msfconsole|msfvenom|sqlmap|nikto|ettercap|bettercap|arpspoof|mitmproxy|slowloris|hping3?)\\b", "it is an attack or spying tool"),
         ("\\.ssh/|\\.gnupg|\\.aws/|keychain|login data|cookies\\.(sqlite|binarycookies)|/secrets?/|(^|[\\s/'\"])\\.env\\b", "it touches passwords or keys"),
-        ("system events.*\\b(keystroke|key ?code|key (down|up)|click|perform action|set (the )?value|select (row|menu|ui)|ui elements?|tell (the )?(application )?process|of (application )?process \\\\?[\"']|processes)\\b|\\b(CGEventPost|CGEventCreate|CGEvent\\(|AXUIElement|cliclick|pyautogui|pynput)", "it would click or type outside my rules. Use look_at_screen, click, type_text and press_key instead"),
+        ("system ?events.*\\b(keystroke|key ?code|key (down|up)|click|perform action|set (the )?value|select (row|menu|ui)|ui elements?|tell (the )?(application )?process|of (application )?process \\\\?[\"']|processes)\\b|\\b(CGEventPost|CGEventCreate|CGEvent\\(|AXUIElement|cliclick|pyautogui|pynput)", "it would click or type outside my rules. Use look_at_screen, click, type_text and press_key instead"),
         ("\\bfind\\b.*-delete|\\brsync\\b.*--delete|shutil\\.rmtree|os\\.(remove|unlink|rmdir)|\\bunlink\\b|\\bshred\\b|\\bsrm\\b|/bin/rm\\b", "it deletes for good. Use plain rm, which moves things to the Trash"),
     ]
     /// Asked every time, whatever the setting.
@@ -40,13 +40,15 @@ enum Guard {
     private static let everyday = "finder|system events|system settings|notes|reminders|calendar|music|spotify|tv|podcasts|photos|safari|google chrome|ardia|arc|brave browser|microsoft edge|firefox|textedit|preview|pages|numbers|keynote|calculator|maps"
     /// A script is gentle when every app in it is a named everyday one and none of its own words delete, send, run other code or switch the Mac off. Words inside quotes are only text.
     private static func gentle(_ c: String) -> Bool {
-        if c.groups("[$`«»]|\\bosascript\\b.*\\s-\\w*l\\b") != nil { return false }
+        if c.groups("[$`«»]|javascript|\\bosascript\\b.*\\s-\\w*l\\b") != nil { return false }
         let q = "\\\\?\""
         var t = c.replacing(regex: "\\btell\\s+app(?:lication)?\\s+" + q + "(?!terminal|iterm|script|automator|shortcuts|loginwindow|ronin)[\\w .()-]+" + q + "\\s+to\\s+(?:activate|quit|launch)\\b", with: "OK ")
         t = t.replacing(regex: "\\bapp(?:lication)?\\s+" + q + "(?:" + everyday + ")" + q, with: "OK ")
         if c.contains("\\\"") { t = t.replacing(regex: "\\\\\"[^\"\\\\]*\\\\\"", with: " ") } else if c.groups("'\"\\S|\"'\"|-\\w*e\\s*\"") == nil, c.filter({ $0 == "\"" }).count % 2 == 0 { t = t.replacing(regex: "\"[^\"]*\"", with: " ") }
         t = t.replacing(regex: "['\"]{2}|\\\\", with: "")
-        return t.groups("\\bapp(?:lication)?s?\\b|\\b(?:delete|empty|erase|remove|trash|move|replacing|send|forward|reply|redirect|attendees?|shut|shutdown|restart|log|logout|sleep|run|load|store|eval|do|javascript|execute|hidden|login|use|import|framework|password|posix|access|write|read|eof|duplicate|copy|save|mount|alias)\\b") == nil
+        // It may set a plain variable, the sound, the look or the player, but not the text, name or address of something.
+        if t.groups("\\bset\\s+(?:the\\s+)?(?!(?:sound )?volume\\b|dark mode\\b|shuffl|song repeat\\b|player position\\b|(?!(?:body|text|contents?|names?|value|completed|summary|description|source|url|comment|due|start|end)\\b)\\w+\\s+to\\b)|\\burl\\s*:") != nil { return false }
+        return t.groups("\\bapp(?:lication)?s?\\b|\\b(?:delete|empty|erase|remove|trash|move|replacing|send|forward|reply|redirect|attendees?|shut|shutdown|restart|log|logout|sleep|run|load|store|eval|do|javascript|execute|hidden|login|use|import|framework|password|posix|access|write|read|duplicate|copy|save|saving|open|put|clear|reset|mount|alias)\\b") == nil
     }
     /// Files that run code when opened. The user opens those.
     static func runs(_ u: URL) -> Bool { ["command", "tool", "sh", "zsh", "bash", "terminal", "pkg", "mpkg", "scpt", "applescript", "workflow", "mobileconfig", "jar", "dmg", "prefpane", "kext"].contains(u.pathExtension.lowercased()) }
@@ -87,9 +89,11 @@ enum Guard {
         return "/usr/bin/osascript" + g[1]
     }
     static func run(_ c: String, agreed: Bool) async -> Ran {
-        if case .block = verdict(c) { return Ran(code: 1, out: "", err: "Blocked.") }
+        if case .block = verdict(c) { return Ran(code: 1, out: "Blocked.") }
         if let d = direct(c, agreed: agreed) { return await Tools.Ronin_run("/bin/zsh", ["-f", "-c", d], URL(filePath: NSHomeDirectory()), 60) }
-        return await sandboxed(c, agreed: agreed)
+        var r = await sandboxed(c, agreed: agreed)
+        if (r.out + r.err).contains("-10004") { r.out += "\nmacOS refuses app scripts sent this way. Send the whole script as one command, only osascript -e '...', with nothing before or after it." }
+        return r
     }
     private static func sandboxed(_ c: String, agreed: Bool) async -> Ran { await Tools.Ronin_run("/usr/bin/sandbox-exec", ["-p", profile(agreed: agreed), "/bin/zsh", "-c", rm + c], URL(filePath: NSHomeDirectory()), 60) }
 }
