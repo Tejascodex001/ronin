@@ -1,0 +1,55 @@
+# Sign up works (both)
+open /signup
+type Email = a@b.co
+choose Country = Germany
+click Send me news
+value Send me news = on
+click Create account
+see Welcome, a@b.co (with news) from Germany
+not see not a mail
+
+# A mail without @ is refused (both)
+open /signup
+type Email = nobody
+click Create account
+see That is not a mail address
+
+# Empty mail is refused
+open /signup
+click "Create account"
+see "Please give your mail"
+
+# The total holds the delivery cost
+open /item/0
+click Add to cart
+see In your cart
+open /cart
+count Apple = 1
+value Total = 15
+
+# An empty cart can't be ordered
+open /cart
+see Nothing yet
+value Order = disabled
+
+# An order goes through, late answer
+open /item/1
+click Add to cart
+click Cart
+at /cart
+click Order
+see Order sent
+
+# Each check starts with an empty cart
+open /cart
+see Nothing yet
+count Apple = 0
+
+# A name that isn't there
+open /cart
+click Pay now
+see Thanks
+
+# Can't be read
+open /cart
+make coffee

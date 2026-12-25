@@ -5,9 +5,10 @@ import WebKit
 /// Its browser is Ronin's own, out of sight, and holds none of the user's sign-ins.
 @MainActor final class Tester: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     static let shared = Tester()
-    private var web: WKWebView?, window: NSWindow?, phone = false, status = 0, failed = "", notes: [(String, Int)] = [], open = 0, drop: Task<Void, Never>?, root: URL?
+    private(set) var web: WKWebView?; private var window: NSWindow?, drop: Task<Void, Never>?
+    var phone = false, status = 0, failed = "", notes: [(String, Int)] = [], open = 0, root: URL?
     /// Addresses inside the user's own network that they said Yes to.
-    private var agreed: Set<String> = []
+    var agreed: Set<String> = []
 
     static func use(_ a: Args, _ b: Brain) async -> String { await shared.go(a, b) }
     func close() { drop?.cancel(); web?.stopLoading(); web?.configuration.userContentController.removeAllScriptMessageHandlers(); web = nil; window?.close(); window = nil; notes = []; agreed = []; root = nil }
@@ -21,10 +22,7 @@ import WebKit
             guard let u = address(a.text("url")) else { return "That is not a web address or a page file." }
             if let no = await refuse(u, b) { return no }
             b.ronin.step("Testing \(u.isFileURL ? u.lastPathComponent : u.host().map { $0 + (u.port.map { ":\($0)" } ?? "") } ?? "the page")\(small ? ", phone size" : "")")
-            let w = view(); shape(w); await Web.wall(w, up: !local(u)); notes = []; failed = ""; status = 0; open = 0
-            if u.isFileURL { root = Mac.project(u) ?? u.deletingLastPathComponent(); w.loadFileURL(u, allowingReadAccessTo: root!) } else { root = nil; w.load(URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)) }
-            await settle(30)
-            if failed.isEmpty, w.url == nil || w.url?.scheme == "about" { failed = "no answer from that address." }
+            notes = []; await visit(u)
             if !failed.isEmpty { return "The page did not open: \(failed)" + (Servers.all.isEmpty && ["localhost", "127.0.0.1"].contains(u.host() ?? "") ? " No server that I started is running." : "") }
         } else {
             guard let w = web, w.url != nil else { return "Give the url of the page to test." }
@@ -53,7 +51,13 @@ import WebKit
             + "\nControls:\n" + (list.isEmpty ? "(none)" : list.joined(separator: "\n")) + "\n\nText:\n" + (text.isEmpty ? "(The page shows no text.)" : text)
     }
 
-    private func step(_ s: Args, _ w: WKWebView) async -> (Bool, String) {
+    /// Opens an address that is allowed already. `failed` says why it did not come.
+    func visit(_ u: URL) async {
+        let w = view(); shape(w); await Web.wall(w, up: !local(u)); failed = ""; status = 0; open = 0
+        if u.isFileURL { root = Mac.project(u) ?? u.deletingLastPathComponent(); w.loadFileURL(u, allowingReadAccessTo: root!) } else { root = nil; w.load(URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)) }
+        await settle(30); if failed.isEmpty, w.url == nil || w.url?.scheme == "about" { failed = "no answer from that address." }
+    }
+    func step(_ s: Args, _ w: WKWebView) async -> (Bool, String) {
         let what = s.text("do").lowercased(), name = s.text("name"), text = s.body("text"), n = s.int("number") ?? 0
         if what == "wait" {
             let t0 = Date(), most = Double(min(20, max(1, s.int("seconds") ?? (text.isEmpty ? 2 : 10))))
@@ -75,7 +79,7 @@ import WebKit
         return (true, words + (before == after && box.isEmpty && notes.reduce(0, { $0 + $1.1 }) == count ? " NOTHING on the page changed after it." : ""))
     }
     /// Waits until the page is loaded and stops changing.
-    private func settle(_ most: Double) async {
+    func settle(_ most: Double) async {
         let t0 = Date(); try? await Task.sleep(for: .milliseconds(150))
         var ready: Date?   // a clock or an animation never stops changing: then two seconds are enough
         while Date().timeIntervalSince(t0) < most, !Task.isCancelled, failed.isEmpty {
@@ -84,22 +88,22 @@ import WebKit
             try? await Task.sleep(for: .milliseconds(80))
         }
     }
-    private func ask(_ w: WKWebView, _ js: String, _ a: [String: Any] = [:]) async -> String? { (try? await w.callAsyncJavaScript(js, arguments: a, in: nil, contentWorld: .defaultClient)) as? String }
+    func ask(_ w: WKWebView, _ js: String, _ a: [String: Any] = [:]) async -> String? { (try? await w.callAsyncJavaScript(js, arguments: a, in: nil, contentWorld: .defaultClient)) as? String }
     private func shot(_ w: WKWebView) async -> Data? {
         guard let i = try? await w.takeSnapshot(configuration: nil), let t = i.tiffRepresentation, let r = NSBitmapImageRep(data: t) else { return nil }; return r.representation(using: .jpeg, properties: [.compressionFactor: 0.75])
     }
 
     // MARK: which pages
-    private func address(_ s: String) -> URL? {
+    func address(_ s: String) -> URL? {
         if s.hasPrefix("/") || s.hasPrefix("~") { return Mac.path(s) }; if s.lowercased().hasPrefix("file:") { return URL(string: s).map { Mac.path($0.path(percentEncoded: false)) } }
         if s.groups("^https?://") != nil { return URL(string: s) }
         if s.groups("^(localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d+)?(/|$)") != nil { return URL(string: "http://" + s) }
         return s.contains(".") && !s.contains(" ") ? URL(string: "https://" + s) : nil
     }
-    private func local(_ u: URL?) -> Bool { guard let u else { return false }; return u.isFileURL || Servers.mine(u) || agreed.contains(key(u)) }
+    func local(_ u: URL?) -> Bool { guard let u else { return false }; return u.isFileURL || Servers.mine(u) || agreed.contains(key(u)) }
     private func key(_ u: URL) -> String { (u.host() ?? "") + ":\(u.port ?? (u.scheme == "https" ? 443 : 80))" }
     private func inside(_ u: URL) async -> Bool { let h = u.host() ?? ""; return await Task.detached { Web.isPrivate(h) }.value }
-    private func refuse(_ u: URL, _ b: Brain) async -> String? {
+    func refuse(_ u: URL, _ b: Brain) async -> String? {
         if u.isFileURL { return !u.path.hasPrefix(NSHomeDirectory() + "/") || Mac.hiddenFromModel(u.path) ? "I can only open page files in the user's own folders." : FileManager.default.fileExists(atPath: u.path) ? nil : "That file isn't there." }
         guard Web.allowed(u) else { return "I can only open http, https and page files." }
         if local(u) { return nil }
@@ -133,7 +137,7 @@ import WebKit
     }
 
     // MARK: what the page does
-    private func note(_ s: String) { if let i = notes.firstIndex(where: { $0.0 == s }) { notes[i].1 += 1 } else if notes.count < 60 { notes.append((s, 1)) } }
+    func note(_ s: String) { if let i = notes.firstIndex(where: { $0.0 == s }) { notes[i].1 += 1 } else if notes.count < 60 { notes.append((s, 1)) } }
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         guard let l = m.body as? [String], l.count == 2 else { return }
         if l[0] == "+" { open += 1 } else if l[0] == "-" { open = max(0, open - 1) } else { note("\(l[0]): \(l[1])") }
@@ -148,7 +152,7 @@ import WebKit
     }
 
     // MARK: the browser
-    private func shape(_ w: WKWebView) {
+    func shape(_ w: WKWebView) {
         let s = phone ? NSSize(width: 390, height: 844) : NSSize(width: 1280, height: 800); window?.setContentSize(s); w.setFrameSize(s)
         w.customUserAgent = phone ? "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1" : Web.agent
     }
@@ -254,6 +258,10 @@ import WebKit
       if(fresh)for(const i of document.images)if(i.complete&&!i.naturalWidth&&i.getAttribute('src')&&vis(i))p.push('A picture does not show: '+(i.alt||i.getAttribute('src')).slice(0,100));
       const l=shown.slice(0,90).map((e,i)=>(i+1)+' '+kind(e)+' "'+name(e)+'"'+state(e));if(shown.length>90)l.push('… and '+(shown.length-90)+' more');
       const t=(document.body?document.body.innerText:'').replace(/[ \t]+/g,' ').replace(/\n\s*\n+/g,'\n').trim();return{items:l,problems:p,text:t.length>5000?t.slice(0,5000)+'\n… ('+(t.length-5000)+' more characters)':t}};
-    window.__ronin={act,mark,report,quiet:()=>document.readyState==='loading'?0:performance.now()-last}})()
+    // what a control holds, for a check; also a part of the page by its id
+    const get=nm=>{let f=find(0,nm);if(typeof f==='string'){const i=document.getElementById(nm);if(!i)return{ok:false,said:f};f=[i]}const e=f[0],a=['checked','selected','pressed','expanded'].map(k=>e.getAttribute('aria-'+k)).find(v=>v);
+      return{ok:true,off:off(e),on:/^(checkbox|radio)$/.test(e.type)?String(e.checked):a||'',val:e.tagName==='SELECT'?tidy(e.selectedOptions[0]&&e.selectedOptions[0].text):e.type==='password'?(e.value?'(filled in)':''):txt(e)||e.tagName==='OUTPUT'||e.type==='range'?String(e.value!==undefined?e.value:e.innerText):tidy(e.innerText)}};
+    const links=()=>all().filter(e=>e.matches('a[href]')).map(e=>e.href).filter(h=>typeof h==='string');
+    window.__ronin={act,mark,report,get,links,quiet:()=>document.readyState==='loading'?0:performance.now()-last}})()
     """#
 }

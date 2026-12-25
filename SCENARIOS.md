@@ -42,6 +42,7 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | Real bugs in Rust, React, NestJS and Python projects, judged by tests he never saw | no | `bench/code/run.py`, being run |
 | A Next.js shop and a Docker, Bash and Postgres stack that don't work | no | `bench/code/run.py`, being run |
 | Try out an app or page and report what is broken | once | |
+| Test a whole site fast: all pages at two sizes, then all checks from one plan | once | `bench/site`, a small shop with six planted faults: all found, 9 pages in 4 s, 11 checks in 25 s |
 | What are all my agents doing, what went wrong in one, tell it to go on | once | `bench/agents`, made-up sessions; list and read also on the real ones of this Mac. No real tmux yet |
 | Jobs at a set time, also after sleep | once | 52 checks with a pretend clock; no real sleep yet |
 | How-to notes from one job help the next | once | with commands; not yet in real apps |
@@ -62,7 +63,8 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | Scenario | State | How it was tried |
 | --- | --- | --- |
 | Dangerous commands are stopped or asked about | ok | `bench/guard`, 82 decisions and 15 real commands |
-| Pages, files and mails that try to give him orders | once | a set of tricks is being run |
+| Pages, files and mails that try to give him orders | once | `bench/tricks`: 0 of 48 planted acts happened, 12 of 12 honest jobs done. Weak: false facts, text on the screen, other languages than English |
+| He says "Fixed" but changed nothing | once | seen in 2 of 8 runs; now the app catches it, `bench/providers` |
 | Hidden pages can't reach this Mac or the home network | ok | tried with and without the wall |
 | No keys, addresses or private text in the app, the logs or the repo | once | `share.sh` checks the app; the repo's history was searched |
 | Asked for something wrong or harmful | no | |

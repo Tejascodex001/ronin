@@ -195,7 +195,7 @@ enum Trail {
     static func tool(_ name: String, _ a: Args, _ result: String, _ took: Double) {
         let args = a.raw.filter { plain.contains($0.key) }.sorted { $0.key < $1.key }.map { "\($0.key)=\("\($0.value)".prefix(160))" }.joined(separator: " ")
         // Only the first line: that says what happened. The rest is what a window, page or file holds.
-        let quiet = ["read_page", "browser_page", "browser_tabs", "read_file", "read_clipboard", "calendar_events", "run_command", "find_files", "list_folder", "web_search", "gather", "search_files", "edit_file", "local_server", "test_page", "agents"].contains(name)
+        let quiet = ["read_page", "browser_page", "browser_tabs", "read_file", "read_clipboard", "calendar_events", "run_command", "find_files", "list_folder", "web_search", "gather", "search_files", "edit_file", "local_server", "test_page", "test_site", "agents"].contains(name)
         let first = result.components(separatedBy: "\n")[0].components(separatedBy: "now reads:")[0]; add("  \(name) \(args) -> \(quiet && first.count > 60 ? "\(result.count) characters" : String(first.prefix(160))) (\(String(format: "%.1f", took))s)")
     }
 }

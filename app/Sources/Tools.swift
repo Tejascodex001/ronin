@@ -22,7 +22,7 @@ import EventKit
 struct Args {
     let raw: [String: Any]
     init?(_ json: String) { guard let o = (try? JSONSerialization.jsonObject(with: Data((json.trimmed.isEmpty ? "{}" : json).utf8))) as? [String: Any] else { return nil }; raw = o }
-    private init(raw: [String: Any]) { self.raw = raw }
+    init(raw: [String: Any]) { self.raw = raw }
     /// A list of smaller sets of arguments, also when the model wrote the list as text.
     func list(_ k: String) -> [Args] { ((raw[k] as? [[String: Any]]) ?? (raw[k] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[String: Any]] } ?? []).map(Args.init(raw:)) }
     func has(_ k: String) -> Bool { !text(k).isEmpty || (raw[k] as? [Any])?.isEmpty == false }
@@ -57,7 +57,7 @@ struct Args {
     static func plain(_ c: String) -> Bool { c.trimmed.groups("^(?:ls|date|cal|df|du|uptime|whoami|sw_vers|say|which|wc|pwd|hostname|top -l 1|pmset -g|system_profiler|defaults read|ps)(?: [^;|&><`$\\n\\\\]*)?$") != nil }
 
     /// How much of a tool's answer the brain gets to see.
-    static func room(_ name: String) -> Int { ["gather": 30_000, "read_file": 24_000, "search_files": 22_000, "run_command": 14_000][name] ?? 12_000 }
+    static func room(_ name: String) -> Int { ["gather": 30_000, "read_file": 24_000, "search_files": 22_000, "run_command": 14_000, "test_site": 20_000][name] ?? 12_000 }
 
     /// His own tools, and two more when the user connected a service.
     static var all: [Tool] { own + Connect.tools }
@@ -175,6 +175,17 @@ struct Args {
         Tool("local_server", "Start a server on this Mac to try out a website or app, such as npm run dev or python3 -m http.server 8000. It keeps running while you go on, and answers with its address. Only this Mac can reach it.", [need("action", "start, log (what it printed) or stop"), need("command", "The command, for start", optional: true), need("folder", "Full path of the project's folder, for start", optional: true), need("port", "The port, when it matters or when several run", "integer", optional: true), need("network", "true only when the user wants to open it on another device, such as their phone", "boolean", optional: true)]) { a, b in await Servers.use(a, b) },
         Tool("test_page", "Try out a web page like a person does, in your own hidden browser without the user's sign-ins: a page from local_server, a page file, or a public site. You get its controls, its text, what each step did, and every error it reported. The page stays open for the next call, so go on without url. Test both sizes, use every control, and check that results are right, not only that something happened.", [need("url", "Address or full path of the page, to open it. Leave out to go on with the open page", optional: true), need("size", "desktop or phone", optional: true), .init(name: "steps", type: "array", about: "What to do in order, for example [{\"do\":\"type\",\"name\":\"Email\",\"text\":\"a@b.co\"},{\"do\":\"click\",\"name\":\"Sign up\"}]", optional: true, items: [
             need("do", "click, type, select, press, scroll, wait or back"), need("name", "Name of the control", optional: true), need("number", "Or its number in the last list", "integer", optional: true), need("text", "What to type, the choice to select, or the words to wait for", optional: true), need("keys", "For press: such as enter, escape or tab", optional: true), need("direction", "For scroll: up, down, top or bottom", optional: true), need("seconds", "For wait", "integer", optional: true)]), need("picture", "true to also see it, to judge how it looks", "boolean", optional: true)]) { a, b in await Tester.use(a, b) },
+        Tool("test_site", "Test a whole website or web app fast. With only url it walks through all pages at computer and phone size, and answers with their controls and all that is broken. With plan it runs all your checks by itself, several at a time, each in a fresh browser, and answers which are wrong and what the page showed then. So for any test bigger than a few clicks: first url alone, then ONE plan with every check you can think of (each function, wrong and empty input, limits, phone size), then test_page only to look closer at what went wrong.", [need("url", "Address or full path of the front page"), need("plan", """
+            Plain lines, for example:
+            # Sign up works (both)
+            open /signup
+            type Email = a@b.co
+            choose Country = India
+            click Sign up
+            see Welcome
+            not see Error
+            A new # line starts the next check; (phone) or (both) sets the size. Other lines: press enter, value Total = 12 (or on, off, disabled, empty), count Apple = 2, at /home, wait 2, back, reload. Lines under "# before each" come first in every check, such as signing in. Names are those of the controls; every check ends with what must be seen.
+            """, optional: true)]) { a, b in await Site.use(a, b) },
         Tool("code_task", "Hand a coding job to Claude Code in the T3 Code app: work on one of the user's projects there, or anything big. Not for a script, a small new thing or a file the user names: do those yourself. The user picks the project and thread on screen. Returns once it is sent, not when the work is done.", [need("task", "The whole job, written clearly for a coding agent that has not heard this conversation. Keep to what the user asked."), need("project", "Project name if the user said one; it is only shown first in the list", optional: true)]) { a, b in
             await T3.hand(a.body("task"), project: a.text("project"), b) },
         Tool("agents", "The user's coding agents (T3 Code, Claude Code, Codex) and other work in terminals. list: what each does, who waits for the user, what failed. read: one of them, with its last messages, commands and errors, to say what went wrong. reply: send one a text; the app asks the user first.", [need("action", "list, read or reply"), need("which", "Its number in the last list, or its name or project. For read, leave out for the jobs you handed over last", optional: true), need("text", "For reply: the exact text", optional: true)]) { a, b in await Agents.use(a, b) },
