@@ -20,7 +20,9 @@ struct Config: Codable {
 
     static let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Ronin")
     static let file = dir.appending(path: "config.json")
-    static let memory = dir.appending(path: "memory.md")
+    /// For the test bench only, and only without a window: memory, notes and old copies go to this folder, and nothing shows on the screen or leaves the Mac.
+    static let trial: URL? = Set(CommandLine.arguments).isDisjoint(with: ["--ask", "--tool"]) ? nil : ProcessInfo.processInfo.environment["RONIN_TRIAL"].map { URL(filePath: $0) }
+    static let memory = (trial ?? dir).appending(path: "memory.md")
     init() {}
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self), z = Config()
@@ -41,7 +43,7 @@ struct Config: Codable {
         askClaude = try c.decodeIfPresent(String.self, forKey: .askClaude) ?? z.askClaude
         spot = try c.decodeIfPresent([Double].self, forKey: .spot)
     }
-    static func load() -> Config { (try? JSONDecoder().decode(Config.self, from: Data(contentsOf: file))) ?? Config() }
+    static func load() -> Config { trial != nil ? Config() : (try? JSONDecoder().decode(Config.self, from: Data(contentsOf: file))) ?? Config() }
     func save() {
         try? FileManager.default.createDirectory(at: Config.dir, withIntermediateDirectories: true)
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

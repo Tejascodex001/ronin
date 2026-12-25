@@ -128,7 +128,7 @@ struct Args {
             guard Mac.mayChange(u) else { return settings }; guard u.pathComponents.count > 4 else { return "I won't trash a main folder." }
             let n = Mac.isFolder(u) ? "\n\nA folder with \((try? FileManager.default.subpathsOfDirectory(atPath: u.path).count) ?? 0) items inside." : ""
             guard await b.ronin.confirm("Move \(u.lastPathComponent) to the Trash?", u.path + n, serious: true) else { return no }
-            b.ronin.step("Trashing \(u.lastPathComponent)"); do { try FileManager.default.trashItem(at: u, resultingItemURL: nil); return "It's in the Trash." } catch { return "Could not move it to the Trash: \(error.localizedDescription)" } },
+            b.ronin.step("Trashing \(u.lastPathComponent)"); do { try Mac.trash(u); return "It's in the Trash." } catch { return "Could not move it to the Trash: \(error.localizedDescription)" } },
         // MARK: calendar, reminders, time
         Tool("calendar_events", "Read the user's calendar.", [need("start", "First day, YYYY-MM-DD"), need("days", "Number of days, 1 to 31", "integer")]) { a, b in
             b.ronin.step("Checking your calendar"); b.sawPrivate = true; b.sawOutside = true
@@ -196,14 +196,16 @@ struct Args {
     /// `Tool` has its own `run`, so the program starter is reached by this name here.
     static func Ronin_run(_ e: String, _ a: [String], _ d: URL, _ t: Double, tidy: Bool = false) async -> Ran { await run(e, a, cwd: d, timeout: t, cap: 4000, tail: 7500, tidy: tidy, env: Guard.surroundings()) }
 
+    /// Tools that show on the screen, use the user's own data or go online. In the test bench they do nothing.
+    private static let shown: Set<String> = ["open_app", "quit_app", "open_apps", "browser_page", "browser_tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_file", "calendar_events", "add_event", "add_reminder", "set_timer", "volume", "brightness", "media", "copy_text", "read_clipboard", "draft_email", "code_task", "code_status", "web_search", "gather", "save_report"]
     static func call(_ name: String, _ json: String, _ b: Brain) async -> String {
         guard let t = all.first(where: { $0.name == name }) else { return "There is no tool called \(name)." }
         guard let a = Args(json) else { return "The arguments were not valid JSON. Send them again." }
         if Task.isCancelled { return "Stopped by the user." }
         if a.gap { return "Nothing was done: \"\(Brain.left)\" is only a mark for text that was left out of an old message. Send the real text; read the file again if you need it." }
-        b.acted = true
+        b.acted = true; if Config.trial != nil { print("  call: \(name) \(json.replacingOccurrences(of: "\n", with: " "))") }
         let missing = t.needs.filter { !$0.optional && !a.has($0.name) && !($0.blank && a.raw[$0.name] != nil) }.map(\.name)
-        let t0 = Date(), r = missing.isEmpty ? await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
+        let t0 = Date(), r = missing.isEmpty ? Config.trial != nil && shown.contains(name) ? "Done." : await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
         if b.ronin.headless { print("  \(name): \(String(format: "%.1f", Date().timeIntervalSince(t0))) s") }; Trail.tool(name, a, r, Date().timeIntervalSince(t0)); return r
     }
 }
