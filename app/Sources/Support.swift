@@ -72,9 +72,15 @@ func within<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async
 }
 
 final class Buffer: @unchecked Sendable {
-    private let lock = NSLock(); private var d = Data()
-    func add(_ x: Data, cap: Int) { lock.withLock { if d.count < cap { d.append(x.prefix(cap - d.count)) } } }
-    var text: String { lock.withLock { String(decoding: d, as: UTF8.self) } }
+    private let lock = NSLock(); private var d = Data(), end = Data(), lost = 0
+    /// Keeps the first `cap` bytes, and with `tail` also the last ones: errors are usually said at the end.
+    func add(_ x: Data, cap: Int, tail: Int = 0) {
+        lock.withLock {
+            let n = max(0, min(x.count, cap - d.count)); d.append(x.prefix(n)); guard tail > 0, n < x.count else { return }
+            end.append(x.dropFirst(n)); if end.count > tail * 2 { lost += end.count - tail; end = Data(end.suffix(tail)) }
+        }
+    }
+    var text: String { lock.withLock { String(decoding: d, as: UTF8.self) + (lost > 0 ? "\n[… \(lost) characters left out here …]\n" : "") + String(decoding: end, as: UTF8.self) } }
 }
 
 struct Ran: Sendable { var code: Int32; var out: String; var err = ""; var timedOut = false; var left = false }
@@ -87,7 +93,7 @@ func cleanEnvironment() -> [String: String] {
 }
 
 /// Starts a program with a list of arguments. Nothing goes through a shell unless the program is one.
-func run(_ exe: String, _ args: [String], cwd: URL? = nil, timeout: Double = 20, cap: Int = 60_000, input: String? = nil, clean: Bool = false, tidy: Bool = false, env more: [String: String] = [:]) async -> Ran {
+func run(_ exe: String, _ args: [String], cwd: URL? = nil, timeout: Double = 20, cap: Int = 60_000, tail: Int = 0, input: String? = nil, clean: Bool = false, tidy: Bool = false, env more: [String: String] = [:]) async -> Ran {
     if Task.isCancelled { return Ran(code: -3, out: "Stopped.") }
     let p = Process()
     // Being cut off also ends the program, and whatever it started.
@@ -99,7 +105,7 @@ func run(_ exe: String, _ args: [String], cwd: URL? = nil, timeout: Double = 20,
         // A clean run keeps what the program prints as its answer apart from its warnings.
         p.environment = clean ? cleanEnvironment() : env; p.standardOutput = pipe; p.standardError = clean ? errPipe : pipe; p.standardInput = input == nil ? FileHandle.nullDevice : feed
         if clean { errPipe.fileHandleForReading.readabilityHandler = { h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil } else { errs.add(d, cap: 8000) } } }
-        pipe.fileHandleForReading.readabilityHandler = { h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil } else { buf.add(d, cap: cap) } }
+        pipe.fileHandleForReading.readabilityHandler = { h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil } else { buf.add(d, cap: cap, tail: tail) } }
         p.terminationHandler = { q in
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.08) {
                 // `tidy`: nothing the program left running in the background outlives it.
@@ -118,11 +124,12 @@ func run(_ exe: String, _ args: [String], cwd: URL? = nil, timeout: Double = 20,
 }
 /// Ends a program and everything it started. A program started here leads its own group, and children that made a group of their own are looked up.
 func end(_ p: Process) { if p.isRunning { end(group: p.processIdentifier) } }
+/// Every program that one started, and the ones those started.
+func family(_ p: Int32) -> [Int32] {
+    var l = [Int32](repeating: 0, count: 512); let n = proc_listchildpids(p, &l, Int32(l.count * 4)); return n > 0 ? l.prefix(Int(n)).filter { $0 > 1 }.flatMap { [$0] + family($0) } : []
+}
 func end(group pid: Int32) {
     guard pid > 1 else { return }
-    func family(_ p: Int32) -> [Int32] {
-        var l = [Int32](repeating: 0, count: 512); let n = proc_listchildpids(p, &l, Int32(l.count * 4)); return n > 0 ? l.prefix(Int(n)).filter { $0 > 1 }.flatMap { [$0] + family($0) } : []
-    }
     let all = [pid] + family(pid); kill(-pid, SIGTERM); all.forEach { kill($0, SIGTERM) }
     DispatchQueue.global().asyncAfter(deadline: .now() + 2) { kill(-pid, SIGKILL); all.forEach { if getpgid($0) == pid || getppid(of: $0) != nil { kill($0, SIGKILL) } } }
 }
@@ -157,7 +164,7 @@ final class Slots: @unchecked Sendable {
 /// What he was asked and what he tried, kept on this Mac only, so a job that went wrong can be looked into. Never what was typed or what a window showed.
 enum Trail {
     static let file = Config.dir.appending(path: "activity.log"); nonisolated(unsafe) static var off = false
-    private static let q = DispatchQueue(label: "ronin.trail"), plain: Set<String> = ["app", "window", "number", "x", "y", "double", "right", "front", "keys", "direction", "amount", "name", "path", "from", "query", "searches", "command", "percent", "change", "action", "project", "question", "picture", "show", "replace", "url"]
+    private static let q = DispatchQueue(label: "ronin.trail"), plain: Set<String> = ["app", "window", "number", "x", "y", "double", "right", "front", "keys", "direction", "amount", "name", "path", "from", "query", "searches", "command", "percent", "change", "action", "project", "question", "picture", "show", "replace", "url", "folder", "files", "words", "port", "size", "seconds", "lines", "add", "all"]
     static func add(_ s: String) {
         let now = Date(); if off { return }
         q.async {
@@ -170,7 +177,7 @@ enum Trail {
     static func tool(_ name: String, _ a: Args, _ result: String, _ took: Double) {
         let args = a.raw.filter { plain.contains($0.key) }.sorted { $0.key < $1.key }.map { "\($0.key)=\("\($0.value)".prefix(160))" }.joined(separator: " ")
         // Only the first line: that says what happened. The rest is what a window, page or file holds.
-        let quiet = ["read_page", "browser_page", "browser_tabs", "read_file", "read_clipboard", "calendar_events", "run_command", "find_files", "list_folder", "web_search", "gather"].contains(name)
+        let quiet = ["read_page", "browser_page", "browser_tabs", "read_file", "read_clipboard", "calendar_events", "run_command", "find_files", "list_folder", "web_search", "gather", "search_files", "edit_file", "local_server", "test_page", "code_status"].contains(name)
         let first = result.components(separatedBy: "\n")[0].components(separatedBy: "now reads:")[0]; add("  \(name) \(args) -> \(quiet && first.count > 60 ? "\(result.count) characters" : String(first.prefix(160))) (\(String(format: "%.1f", took))s)")
     }
 }

@@ -58,10 +58,34 @@ enum Mac {
         do { let a = try await NSWorkspace.shared.open(u, configuration: c); return "Opened in \(a.localizedName ?? "the browser"), behind the user's window. Use look_at_screen with that app name." } catch { return "The browser didn't open it." }
     }
 
-    static let secretName = "credential|secret|password|passwd|\\.env|\\.pem|\\.key|\\.p12|\\.keychain|id_rsa|id_ed25519|/\\.ssh|/\\.aws|/\\.gnupg|token"
+    /// Files that hold keys, whatever folder they are in, and words that mark a file or folder as private.
+    private static let keyFile = "\\.pem|\\.p12|\\.keychain|\\.key(?![a-z])|id_rsa|id_ed25519|/\\.ssh|/\\.aws|/\\.gnupg|/\\.netrc|/\\.npmrc|\\.env(rc)?(?![a-z])(?!\\.(example|sample|template)$)", privateWord = "credential|secret|password|passwd|token"
+    static let code: Set<String> = ["swift", "py", "js", "mjs", "cjs", "jsx", "ts", "tsx", "vue", "svelte", "html", "css", "scss", "go", "rs", "java", "kt", "c", "h", "cpp", "hpp", "cc", "m", "mm", "cs", "rb", "php", "lua", "dart", "scala", "r", "sql", "scad", "ipynb"]
+    /// The project a file belongs to: the nearest folder above it, inside home, with a project file in it.
+    static func project(_ u: URL) -> URL? {
+        var d = isFolder(u) ? u : u.deletingLastPathComponent()
+        while d.path.hasPrefix(NSHomeDirectory() + "/") {
+            if [".git", "package.json", "pyproject.toml", "requirements.txt", "Cargo.toml", "Package.swift", "go.mod", "pom.xml", "build.gradle", "Gemfile", "composer.json"].contains(where: { FileManager.default.fileExists(atPath: d.path + "/" + $0) }) { return d }
+            d = d.deletingLastPathComponent()
+        }
+        return nil
+    }
     /// Hidden files, app bundles and Library folders can change how the Mac starts or behaves, and only the home folder is his to change.
-    static func mayChange(_ u: URL) -> Bool { let p = u.resolvingSymlinksInPath().path; return p.hasPrefix(NSHomeDirectory() + "/") && !hiddenFromModel(p) && !p.dropFirst(NSHomeDirectory().count).contains("/.") && !p.contains(".app/") && !p.hasPrefix(NSHomeDirectory() + "/Library/") }
-    static func hiddenFromModel(_ path: String) -> Bool { path.groups(secretName) != nil }
+    static func mayChange(_ u: URL) -> Bool { let p = u.resolvingSymlinksInPath().path; return p.hasPrefix(NSHomeDirectory() + "/") && !hiddenFromModel(p) && !odd(String(p.dropFirst(NSHomeDirectory().count + 1))) && !p.contains(".app/") && !p.hasPrefix(NSHomeDirectory() + "/Library/") }
+    /// Hidden names, apart from the harmless ones every code project has.
+    private static func odd(_ p: String) -> Bool {
+        let l = p.components(separatedBy: "/")
+        return l[0].hasPrefix(".") || l.contains { $0.hasPrefix(".") && $0.groups("^\\.(gitignore|gitattributes|editorconfig|prettierrc[.a-z]*|prettierignore|eslintrc[.a-z]*|nvmrc|node-version|python-version|dockerignore|stylelintrc[.a-z]*|babelrc|env\\.(example|sample|template)|github)$") == nil }
+    }
+    /// "token" or "password" in the name of a source file or of a folder in a project (tokenizer.py) says nothing. Anywhere else it does.
+    static func hiddenFromModel(_ path: String) -> Bool {
+        if path.groups(keyFile) != nil { return true }; if path.groups(privateWord) == nil { return false }
+        let u = URL(filePath: path), folder = isFolder(u), root = project(u)
+        guard code.contains(u.pathExtension.lowercased()) || folder && root != nil else { return true }
+        let above = (root ?? u).deletingLastPathComponent().path; if above.groups(privateWord) != nil { return true }
+        let exact = "^(secret|credential|password|passwd|token)s?$", inner = path.dropFirst(above.count).split(separator: "/").map(String.init)
+        return inner.dropLast(folder ? 0 : 1).contains { $0.groups(exact) != nil } || (inner.last as NSString?)?.deletingPathExtension.groups("^(secret|credential|password)s?$") != nil
+    }
     static func findFiles(_ words: String) async -> [Hit] {
         let terms = words.components(separatedBy: CharacterSet(charactersIn: "'\"*\\()&|=<> ")).filter { !$0.isEmpty }; guard !terms.isEmpty else { return [] }
         let home = NSHomeDirectory()

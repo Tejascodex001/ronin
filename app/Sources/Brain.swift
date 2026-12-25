@@ -29,7 +29,7 @@ import Foundation
     var deep = false
     private var probed = Date.distantPast, up = false, eyes = false
     init(_ r: Ronin) { ronin = r }
-    func forget() { warming?.cancel(); warming = nil; claude.quit(); history = []; known = []; said = ""; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    func forget() { warming?.cancel(); warming = nil; claude.quit(); Servers.stop(); history = []; known = []; said = ""; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
@@ -53,7 +53,7 @@ import Foundation
     /// Answers `text`, calling `chunk` with words as they arrive.
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
         if last != .distantPast, Date().timeIntervalSince(last) > 600 { forget() }
-        last = Date(); said += " " + text.lowercased(); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
+        last = Date(); said += " " + text.lowercased(); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = ""; let out: (String) -> Void = { if !$0.trimmed.isEmpty { spoke = true }; full += $0; chunk($0) }
         if cfg.brainOn {
             if await reachable(cfg) {
@@ -76,8 +76,9 @@ import Foundation
     }
     /// Remembers an answer that was cut off, so "go on" and "no, the other one" make sense whichever brain answers next.
     private func cutOff(_ text: String, _ partial: String) {
-        if !now.isEmpty { return keep(text, "The user cut me off here.") }
-        let did = ronin.lastSteps; history += [["role": "user", "content": text], ["role": "assistant", "content": (partial.trimmed + (did.isEmpty ? "" : "\n[Steps so far: \(did.joined(separator: "; "))]") + "\n[The user cut me off here.]").trimmed]]; trim()
+        let ended = Servers.stop(job: Servers.job), why = "The user cut me off here." + (ended.isEmpty ? "" : " That also stopped the server: \(ended.joined(separator: ", ")).")
+        if !now.isEmpty { return keep(text, why) }
+        let did = ronin.lastSteps; history += [["role": "user", "content": text], ["role": "assistant", "content": (partial.trimmed + (did.isEmpty ? "" : "\n[Steps so far: \(did.joined(separator: "; "))]") + "\n[\(why)]").trimmed]]; trim()
     }
     /// Keeps everything DeepSeek had seen and done in an unfinished job, so "continue" goes on from there and does not start again.
     private func keep(_ text: String, _ why: String) {
@@ -144,7 +145,7 @@ import Foundation
             if !calls.isEmpty || !content.trimmed.isEmpty { now.append(m) }; piece = ""
             if calls.isEmpty {
                 // Cut off by the length limit, or an empty answer in the middle of a job: go on, instead of ending there.
-                guard long || content.trimmed.isEmpty && turn > 1, !last, nudges < 3 else { break }; nudges += 1
+                guard long || content.trimmed.isEmpty, !last, nudges < 3 else { break }; nudges += 1
                 now.append(["role": "user", "content": content.trimmed.isEmpty ? "(The app: that answer was empty. Go on with the job, or say the result if it is finished.)" : "(The app: that was cut off because it was too long. Go on exactly where you stopped.)"]); continue
             }
             chunk("\n")
@@ -185,7 +186,7 @@ import Foundation
         return true
     }
     /// Stands in for long text in an old call. A new call that carries it copied the gap, not the text.
-    static let left = "[…the rest of this text is left out here…]"
+    nonisolated static let left = "[…the rest of this text is left out here…]"
     private static func dropPictures(_ talk: inout [[String: Any]], keep: Int) {
         let l = talk.indices.filter { talk[$0]["content"] is [[String: Any]] }; guard l.count > keep else { return }
         for i in l.dropLast(keep == 0 ? 0 : 3).reversed() { talk.remove(at: i) }

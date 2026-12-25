@@ -3,7 +3,7 @@ import EventKit
 
 /// Everything the brain (DeepSeek or Claude) can call. To add a tool, add one entry to `Tools.all`: its name, what it does, what it needs, and the code.
 @MainActor struct Tool {
-    struct Need { var name: String, type: String, about: String, optional = false, items: [Need] = [] }
+    struct Need { var name: String, type: String, about: String, optional = false, blank = false, items: [Need] = [] }
     var name: String, about: String, needs: [Need], run: (Args, Brain) async -> String
     init(_ n: String, _ a: String, _ needs: [Need] = [], _ run: @escaping (Args, Brain) async -> String) { name = n; about = a; self.needs = needs; self.run = run }
     /// The description in the format DeepSeek (and any OpenAI-style model) expects.
@@ -27,7 +27,13 @@ struct Args {
     func list(_ k: String) -> [Args] { ((raw[k] as? [[String: Any]]) ?? (raw[k] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[String: Any]] } ?? []).map(Args.init(raw:)) }
     func has(_ k: String) -> Bool { !text(k).isEmpty || (raw[k] as? [Any])?.isEmpty == false }
     func text(_ k: String) -> String { (raw[k] as? String ?? (raw[k] as? NSNumber)?.stringValue ?? "").trimmed }
-    func body(_ k: String) -> String { raw[k] as? String ?? "" }
+    /// Text exactly as sent. A model may send the content of a JSON file as an object: then it is written out.
+    func body(_ k: String) -> String {
+        if let s = raw[k] as? String { return s }; guard let v = raw[k], v is [Any] || v is [String: Any], let d = try? JSONSerialization.data(withJSONObject: v, options: [.prettyPrinted, .withoutEscapingSlashes]) else { return text(k) }
+        return String(decoding: d, as: UTF8.self) + "\n"
+    }
+    /// Whether a long text was copied from a shortened old call, with the gap in it.
+    var gap: Bool { func has(_ v: Any) -> Bool { (v as? String)?.contains(Brain.left) == true || (v as? [Any])?.contains(where: has) == true || (v as? [String: Any])?.values.contains(where: has) == true }; return has(raw) }
     func int(_ k: String) -> Int? { let k = k == "number" && raw[k] == nil ? ["item", "index", "id"].first { raw[$0] != nil } ?? k : k; return (raw[k] as? NSNumber)?.intValue ?? Int(text(k)) }
     func yes(_ k: String) -> Bool { (raw[k] as? Bool) ?? (text(k).lowercased() == "true") }
     /// `show: false`, in the ways a model may write it.
@@ -43,7 +49,7 @@ struct Args {
     static let no = "The user said no. Do not try again."
     static let locked = "That may hold passwords or keys, so it is off limits."
     static let settings = "That is outside the user's own files, or a hidden or settings file, so I don't change it."
-    static func need(_ n: String, _ a: String, _ t: String = "string", optional: Bool = false) -> Tool.Need { .init(name: n, type: t, about: a, optional: optional) }
+    static func need(_ n: String, _ a: String, _ t: String = "string", optional: Bool = false, blank: Bool = false) -> Tool.Need { .init(name: n, type: t, about: a, optional: optional, blank: blank) }
     static func when(_ d: Date) -> String { let f = DateFormatter(); f.dateFormat = "EEEE d MMMM, h:mm a"; return f.string(from: d) }
     static func exists(_ u: URL) -> Bool { FileManager.default.fileExists(atPath: u.path) }
 
@@ -51,7 +57,7 @@ struct Args {
     static func plain(_ c: String) -> Bool { c.trimmed.groups("^(?:ls|date|cal|df|du|uptime|whoami|sw_vers|say|which|wc|pwd|hostname|top -l 1|pmset -g|system_profiler|defaults read|ps)(?: [^;|&><`$\\n\\\\]*)?$") != nil }
 
     /// How much of a tool's answer the brain gets to see.
-    static func room(_ name: String) -> Int { name == "gather" ? 30_000 : 12_000 }
+    static func room(_ name: String) -> Int { ["gather": 30_000, "read_file": 24_000, "search_files": 22_000, "run_command": 14_000][name] ?? 12_000 }
 
     static let all: [Tool] = [
         // MARK: apps
@@ -108,20 +114,10 @@ struct Args {
         Tool("open_file", "Open a file or folder.", [need("path", "Full path")]) { a, b in
             let u = Mac.path(a.text("path")); if Guard.runs(u) { return "Opening that would run or install something, so the user must open it. It is at \(u.path)." }; if !Mac.isSafe(u) { guard exists(u) else { return "That file isn't there." }; guard await b.ronin.confirm("Open this file?", u.path, serious: true) else { return no } }
             b.ronin.step("Opening \(u.lastPathComponent)"); return Mac.openFile(u) },
-        Tool("read_file", "Read a text file.", [need("path", "Full path")]) { a, b in
-            let u = Mac.path(a.text("path")); if Mac.hiddenFromModel(u.path) { return locked }
-            guard exists(u) else { return "That file isn't there." }
-            guard await b.ronin.confirm("Read this file? Its text goes to \(b.who).", u.path) else { return no }
-            b.ronin.step("Reading \(u.lastPathComponent)"); b.sawPrivate = true; b.sawOutside = true
-            guard let d = try? Data(contentsOf: u, options: .mappedIfSafe), d.count < 5_000_000, let t = String(data: d, encoding: .utf8) else { return "It is not a text file I can read." }
-            return String(t.prefix(12_000)) },
-        Tool("write_file", "Create a text file, or replace one. A replaced file goes to the Trash first.", [need("path", "Full path"), need("text", "The whole content")]) { a, b in
-            let u = Mac.path(a.text("path")), old = exists(u); if !Mac.mayChange(u) { return settings }
-            if old, Mac.isFolder(u) { return "That is a folder." }
-            guard await b.ronin.confirm(old ? "Replace \(u.lastPathComponent)?" : "Create \(u.lastPathComponent)?", "\(u.path)\n\n\(a.body("text"))", serious: old) else { return no }
-            b.ronin.step("Writing \(u.lastPathComponent)")
-            do { try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); if old { try FileManager.default.trashItem(at: u, resultingItemURL: nil) }
-                try a.body("text").write(to: u, atomically: true, encoding: .utf8); return "Saved \(u.path)." + (old ? " The old version is in the Trash." : "") } catch { return "Could not write it: \(error.localizedDescription)" } },
+        Tool("read_file", "Read a file: text and code, PDF, Word, or a picture (its words, and the picture itself when you can see). A long one comes in parts, and says how to read on. Read a file before you change it.", [need("path", "Full path"), need("from", "First line to read, or first page of a PDF", "integer", optional: true), need("lines", "How many lines", "integer", optional: true)]) { a, b in await Files.read(a, b) },
+        Tool("edit_file", "Change part of a text or code file: put new text in place of old text. The old text must be copied exactly, with its spaces, and be there only once. Better than write_file for a small change in a file.", [need("path", "Full path"), need("old", "The exact text to replace, one or more whole lines", blank: true), need("new", "What comes in its place. Empty takes the old text out", blank: true), need("all", "true to change it everywhere in the file", "boolean", optional: true)]) { a, b in await Files.edit(a, b) },
+        Tool("search_files", "Search inside all files of a folder, or list its files, folders below it included. For finding code, a setting or a sentence. Answers with file, line number and line.", [need("folder", "Full path of the folder or file"), need("words", "Text or regex to look for. Leave out to only list the files", optional: true), need("files", "Only files like this, such as *.py", optional: true)]) { a, b in await Files.search(a, b) },
+        Tool("write_file", "Create a text or code file, or replace a whole one. The old version goes to the Trash. Send a very long file in parts: the first normally, the next ones with add true.", [need("path", "Full path"), need("text", "The whole content", blank: true), need("add", "true to put the text at the end of the file instead", "boolean", optional: true)]) { a, b in await Files.write(a, b) },
         Tool("move_file", "Move or rename a file or folder. Never overwrites.", [need("from", "Full path now"), need("to", "Full path after, including the name")]) { a, b in
             let f = Mac.path(a.text("from")), t = Mac.path(a.text("to")); if !Mac.mayChange(f) || !Mac.mayChange(t) { return settings }
             guard exists(f) else { return "That file isn't there." }; guard !exists(t) else { return "Something is already at \(t.path)." }
@@ -168,16 +164,8 @@ struct Args {
             if b.sawOutside { guard await b.ronin.confirm("Remember this?", a.text("fact")) else { return no } }
             b.ronin.step("Remembering"); return Mac.append("- " + a.text("fact").replacingOccurrences(of: "\n", with: " "), to: Config.memory) ? "Remembered." : "Could not save it." },
         // MARK: power tools
-        Tool("run_command", "Run a zsh command on the Mac, for things no other tool can do. The app runs it at once, or asks the user first when it opens a port, sends files or is risky in another way, so never ask yourself. rm moves things to the Trash. Anything that needs sudo, or could harm macOS or its security, is blocked.", [need("command", "The command")]) { a, b in
-            let c = a.body("command"); var agreed = false
-            switch Guard.verdict(c) {
-            case .block(let why): return "Blocked, because \(why). I never do that, even when asked. Tell the user, and don't look for a way around it."
-            case .ask(let why): guard await b.ronin.confirm("Run this command?", "\(why)\n\n\(c)", always: true) else { return no }; agreed = true
-            case .run: guard await b.ronin.confirm("Run this command?", c, serious: !Tools.plain(c)) else { return no }
-            }
-            b.ronin.step("Running a command"); b.sawPrivate = true; b.sawOutside = true
-            let r = await Guard.run(c, agreed: agreed)
-            return "Exit code \(r.code)\(r.timedOut ? " (stopped after 60 seconds)" : "")\n" + r.out.prefix(10_000) },
+        Tool("run_command", "Run a zsh command on the Mac: scripts, tests, builds, git, package installs, many files at once, and things no other tool can do. The app runs it at once, or asks the user first when it opens a port, sends files or is risky in another way, so never ask yourself. rm moves things to the Trash. Anything that needs sudo, or could harm macOS or its security, is blocked.", [need("command", "The command"), need("folder", "Full path of the folder to run it in. Leave out for the home folder", optional: true), need("seconds", "How long it may take, normally 60, up to 1800. Give more for installs, builds and long tests", "integer", optional: true)]) { a, b in await Commands.run(a, b) },
+        Tool("local_server", "Start a server on this Mac to try out a website or app, such as npm run dev or python3 -m http.server 8000. It keeps running while you go on, and answers with its address. Only this Mac can reach it.", [need("action", "start, log (what it printed) or stop"), need("command", "The command, for start", optional: true), need("folder", "Full path of the project's folder, for start", optional: true), need("port", "The port, when it matters or when several run", "integer", optional: true), need("network", "true only when the user wants to open it on another device, such as their phone", "boolean", optional: true)]) { a, b in await Servers.use(a, b) },
         Tool("code_task", "Hand a coding job to Claude Code in the T3 Code app. The user picks the project and thread on screen. Returns once it is sent, not when the work is done.", [need("task", "The whole job, written clearly for a coding agent that has not heard this conversation. Keep to what the user asked."), need("project", "Project name if the user said one; it is only shown first in the list", optional: true)]) { a, b in
             await T3.hand(a.body("task"), project: a.text("project"), b) },
         // MARK: research
@@ -199,14 +187,15 @@ struct Args {
             return "Saved and opened: \(u.path)" },
     ]
     /// `Tool` has its own `run`, so the program starter is reached by this name here.
-    static func Ronin_run(_ e: String, _ a: [String], _ d: URL, _ t: Double) async -> Ran { await run(e, a, cwd: d, timeout: t) }
+    static func Ronin_run(_ e: String, _ a: [String], _ d: URL, _ t: Double, tidy: Bool = false) async -> Ran { await run(e, a, cwd: d, timeout: t, cap: 4000, tail: 7500, tidy: tidy, env: Guard.surroundings()) }
 
     static func call(_ name: String, _ json: String, _ b: Brain) async -> String {
         guard let t = all.first(where: { $0.name == name }) else { return "There is no tool called \(name)." }
         guard let a = Args(json) else { return "The arguments were not valid JSON. Send them again." }
         if Task.isCancelled { return "Stopped by the user." }
+        if a.gap { return "Nothing was done: \"\(Brain.left)\" is only a mark for text that was left out of an old message. Send the real text; read the file again if you need it." }
         b.acted = true
-        let missing = t.needs.filter { !$0.optional && !a.has($0.name) }.map(\.name)
+        let missing = t.needs.filter { !$0.optional && !a.has($0.name) && !($0.blank && a.raw[$0.name] != nil) }.map(\.name)
         let t0 = Date(), r = missing.isEmpty ? await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
         if b.ronin.headless { print("  \(name): \(String(format: "%.1f", Date().timeIntervalSince(t0))) s") }; Trail.tool(name, a, r, Date().timeIntervalSince(t0)); return r
     }

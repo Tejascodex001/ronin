@@ -45,7 +45,7 @@ import SwiftUI
     }
     /// Opening the app again, from Spotlight or the Dock, brings him back and opens the panel.
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if card != nil { type() }; return false }
-    func applicationWillTerminate(_ n: Notification) { ronin?.brain.claude.quit() }
+    func applicationWillTerminate(_ n: Notification) { Servers.quit(); ronin?.brain.claude.quit() }
     /// The icon sits where you left it, or in the bottom right corner. The panel opens towards the free side.
     func place() {
         let z = CGFloat(44), main = NSScreen.main?.visibleFrame ?? .zero; var p = NSPoint(x: main.maxX - z - 16, y: main.minY + 16)
@@ -149,7 +149,7 @@ import SwiftUI
             await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(600))
         }
         if let f = value("--live") { let t0 = Date(); ronin.beginLive(file: URL(filePath: f)); while ronin.live, Date().timeIntervalSince(t0) < (Double(value("--for") ?? "") ?? 40) { try? await Task.sleep(for: .milliseconds(100)) }; await ronin.finished(); print("RONIN (\(ronin.by)):", ronin.reply.prefix(600)) }
-        Screen.rest(); ronin.brain.claude.quit(); exit(0)
+        Screen.rest(); Servers.quit(); ronin.brain.claude.quit(); exit(0)
     }
     /// Shows him for real and writes pictures of the icon and panel, for checking without anyone at the Mac.
     func demo() async {
