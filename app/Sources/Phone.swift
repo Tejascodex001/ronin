@@ -44,7 +44,8 @@ import AppKit
                 if !ok { if i + 1 < steps.count { list += "Stopped there; \(steps.count - i - 1) steps not done.\n" }; break }
             }
             if Task.isCancelled { return "Stopped by the user." }
-            let s = try await look(h); if a.yes("picture") { if b.sees { b.picture = await h.picture() } else { said += "(No picture: you can't see pictures.)\n" } }
+            let s = try await look(h); if !gone, told.insert("clipped" + s.mark).inserted { for t in await h.clipped() { let p = "Text is cut off, now or when people choose larger letters: \"\(t.prefix(200))\"."; if told.insert(p).inserted { note(p) } } }
+            if a.yes("picture") { if b.sees { b.picture = await h.picture() } else { said += "(No picture: you can't see pictures.)\n" } }
             return said + (list.isEmpty ? "" : "Steps:\n\(list)") + report(s, h, !steps.isEmpty)
         } catch let e as Trouble { return Task.isCancelled ? "Stopped by the user." : (said + e.text) } catch { return "Stopped by the user." }
     }
@@ -112,7 +113,7 @@ import AppKit
     /// Puts the keyboard away with the back key. That key would close the app when the keyboard is only just sliding out by itself, so it is looked at twice.
     private func hide(_ h: Hands) async throws -> PhoneScreen {
         var s = try await look(h); guard s.keys != nil else { return s }
-        try await h.quiet(200, 900, 450); s = try await look(h); guard s.keys != nil else { return s }; try await h.key(4); return try await settle(h, 1.5)
+        try await h.quiet(200, 900, 450); s = try await look(h); guard s.keys != nil, try await h.hideKeys() else { return s }; return try await settle(h, 1.5)
     }
     private func report(_ s: PhoneScreen, _ h: Hands, _ did: Bool) -> String {
         let l = s.controls(); shown = PhoneScreen.keys(l, s); places = l.map(\.box)
@@ -141,7 +142,7 @@ import AppKit
             if text.isEmpty { _ = try await look(h) }
             return gone ? (false, "The app CRASHED while waiting.") : text.isEmpty ? (true, "Waited \(Int(most)) seconds.") : (false, "\"\(text)\" did not come up within \(Int(most)) seconds.")
         case "back":
-            let was = try await hide(h).mark; try await h.key(4); let n = try await settle(h); if gone { return (false, "Going back made the app CRASH.") }
+            let was = try await hide(h).mark; try await h.back(); let n = try await settle(h); if gone { return (false, "Going back made the app CRASH.") }
             if n.home { gone = true; return (true, "Back closed the app." + told()) }; return (true, "Went back." + (n.mark == was ? " NOTHING on the screen changed after it." : "") + told())
         case "home", "rotate":
             let old = try await look(h); var r = ""
@@ -160,7 +161,10 @@ import AppKit
         let who = "\"\(s.name(n).isEmpty ? s.kind(n) + " without a name" : s.name(n))\""
         guard n.can("n") else { return (false, "\(who) is disabled, so a person can't use it now.") }
         // A person puts the keyboard away when it lies over what they want to tap.
-        if let k = s.keys, n.box.mid.y >= k.t { s = try await hide(h); guard let x = s.same(n) else { return (false, "\(who) went away with the keyboard.") }; n = x }
+        if let k = s.keys, n.box.mid.y >= k.t { s = try await hide(h); guard let x = s.same(n) else { return (false, "\(who) went away with the keyboard.") }; n = x
+            for _ in 0..<4 { guard let k = s.keys, n.box.mid.y >= k.t else { break }; let m = s.mark; guard try await swipe("down", s, nil, h) else { break }; s = try await settle(h, 1.5); guard let x = s.same(n), s.mark != m else { break }; n = x }
+            if let k = s.keys, n.box.mid.y >= k.t { note("The keyboard lies over \(who), and scrolling doesn't bring it up."); return (false, "\(who) is behind the keyboard, and scrolling doesn't bring it up. This phone has no key to put the keyboard away; in many apps enter does it.") }
+        }
         guard let p = s.spot(n) else { return (false, "\(who) is covered by \(s.cover(n)), so a person can't tap it.") }
         if what == "type" { return try await type(text, n, who, more, p, h, told) }
         let was = s.mark, seen = what == "click" ? try await h.glance() : nil; try await h.tap(p, 60); var now = try await settle(h); defer { tapped = n.box }
@@ -176,7 +180,7 @@ import AppKit
         if now.mark == was, brief.isEmpty { try await h.quiet(300, 1500, 900); now = try await look(h); if gone { return (false, "Clicked \(who). The app CRASHED after it.") } }
         var r = "Clicked \(who)\(more)."
         if now.mark == was, brief.isEmpty { let a = try await h.glance(); r += seen != nil && a != nil && Phone.differ(seen!, a!, s.size, [tapped, n.box]) ? " Only the picture on the screen changed after it, no text or control." : " NOTHING on the screen changed after it." }
-        if now.home { gone = true; r += " The app closed itself." } else if now.front != s.front, now.front != app.id { r += now.front.groups("permissioncontroller|packageinstaller") != nil ? " The phone now asks whether the app may do something." : " That opened another app: \(now.front)." }
+        if now.home { gone = true; r += " The app closed itself." } else if now.front != s.front, now.front != app.id { r += now.front.groups("permissioncontroller|packageinstaller|springboard") != nil ? " The phone now asks whether the app may do something." : " That opened another app: \(now.front)." }
         return (true, r + told())
     }
     private func type(_ text: String, _ box: Node, _ who: String, _ more: String, _ p: Spot, _ h: Hands, _ told: () -> String) async throws -> (Bool, String) {
@@ -204,7 +208,7 @@ import AppKit
         let meta = parts.reduce(0) { $0 | (["ctrl": 4096, "control": 4096, "cmd": 65536, "meta": 65536, "shift": 1, "alt": 2, "option": 2][$1] ?? 0) }
         let codes = ["back": 4, "home": 3, "enter": 66, "return": 66, "tab": 61, "escape": 111, "esc": 111, "space": 62, "up": 19, "down": 20, "left": 21, "right": 22, "delete": 67, "backspace": 67, "end": 123, "pageup": 92, "pagedown": 93, "search": 84, "menu": 82, "volumeup": 24, "volumedown": 25]
         if ["enter", "return"].contains(last), meta == 0, let n = s.nodes.first(where: { $0.can("e") && $0.can("f") }), try await h.enter(n) {}
-        else if let c = codes[last] ?? (meta != 0 && last.count == 1 ? last.unicodeScalars.first.flatMap { $0.value >= 97 && $0.value <= 122 ? Int($0.value) - 68 : $0.value >= 48 && $0.value <= 57 ? Int($0.value) - 41 : nil } : nil) { try await h.key(c, meta) }
+        else if let c = codes[last] ?? (meta != 0 && last.count == 1 ? last.unicodeScalars.first.flatMap { $0.value >= 97 && $0.value <= 122 ? Int($0.value) - 68 : $0.value >= 48 && $0.value <= 57 ? Int($0.value) - 41 : nil } : nil) { guard try await h.key(c, meta) else { return (false, "This phone has no key \"\(k)\".") } }
         else if last.count == 1 { _ = try await h.keys(k.count == 1 ? k : last) } else { return (false, "I don't know the key \"\(k)\".") }
         let n = try await settle(h); if gone { return (false, "Pressed \(k). The app CRASHED after it.") }; if n.home { gone = true }
         return (true, "Pressed \(k)." + (n.mark == was && brief.isEmpty ? " NOTHING on the screen changed after it." : "") + told())
@@ -287,7 +291,10 @@ struct Box: Equatable {
     func screen() async throws -> PhoneScreen
     /// Waits until nothing moved for `gap` ms: at least `least`, at most `most`.
     func quiet(_ gap: Int, _ most: Int, _ least: Int) async throws
-    func tap(_ p: Spot, _ ms: Int) async throws; func swipe(_ a: Spot, _ b: Spot) async throws; func key(_ code: Int, _ meta: Int) async throws
+    func tap(_ p: Spot, _ ms: Int) async throws; func swipe(_ a: Spot, _ b: Spot) async throws; @discardableResult func key(_ code: Int, _ meta: Int) async throws -> Bool
+    func back() async throws; /// False when the phone has no way to put its keyboard away.
+    func hideKeys() async throws -> Bool; /// Texts that the phone itself says are cut off, when the screen didn't tell already.
+    func clipped() async -> [String]
     func keys(_ s: String) async throws -> Bool; func fill(_ n: Node, _ s: String) async throws -> Bool; func enter(_ n: Node) async throws -> Bool
     func rotate(_ side: Bool) async throws; func glance() async throws -> Data?; func picture() async -> Data?
     func faults(_ a: Phone.App) async -> [Fault]
@@ -393,11 +400,18 @@ struct PhoneScreen {
 
 /// A program that stays on, and what it prints, line by line.
 final class Line: @unchecked Sendable {
-    let p = Process(); private let lock = NSLock(), feed = Pipe(); private var rest = Data(), lines: [String] = [], waits: CheckedContinuation<String?, Never>?, turn = 0, over = false
-    init(_ exe: String, _ a: [String], env: [String: String]) throws {
-        let out = Pipe(); p.executableURL = URL(filePath: exe); p.arguments = a; p.environment = cleanEnvironment().merging(env) { $1 }; p.standardInput = feed; p.standardOutput = out; p.standardError = FileHandle.nullDevice; _ = fcntl(feed.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        out.fileHandleForReading.readabilityHandler = { [weak self] h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil }; self?.got(d) }; try p.run()
+    let p = Process(); private let lock = NSLock(), feed: FileHandle; private var rest = Data(), lines: [String] = [], waits: CheckedContinuation<String?, Never>?, turn = 0, over = false
+    /// `through`: a folder with two pipes in it, for a program whose own output is taken up by something else.
+    init(_ exe: String, _ a: [String], env: [String: String], through d: String? = nil) throws {
+        let into: FileHandle, from: FileHandle, out = Pipe(), to = Pipe(); p.executableURL = URL(filePath: exe); p.arguments = a; p.environment = cleanEnvironment().merging(env) { $1 }; p.standardError = FileHandle.nullDevice
+        if let d {   // open for both ways, so that opening doesn't wait for the other side
+            let i = Darwin.open(d + "/in", O_RDWR), o = Darwin.open(d + "/out", O_RDWR); guard i >= 0, o >= 0 else { throw Trouble("I couldn't open a way to the phone.") }; _ = fcntl(i, F_SETFD, FD_CLOEXEC); _ = fcntl(o, F_SETFD, FD_CLOEXEC)
+            into = FileHandle(fileDescriptor: i, closeOnDealloc: true); from = FileHandle(fileDescriptor: o, closeOnDealloc: true); p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice
+        } else { into = to.fileHandleForWriting; from = out.fileHandleForReading; p.standardInput = to; p.standardOutput = out }
+        feed = into; _ = fcntl(into.fileDescriptor, F_SETNOSIGPIPE, 1); source = from
+        from.readabilityHandler = { [weak self] h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil }; self?.got(d) }; if d != nil { p.terminationHandler = { [weak self] _ in self?.got(Data()) } }; try p.run()
     }
+    private let source: FileHandle
     var alive: Bool { p.isRunning && !lock.withLock { over } }
     private func got(_ d: Data) {
         lock.lock(); if d.isEmpty { over = true }; rest.append(d); while let i = rest.firstIndex(of: 10) { lines.append(String(decoding: rest[rest.startIndex..<i], as: UTF8.self)); rest = Data(rest[(i + 1)...]) }; if lines.count > 5000 { lines.removeFirst(lines.count - 5000) }
@@ -412,8 +426,8 @@ final class Line: @unchecked Sendable {
     }
     private func giveUp(_ t: Int?) { lock.lock(); var c: CheckedContinuation<String?, Never>?; if t == nil || t == turn { c = waits; waits = nil }; lock.unlock(); c?.resume(returning: nil) }
     func all() -> [String] { lock.withLock { let l = lines; lines = []; return l } }
-    func send(_ s: String) { try? feed.fileHandleForWriting.write(contentsOf: Data((s + "\n").utf8)) }
-    func stop() { try? feed.fileHandleForWriting.close(); if p.isRunning { p.terminate() } }
+    func send(_ s: String) { try? feed.write(contentsOf: Data((s + "\n").utf8)) }
+    func stop() { source.readabilityHandler = nil; got(Data()); try? feed.close(); if p.isRunning { p.terminate() } }
 }
 
 /// Android, with adb and the emulator from the SDK. Every call names the emulator, because others may be running for somebody else's work.
@@ -531,7 +545,10 @@ final class Line: @unchecked Sendable {
     func quiet(_ gap: Int, _ most: Int, _ least: Int) async throws { try await ask("quiet", gap, most, least) }
     func tap(_ p: Spot, _ ms: Int) async throws { try await ask("tap", p.x, p.y, ms) }
     func swipe(_ a: Spot, _ b: Spot) async throws { try await ask("swipe", a.x, a.y, b.x, b.y, 300) }
-    func key(_ c: Int, _ meta: Int) async throws { try await ask("key", c, meta) }
+    func key(_ c: Int, _ meta: Int) async throws -> Bool { try await ask("key", c, meta); return true }
+    func back() async throws { try await key(4) }
+    func hideKeys() async throws -> Bool { try await key(4, 0) }
+    func clipped() async -> [String] { [] }
     func keys(_ s: String) async throws -> Bool { try await ask("chars", Droid.pack(s))["ok"] as? Bool ?? false }
     func fill(_ n: Node, _ s: String) async throws -> Bool { try await ask("act", n.i, 0x200000, Droid.pack(s))["ok"] as? Bool ?? false }
     func enter(_ n: Node) async throws -> Bool { sdk < 30 ? false : try await ask("act", n.i, 16_908_372)["ok"] as? Bool ?? false }
@@ -601,5 +618,196 @@ final class Line: @unchecked Sendable {
     private static let reader = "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"
 }
 
-/// The iPhone simulator.
-@MainActor enum Pod { static func find(_ on: String, _ b: Brain) async throws -> Hands { throw Trouble("iPhone apps are not there yet.") }; static func off() {}; static func quit() {} }
+/// The iPhone simulator, with what comes with Xcode. simctl starts and installs; seeing and tapping is a user interface test that never ends by itself (`eyes`), so no window is needed and none comes up.
+@MainActor final class Pod: Hands {
+    let name: String, limits = " (On an iPhone simulator I can't tell where in the code an app hangs.)", cant: [String: String] = [:]
+    private let id: String; private var line: Line?, folder: URL?, app = "", exe = "", state = 0, since = Date(), said = false
+    /// The simulator he started himself, and what turns it off when Ronin is gone.
+    private static var mine: (id: String, watch: Process?)?
+    private init(_ i: String, _ n: String) { id = i; name = n }
+    @discardableResult private static func sim(_ a: [String], _ t: Double = 60) async -> Ran { await run("/usr/bin/xcrun", ["simctl"] + a, timeout: t, cap: 2_000_000, clean: true) }
+
+    static func find(_ on: String, _ b: Brain) async throws -> Hands {
+        // Without Xcode, asking for its tools would open a window that offers to install them.
+        let x = await run("/usr/bin/xcode-select", ["-p"]).out.trimmed; guard x.hasSuffix(".app/Contents/Developer"), FileManager.default.fileExists(atPath: x + "/Platforms/iPhoneSimulator.platform") else { throw Trouble("Testing iPhone apps needs Xcode with its iPhone simulator on this Mac.") }
+        guard let j = object(await sim(["list", "devices", "available", "-j"]).out), let d = j["devices"] as? [String: [[String: Any]]] else { throw Trouble("Xcode's simulators don't answer.") }
+        func age(_ k: String) -> Double { k.groups("iOS-(\\d+)-(\\d+)").flatMap { Double("\($0[1]).\($0[2])") } ?? 0 }
+        let all = d.filter { $0.key.contains("SimRuntime.iOS") }.sorted { age($0.key) > age($1.key) }.flatMap(\.value).compactMap { x -> (id: String, name: String, up: Bool)? in guard let i = x["udid"] as? String, let n = x["name"] as? String else { return nil }; return (i, n, x["state"] as? String == "Booted") }
+        func plain(_ s: String) -> String { s.lowercased().replacing(regex: "[^a-z0-9]+|simulator|^ios$", with: "") }
+        let q = plain(on), l = q.isEmpty ? all.filter { $0.name.contains("iPhone") } : all.filter { $0.id == on || plain($0.name) == q } + all.filter { plain($0.name).contains(q) }
+        guard let c = l.first(where: { $0.id == mine?.id }) ?? l.first(where: { $0.up && (q.isEmpty || plain($0.name) == q) }) ?? l.first else { throw Trouble(q.isEmpty ? "No iPhone simulator is set up. Add one in Xcode, Settings, Components." : "There is no simulator \"\(on)\". There are: \(all.prefix(20).map(\.name).joined(separator: ", ")).") }
+        if !c.up {
+            if mine != nil { off() }; b.ronin.step("Starting the simulator \(c.name)"); let r = await sim(["boot", c.id]); guard r.code == 0 || r.err.contains("current state: Booted") else { throw Trouble("The simulator \(c.name) didn't start: \(r.err.trimmed.suffix(300))") }
+            // When Ronin is gone, also after a crash of his, nobody else would turn off one without a window.
+            let p = Process(); p.executableURL = URL(filePath: "/bin/sh"); p.arguments = ["-c", "while kill -0 $1 2>/dev/null; do sleep 2; done; /usr/bin/xcrun simctl shutdown \"$2\"", "sh", "\(getpid())", c.id]; p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try? p.run(); mine = (c.id, p)
+        }
+        _ = await sim(["bootstatus", c.id], 180); if Task.isCancelled { throw CancellationError() }; return Pod(c.id, c.name)
+    }
+    static func off() { guard let m = mine else { return }; mine = nil; m.watch?.terminate(); Task { _ = await sim(["shutdown", m.id]) } }
+    /// The watcher sees that Ronin is gone, and turns the simulator off.
+    static func quit() {}
+    private static func object(_ s: String) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] }
+    func fits(_ on: String) -> Bool { on == id || !on.isEmpty && name.lowercased().contains(on.lowercased()) }
+
+    // MARK: eyes and hands
+    var alive: Bool { line?.alive == true }
+    /// Builds the test with the user's own Xcode, once for each version of it: three seconds.
+    private static func built() async throws -> URL {
+        let x = await run("/usr/bin/xcode-select", ["-p"]).out.trimmed, v = await run("/usr/bin/xcodebuild", ["-version"]).out, m = FileManager.default; var h: UInt64 = 5381; for c in (eyes + v).utf8 { h = h &* 33 &+ UInt64(c) }
+        let all = Config.dir.appending(path: "phone"), to = all.appending(path: "eyes-\(String(h, radix: 36))"); if m.fileExists(atPath: to.path) { return to }
+        let t = m.temporaryDirectory.appending(path: "ronin-eyes-\(getpid())-\(UInt32.random(in: 0 ... .max))"), a = t.appending(path: "Eyes-Runner.app"), b = a.appending(path: "PlugIns/Eyes.xctest"), p = x + "/Platforms/iPhoneSimulator.platform/Developer"; defer { try? m.removeItem(at: t) }
+        do {
+            try m.createDirectory(at: t, withIntermediateDirectories: true); try m.copyItem(atPath: p + "/Library/Xcode/Agents/XCTRunner.app", toPath: a.path); try m.moveItem(at: a.appending(path: "XCTRunner"), to: a.appending(path: "Eyes-Runner")); try m.createDirectory(at: b, withIntermediateDirectories: true)
+            func info(_ u: URL, _ more: [String: Any]) throws { let f = u.appending(path: "Info.plist"); let was = (try? PropertyListSerialization.propertyList(from: Data(contentsOf: f), format: nil)) as? [String: Any] ?? [:]; try PropertyListSerialization.data(fromPropertyList: was.merging(more) { $1 }, format: .xml, options: 0).write(to: f) }
+            try info(a, ["CFBundleExecutable": "Eyes-Runner", "CFBundleName": "Eyes-Runner", "CFBundleIdentifier": Pod.runner]); try info(b, ["CFBundleExecutable": "Eyes", "CFBundleName": "Eyes", "CFBundleIdentifier": "local.ronin.eyes", "CFBundlePackageType": "BNDL", "CFBundleVersion": "1", "MinimumOSVersion": "17.0"])
+            let f = t.appending(path: "Eyes.swift"); try ("import ObjectiveC\nimport UIKit\nimport XCTest\n" + eyes).write(to: f, atomically: true, encoding: .utf8); let sdk = await run("/usr/bin/xcrun", ["--sdk", "iphonesimulator", "--show-sdk-path"], clean: true).out.trimmed
+            let r = await run("/usr/bin/xcrun", ["--sdk", "iphonesimulator", "swiftc", "-swift-version", "5", "-parse-as-library", "-emit-library", "-Xlinker", "-bundle", "-module-name", "Eyes", "-target", "arm64-apple-ios17.0-simulator", "-sdk", sdk, "-F", p + "/Library/Frameworks", "-I", p + "/usr/lib", "-L", p + "/usr/lib", "-framework", "XCTest", "-Xlinker", "-rpath", "-Xlinker", "@executable_path/Frameworks", f.path, "-o", b.path + "/Eyes"], timeout: 120)
+            guard r.code == 0 else { throw Trouble("My eyes for the simulator can't be built with this Xcode:\n" + r.out.components(separatedBy: "\n").filter { $0.contains("error") }.prefix(3).joined(separator: "\n")) }
+            for u in [b, a] { _ = await run("/usr/bin/codesign", ["-fs", "-", u.path]) }
+            // Those of older versions are his own and no longer of use.
+            try? m.removeItem(at: all); try m.createDirectory(at: to, withIntermediateDirectories: true); try m.moveItem(at: a, to: to.appending(path: "Eyes-Runner.app")); return to
+        } catch let e as Trouble { throw e } catch { throw Trouble("My eyes for the simulator can't be built: \(error.localizedDescription)") }
+    }
+    private static let runner = "local.ronin.eyes.xctrunner"
+    func wake() async throws {
+        if alive { return }; let m = FileManager.default, from = try await Pod.built(), d = m.temporaryDirectory.appending(path: "ronin-pipes-\(getpid())-\(UInt32.random(in: 0 ... .max))"), x = await run("/usr/bin/xcode-select", ["-p"]).out.trimmed + "/Platforms/iPhoneSimulator.platform/Developer"
+        do {
+            try m.createDirectory(at: d, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]); guard mkfifo(d.path + "/in", 0o600) == 0, mkfifo(d.path + "/out", 0o600) == 0 else { throw Trouble("I couldn't open a way to the phone.") }; try m.copyItem(at: from.appending(path: "Eyes-Runner.app"), to: d.appending(path: "Eyes-Runner.app"))
+            let run: [String: Any] = ["__xctestrun_metadata__": ["FormatVersion": 1], "Eyes": ["TestBundlePath": "__TESTHOST__/PlugIns/Eyes.xctest", "TestHostPath": "__TESTROOT__/Eyes-Runner.app", "TestHostBundleIdentifier": Pod.runner, "UseUITargetAppProvidedByTests": true, "IsUITestBundle": true, "IsXCTRunnerHostedTestBundle": true, "ProductModuleName": "Eyes", "SystemAttachmentLifetime": "keepNever", "UserAttachmentLifetime": "keepNever", "TestTimeoutsEnabled": false,
+                "TestingEnvironmentVariables": ["RONIN_PIPES": d.path, "DYLD_FRAMEWORK_PATH": "\(x)/Library/Frameworks:\(x)/Library/PrivateFrameworks", "DYLD_LIBRARY_PATH": x + "/usr/lib"]] as [String: Any]]
+            try PropertyListSerialization.data(fromPropertyList: run, format: .xml, options: 0).write(to: d.appending(path: "eyes.xctestrun"))
+            line = try Line("/usr/bin/xcodebuild", ["test-without-building", "-xctestrun", d.path + "/eyes.xctestrun", "-destination", "id=" + id, "-derivedDataPath", d.path + "/out.d"], env: [:], through: d.path); folder = d
+        } catch let e as Trouble { throw e } catch { throw Trouble("The simulator can't be used: \(error.localizedDescription)") }
+        guard await line?.next(90)?.contains("ready") == true else { close(); if Task.isCancelled { throw CancellationError() }; throw Trouble("I can't look into \(name): Xcode's test tool didn't start there.") }
+    }
+    func close() {
+        guard let l = line else { return }; line = nil; l.stop(); let d = folder; folder = nil
+        // The helper leaves the simulator again, and with it goes the folder of the pipes.
+        let p = Process(); p.executableURL = URL(filePath: "/bin/sh"); p.arguments = ["-c", "/usr/bin/xcrun simctl uninstall \"$1\" \"$2\"; sleep 1; /bin/rm -rf \"$3\"", "sh", id, Pod.runner, d?.path ?? "/nonexistent"]; p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try? p.run()
+    }
+    @discardableResult private func ask(_ w: Any..., wait: Double = 60) async throws -> [String: Any] {
+        guard let line, line.alive else { throw Trouble("The connection to \(name) was lost. Give app again.") }; line.send(w.map { "\($0)" }.joined(separator: "\t"))
+        guard let s = await line.next(wait), let j = Pod.object(s) else { close(); if Task.isCancelled { throw CancellationError() }; throw Trouble("\(name) stopped answering for \(Int(wait)) seconds; the app may hang. Give app again.") }; return j
+    }
+    private static func pack(_ s: String) -> String { Data(s.utf8).base64EncodedString() }
+    func screen() async throws -> PhoneScreen { let j = try await ask("tree"); state = j["state"] as? Int ?? 0; var s = PhoneScreen(j, home: "-", app: app); if s.nodes.isEmpty, state == 2 || state == 3 { s.front = "another app" }; return s }
+    func quiet(_ gap: Int, _ most: Int, _ least: Int) async throws { try await ask("quiet", gap, most, least) }
+    func tap(_ p: Spot, _ ms: Int) async throws { try await ask("tap", p.x, p.y) }
+    func swipe(_ a: Spot, _ b: Spot) async throws { try await ask("swipe", a.x, a.y, b.x, b.y) }
+    func key(_ c: Int, _ meta: Int) async throws -> Bool { if c == 3 { try await ask("home"); return true }; if c == 4 { try await back(); return true }; guard meta == 0, let s = [66: "\n", 61: "\t", 62: " ", 67: "\u{8}"][c] else { return false }; return try await keys(s) }
+    /// An iPhone has no back button: a swipe from the left edge does it.
+    func back() async throws { let s = try await screen(); try await swipe(.init(x: 1, y: s.size.b / 2), .init(x: s.size.r * 3 / 4, y: s.size.b / 2)) }
+    func hideKeys() async throws -> Bool { false }
+    func keys(_ s: String) async throws -> Bool { try await ask("chars", Pod.pack(s))["ok"] as? Bool ?? false }
+    func fill(_ n: Node, _ s: String) async throws -> Bool { if s.isEmpty { try await ask("clear"); return true }; return try await keys(s) }
+    func enter(_ n: Node) async throws -> Bool { try await keys("\n") }
+    func rotate(_ side: Bool) async throws { try await ask("rotate", side ? 1 : 0); try await quiet(300, 3000, 900) }
+    func glance() async throws -> Data? { (try await ask("look")["grey"] as? String).flatMap { Data(base64Encoded: $0) } }
+    func picture() async -> Data? { ((try? await ask("shot"))?["jpeg"] as? String).flatMap { Data(base64Encoded: $0) } }
+    func clipped() async -> [String] { ((try? await ask("audit"))?["clipped"] as? [String] ?? []).filter { !$0.isEmpty } }
+
+    // MARK: apps
+    private func list() async -> [String: [String: Any]] {
+        let r = await Pod.sim(["listapps", id]); return (try? PropertyListSerialization.propertyList(from: Data(r.out.utf8), format: nil)) as? [String: [String: Any]] ?? [:]
+    }
+    func apps() async throws -> [Phone.App] { await list().filter { !$0.key.hasPrefix("local.ronin.eyes") }.map { .init(id: $0.key, start: $0.value["CFBundleExecutable"] as? String ?? "", name: $0.value["CFBundleDisplayName"] as? String ?? $0.value["CFBundleName"] as? String ?? $0.key) }.sorted { $0.name < $1.name } }
+    func install(_ f: URL) async throws -> Phone.App {
+        guard let i = (try? PropertyListSerialization.propertyList(from: Data(contentsOf: f.appending(path: "Info.plist")), format: nil)) as? [String: Any], let b = i["CFBundleIdentifier"] as? String else { throw Trouble("That is not an iPhone app.") }
+        if let p = i["CFBundleSupportedPlatforms"] as? [String], !p.contains("iPhoneSimulator") { throw Trouble("That app is built for \(p.joined(separator: ", ")), not for the simulator. Build it with -sdk iphonesimulator.") }
+        let r = await Pod.sim(["install", id, f.path], 180); guard r.code == 0 else { throw Trouble("The app didn't install: \(r.err.trimmed.suffix(400))") }
+        return .init(id: b, start: i["CFBundleExecutable"] as? String ?? "", name: i["CFBundleDisplayName"] as? String ?? i["CFBundleName"] as? String ?? b)
+    }
+    func launch(_ a: Phone.App, fresh: Bool) async throws -> Double? { app = a.id; exe = a.start; since = Date(); said = false; let j = try await ask("app", a.id, fresh ? 1 : 0); return fresh ? j["took"] as? Double : nil }
+
+    /// macOS writes a report for a crash in the simulator too, a few seconds later.
+    func faults(_ a: Phone.App) async -> [Fault] {
+        guard state == 1, !said else { return [] }; said = true; let d = NSHomeDirectory() + "/Library/Logs/DiagnosticReports", m = FileManager.default
+        for _ in 0..<24 {
+            for f in (try? m.contentsOfDirectory(atPath: d)) ?? [] where f.hasPrefix(exe) && f.hasSuffix(".ips") {
+                guard let t = (try? m.attributesOfItem(atPath: d + "/" + f))?[.modificationDate] as? Date, t > since, let s = try? String(contentsOfFile: d + "/" + f, encoding: .utf8), let cut = s.firstIndex(of: "\n"), let j = Pod.object(String(s[cut...])), (j["procPath"] as? String ?? "").contains(id) else { continue }
+                return [.init(text: "CRASH: " + Pod.cause(j, exe), fatal: true)]
+            }
+            if Task.isCancelled { break }; try? await Task.sleep(for: .milliseconds(400))
+        }
+        return [.init(text: "The app closed itself, and macOS wrote no crash report.", fatal: true)]
+    }
+    private static func cause(_ j: [String: Any], _ exe: String) -> String {
+        let e = j["exception"] as? [String: Any] ?? [:], notes = ((j["asi"] as? [String: Any])?.values.compactMap { ($0 as? [String])?.joined(separator: " ") } ?? []).filter { !$0.isEmpty }.joined(separator: ". "), images = j["usedImages"] as? [[String: Any]] ?? []
+        let threads = j["threads"] as? [[String: Any]] ?? [], n = j["faultingThread"] as? Int ?? 0, frames = j["lastExceptionBacktrace"] as? [[String: Any]] ?? (threads.indices.contains(n) ? threads[n]["frames"] as? [[String: Any]] : nil) ?? []
+        func image(_ f: [String: Any]) -> String { let i = f["imageIndex"] as? Int ?? -1; return images.indices.contains(i) ? images[i]["name"] as? String ?? "" : "" }
+        let own = frames.first { image($0).hasPrefix(exe) && $0["symbol"] != nil }, first = frames.first?["symbol"] as? String ?? ""
+        let what = !notes.isEmpty ? notes : first.contains("assertionFailure") ? "the app stopped itself: a failed check, such as a missing value it counted on" : "\(e["type"] as? String ?? "")\((e["signal"] as? String).map { " (\($0))" } ?? "")"
+        return String(what.prefix(500)) + (own.map { ". In the app's own code: \($0["symbol"] as? String ?? "")" + (($0["sourceFile"] as? String).map { f in " (\(f):\(own?["sourceLine"] as? Int ?? 0))" } ?? "") } ?? "")
+    }
+
+    /// Runs inside the simulator, built on this Mac. It gets one line at a time through a pipe in a private folder, and answers with one line of JSON.
+    private static let eyes = #"""
+final class Eyes: XCTestCase {
+    var app: XCUIApplication!, id = "", front: XCUIApplication!; let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    // A step that doesn't work is Ronin's to explain, not the end of the test.
+    override func record(_ issue: XCTIssue) {}
+    @MainActor func testEyes() throws {
+        // XCTest waits until nothing moves any more before each tap. An app with a turning circle would hold everything up for a minute, so Ronin does his own waiting.
+        if let c = NSClassFromString("XCUIApplicationProcess") {
+            var n: UInt32 = 0; let l = class_copyMethodList(c, &n)
+            for i in 0..<Int(n) { let m = l![i]; guard NSStringFromSelector(method_getName(m)).hasPrefix("waitForQuiescence"), let t = method_getTypeEncoding(m), t.pointee == 118 else { continue }; method_setImplementation(m, imp_implementationWithBlock({ _ in } as @convention(block) (AnyObject) -> Void)) }
+        }
+        let d = ProcessInfo.processInfo.environment["RONIN_PIPES"] ?? ""; guard let r = fopen(d + "/in", "r"), let w = fopen(d + "/out", "w") else { return }
+        func say(_ j: [String: Any]) { fputs(String(decoding: (try? JSONSerialization.data(withJSONObject: j)) ?? Data("{}".utf8), as: UTF8.self) + "\n", w); fflush(w) }
+        say(["ready": 1]); var p: UnsafeMutablePointer<CChar>?, n = 0
+        while getline(&p, &n, r) > 0, let p { let t = Date(); var j = answer(String(cString: p).trimmingCharacters(in: .newlines).components(separatedBy: "\t")); j["ms"] = Date().timeIntervalSince(t) * 1000; say(j) }
+    }
+    @MainActor func answer(_ a: [String]) -> [String: Any] {
+        func text() -> String { String(decoding: Data(base64Encoded: a[1]) ?? Data(), as: UTF8.self) }
+        func at(_ i: Int) -> XCUICoordinate { (front ?? board).coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: Double(a[i]) ?? 0, dy: Double(a[i + 1]) ?? 0)) }
+        switch a[0] {
+        case "app": id = a[1]; app = XCUIApplication(bundleIdentifier: id); front = app; let t = Date(); if a[2] == "1" { app.launch() } else { app.activate() }; let ok = app.wait(for: .runningForeground, timeout: 15); return ["ok": ok, "took": Date().timeIntervalSince(t)]
+        case "tree": return tree()
+        case "quiet": let gap = Double(a[1])! / 1000, most = Double(a[2])! / 1000, least = Double(a[3])! / 1000, t = Date(); var was = Data(), since = Date()
+            while Date().timeIntervalSince(t) < most { let s = (try? JSONSerialization.data(withJSONObject: tree(), options: .sortedKeys)) ?? Data(); if s != was { was = s; since = Date() } else if Date().timeIntervalSince(since) >= gap, Date().timeIntervalSince(t) >= least { break }; usleep(30_000) }
+        case "tap": at(1).tap()
+        case "swipe": at(1).press(forDuration: 0.02, thenDragTo: at(3), withVelocity: 900, thenHoldForDuration: 0.1)
+        case "home": XCUIDevice.shared.press(.home)
+        case "rotate": XCUIDevice.shared.orientation = a[1] == "1" ? .landscapeLeft : .portrait
+        case "chars": guard app.keyboards.firstMatch.waitForExistence(timeout: 1.5) else { return ["ok": false] }; app.typeText(text().replacingOccurrences(of: "\u{8}", with: XCUIKeyboardKey.delete.rawValue))
+        case "clear": app.typeKey("a", modifierFlags: .command); app.typeText(XCUIKeyboardKey.delete.rawValue)
+        case "audit": var l: [String] = []; try? app.performAccessibilityAudit(for: [.textClipped]) { i in l.append(i.element?.label ?? ""); return true }; return ["clipped": l]
+        case "look": let g = draw(CGSize(width: 32, height: 64)).cgImage!, c = CGContext(data: nil, width: 32, height: 64, bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!; c.draw(g, in: CGRect(x: 0, y: 0, width: 32, height: 64)); return ["grey": Data(bytes: c.data! + 64, count: 32 * 62).base64EncodedString()]
+        case "shot": let s = XCUIScreen.main.screenshot().image.size, k = min(1, 1100 / max(s.width, s.height)); return ["jpeg": draw(CGSize(width: s.width * k, height: s.height * k)).jpegData(compressionQuality: 0.75)?.base64EncodedString() ?? ""]
+        default: return ["error": "unknown"]
+        }
+        return ["ok": true]
+    }
+    @MainActor func draw(_ z: CGSize) -> UIImage { let f = UIGraphicsImageRendererFormat(); f.scale = 1; let i = XCUIScreen.main.screenshot().image; return UIGraphicsImageRenderer(size: z, format: f).image { _ in i.draw(in: CGRect(origin: .zero, size: z)) } }
+
+    /// The same shape as the Android reader's answer. A question of the phone itself, such as for the camera, belongs to the home screen and comes first.
+    @MainActor func tree() -> [String: Any] {
+        var w: [[String: Any]] = [], state = Int(app?.state.rawValue ?? 0), why = ""; front = app
+        func add(_ s: XCUIElementSnapshot, _ pkg: String) {
+            var n: [[Any]] = [], keys: CGRect?
+            if let a = last(s, [.alert]) { walk(a, 0, &n, &keys, s.frame) } else {
+                // The keyboard has windows of its own. What lies on it is the phone's; a bar that the app put above it is the app's.
+                for c in s.children { var m: [[Any]] = [], k: CGRect?; walk(c, 0, &m, &k, s.frame); if let k { keys = keys?.union(k) ?? k; m.removeAll { let b = $0[9] as? [Int] ?? [0, 0, 0, 0]; return (b[1] + b[3]) / 2 >= Int(k.minY) } }; n += m }
+            }
+            if let k = keys, k.minY >= s.frame.maxY - 20 { keys = nil }   // slid out
+            w.append(["type": 1, "layer": 0, "active": true, "pkg": pkg, "box": box(s.frame), "from": 0, "nodes": n]); if let keys { w.append(["type": 2, "layer": 1, "box": box(keys), "from": 0, "nodes": []]) }
+        }
+        if board.alerts.firstMatch.exists, let s = try? board.snapshot() { front = board; add(s, "com.apple.springboard") }
+        else if state == 4 { do { add(try app.snapshot(), id) } catch { why = "\(error)"; state = Int(app.state.rawValue) } }
+        return ["windows": w, "state": state, "why": why]
+    }
+    @MainActor func last(_ s: XCUIElementSnapshot, _ k: Set<XCUIElement.ElementType>) -> XCUIElementSnapshot? { for c in s.children.reversed() { if let x = last(c, k) { return x } }; return k.contains(s.elementType) ? s : nil }
+    func box(_ r: CGRect) -> [Int] { r.isNull || r.isInfinite ? [0, 0, 0, 0] : [Int(r.minX), Int(r.minY), Int(r.maxX), Int(r.maxY)] }
+    static let kinds: [XCUIElement.ElementType: (String, String)] = [.button: ("Button", "c"), .link: ("Link", "c"), .cell: ("Cell", "c"), .icon: ("Icon", "c"), .menuItem: ("MenuItem", "c"), .tab: ("Tab", "c"), .popUpButton: ("Button", "c"), .menuButton: ("Button", "c"), .comboBox: ("Button", "c"),
+        .textField: ("TextField", "ce"), .searchField: ("TextField", "ce"), .textView: ("TextField", "ce"), .secureTextField: ("TextField", "cep"), .switch: ("Switch", "ck"), .toggle: ("Switch", "ck"), .checkBox: ("CheckBox", "ck"), .radioButton: ("RadioButton", "ck"), .slider: ("Slider", "g"), .pickerWheel: ("Slider", "g"), .stepper: ("Stepper", ""),
+        .scrollView: ("ScrollView", "r"), .table: ("ScrollView", "r"), .collectionView: ("ScrollView", "r"), .webView: ("ScrollView", "r"), .image: ("Image", ""), .staticText: ("Text", ""), .activityIndicator: ("ProgressBar", "")]
+    @MainActor func walk(_ s: XCUIElementSnapshot, _ d: Int, _ out: inout [[Any]], _ keys: inout CGRect?, _ clip: CGRect) {
+        if s.elementType == .keyboard || ["inputView", "SystemInputAssistantView"].contains(s.identifier) { keys = keys?.union(s.frame) ?? s.frame; return }; if out.count > 1500 || s.label.contains("scroll bar, ") { return }
+        let k = Eyes.kinds[s.elementType] ?? ("View", ""), r = s.frame.intersection(clip), value = s.value.map { "\($0)" } ?? "", hint = s.placeholderValue ?? "", edit = k.1.contains("e"); var f = k.1
+        if s.isEnabled { f += "n" }; if s.isSelected { f += "s" }; if !r.isNull, r.width >= 1, r.height >= 1 { f += "v" }; if f.contains("k"), value == "1" { f += "x" }; let o = s as AnyObject, has = Selector(("hasKeyboardFocus")); if edit, o.responds(to: has), o.value(forKey: "hasKeyboardFocus") as? Bool == true { f += "f" }; if edit, value.isEmpty || value == hint { f += "h" }
+        out.append([d, k.0, edit ? value : s.label, edit ? s.label : "", hint, s.identifier, "", edit || f.contains("k") ? "" : value, f, box(r), "", 0])
+        let inner = k.1.contains("r") && !r.isNull ? r : clip; for c in s.children { walk(c, d + 1, &out, &keys, inner) }
+    }
+}
+"""#
+}
