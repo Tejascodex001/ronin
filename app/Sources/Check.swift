@@ -9,6 +9,8 @@ enum Check {
     /// Tools that change something, or work something out.
     private static let acts: Set<String> = ["run_command", "write_file", "edit_file", "move_file", "trash_file", "click", "type_text", "press_key", "do_steps", "drag", "add_event", "add_reminder", "draft_email", "local_server", "test_page"]
     static func acted(_ d: Did) -> Bool { acts.contains(d.name) }
+    /// It made or changed something itself. A command counts as looking: it is what he proves things with.
+    static func changed(_ d: Did) -> Bool { acts.contains(d.name) && !["run_command", "test_page"].contains(d.name) }
     /// Worth a look: it did something, and either took a few steps or was asked for several things.
     static func due(_ did: [Did], _ asked: String) -> Bool {
         guard on else { return false }; let n = did.filter(acted).count
@@ -38,7 +40,7 @@ enum Check {
         return """
         (The app: the user has not seen that answer yet. First check it against the request, word for word: "\(asked.prefix(2000))"
         Go through every single thing it asks for or forbids: names, places, formats, numbers, order, what must stay as it was. For each one, is there a tool result AFTER your last change that shows it is right? What you meant to do, or a command that only ran without an error, is no proof. Look out for total rows, near-duplicates, odd names, cut-off lists, and later text that changes earlier text.\(bad.isEmpty ? "" : "\nThese steps failed, and nothing after them shows that the same thing worked: " + bad.joined(separator: "; "))
-        If something is wrong, missing or not proven, call tools now to look and put it right. If everything is proven, reply with only: OK)
+        If something is wrong, missing or not proven, call tools now to look and put it right. If everything is proven and that answer is right as it stands, reply with only: OK. If anything in it has to change, write the whole new answer.)
         """
     }
     static func fine(_ s: String) -> Bool { s.trimmed.groups("^[\"'*(]*ok(?:ay)?[\"'*).!]*$") != nil }

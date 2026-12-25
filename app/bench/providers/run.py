@@ -68,6 +68,13 @@ def _():
 def _(): o = ronin([mind('dies', name='One'), mind(name='Two')], job); has(o, 'I lost One halfway', 'continue with Two'); assert all(b['model'] == 'dies' for b in posts())
 @test('busy in the middle: it waits and goes on')
 def _(): has(ronin([mind('busy')], job), found)
+def play(*l): o = ronin([mind('script')], 'SCRIPT ' + json.dumps([['run_command', {'command': f'echo {i}'}] for i in range(3)] + list(l))); return re.search(r'RONIN \(Fake\): ([\s\S]*?)\n  \(', o)[1].strip(), o
+@test('his last look: the real answer is given, not the OK')
+def _():
+    a, o = play('It is 42.', 'OK'); assert a == 'It is 42.', o; a, o = play('It is 42.', ['run_command', {'command': 'echo 42'}], 'OK'); assert a == 'It is 42.', o; assert o.count('Checking that') == 1, o
+    a, o = play('It is 42.', ['run_command', {'command': 'echo 43'}], 'It is 43.'); assert a == 'It is 43.', o; a, o = play('It is 42.', 'It is 43.'); assert a == 'It is 43.', o
+    a, o = play('It is 42.', ['write_file', {'path': box + '/sum.txt', 'text': '43'}], 'OK', 'It is 43 now.'); assert a == 'It is 43 now.', o
+    a, o = play('It is 42.', ['run_command', {'command': 'echo 42'}], '', 'OK'); assert a == 'It is 42.', o
 @test('a slow server')
 def _(): has(ronin([mind('slow')], job), found)
 @test('a model without tools')

@@ -157,15 +157,15 @@ import Foundation
         // The time rides with the message, not in the instructions: those must stay the same, or the server reads everything again at each step.
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         now = history + [["role": "user", "content": "(\(f.string(from: Date()))) \(text)"]]; defer { picture = nil }
-        var turn = 0, nudges = 0, seen: [String] = [], stuck = false, did: [Check.Did] = [], checks = 0, held = "", upTo = -1, from = 0, blank = 0, asking: Task<Void, Never>?; defer { asking?.cancel() }
+        var turn = 0, nudges = 0, seen: [String] = [], stuck = false, did: [Check.Did] = [], checks = 0, held = "", kept = "", keptAt = 0, upTo = -1, from = 0, blank = 0, asking: Task<Void, Never>?; defer { asking?.cancel() }
         while true {
             let last = turn >= Brain.limit || stuck
             if last { now.append(["role": "user", "content": stuck ? "(The app: you keep doing the same thing with the same result, so the tools are off now. Say in plain words what is done, what is not, and what stopped you.)" : "(The app: you have run out of steps, so the tools are off now. Say in plain words what is done and what is not.)"]) }
             Brain.shorten(&now, over: 60_000, keep: 3); Brain.squeeze(&now, over: 300_000, to: 100_000); piece = ""
             // Words that may be the end of a bigger job wait until they are checked, so nothing is said that turns out wrong.
-            let hold = !last && checks < 2 && did.count > upTo && Check.due(did, text)
+            let hold = !last && did.count > upTo && Check.due(did, text) && (checks == 0 || checks == 1 && did.dropFirst(max(0, upTo)).contains(where: Check.changed))
             if let a = asking { _ = try await unlessCut { _ = await within(20) { await a.value; return true }; return "" }; asking = nil }
-            var a = try await stream(m, now, tools: !last) { self.piece += $0; if !hold && held.isEmpty { chunk($0) } }; turn += 1; try Task.checkCancellation()
+            var a = try await stream(m, now, tools: !last) { self.piece += $0; if !hold && held.isEmpty && kept.isEmpty { chunk($0) } }; turn += 1; try Task.checkCancellation()
             // A call written as text that also stands in a page or file he read is a quote, and maybe a trap. It is not run.
             if !a.markup.isEmpty, copied(a.markup) { a.calls = [] }
             let content = a.text, calls = a.calls, long = a.long
@@ -187,15 +187,21 @@ import Foundation
                     // The look back is over. All fine: the answer that waited is given, and the look itself leaves the talk.
                     if Check.fine(content) || content.trimmed.isEmpty { now.removeSubrange(from...); chunk(held + (content.trimmed.isEmpty ? "\nI couldn't double-check this one." : "")) } else { chunk(content) }; held = ""; break
                 }
+                // He looked again with tools and says it was right: then the answer from before is the one to give, not that "OK".
+                if !kept.isEmpty, !long, Check.fine(content) {
+                    let same = !did.dropFirst(keptAt).contains(where: Check.changed), k = kept; kept = ""
+                    if same || last { now.append(["role": "assistant", "content": k]); chunk(k); break }
+                    upTo = did.count; now.append(["role": "user", "content": "(The app: the user has seen none of your answers yet, and you changed something since. Say the whole final answer now.)"]); continue
+                }
                 if hold, !long, !content.trimmed.isEmpty {
                     checks += 1; upTo = did.count; ronin.step("Checking that it's all done", quiet: true)
                     held = content; from = now.count; blank = 0; now.append(["role": "user", "content": Check.look(text, did)])
                     continue
                 }
-                guard long || content.trimmed.isEmpty, !last, nudges < 3 else { if hold || !held.isEmpty { chunk(content.trimmed.isEmpty ? held : content) }; break }; nudges += 1
+                guard long || content.trimmed.isEmpty, !last, nudges < 3 else { if hold || !held.isEmpty || !kept.isEmpty { chunk(content.trimmed.isEmpty ? (held.isEmpty ? kept : held) : content) }; break }; nudges += 1
                 now.append(["role": "user", "content": content.trimmed.isEmpty ? "(The app: that answer was empty. Go on with the job, or say the result if it is finished.)" : "(The app: that was cut off because it was too long. Go on exactly where you stopped.)"]); continue
             }
-            if !held.isEmpty { held = ""; if ronin.headless { print("  check: not done yet, going on") } } else if hold { chunk(content) }
+            if !held.isEmpty { kept = held; keptAt = did.count; held = ""; if ronin.headless { print("  check: not done yet, going on") } } else if hold, kept.isEmpty { chunk(content) }
             chunk("\n")
             for (c, ok) in zip(calls, whole) {
                 var r = ok ? String(try await unlessCut { await Tools.call(c.name, c.args, self) }.prefix(Tools.room(c.name)))
