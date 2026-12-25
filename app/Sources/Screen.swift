@@ -418,7 +418,9 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         let k = a.text("name").lowercased(), n = a.int("number"); guard !k.isEmpty else { return n }
         func fits(_ i: Item) -> Bool { i.label.lowercased().trimmed == k }
         if let n, n > 0, n <= s.items.count, fits(s.items[n - 1]) || s.items[n - 1].label.isEmpty { return n }
-        let l = s.items.indices.filter { fits(s.items[$0]) }; return l.count == 1 ? l[0] + 1 : 0
+        // "Help" on a page is not the Help in the menu bar: what is in the window comes first.
+        let l = s.items.indices.filter { fits(s.items[$0]) }, inside = l.filter { s.items[$0].role != "AXMenuBarItem" }
+        return l.count == 1 ? l[0] + 1 : inside.count == 1 ? inside[0] + 1 : 0
     }
     static func steps(_ b: Brain, _ l: [Args]) async -> String {
         guard !l.isEmpty else { return "Give at least one step." }; guard l.count <= 40 else { return "At most 40 steps at a time." }
