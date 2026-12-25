@@ -61,7 +61,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     private static func toy(_ s: Seen) -> Bool { s.id == "com.apple.calculator" }
     /// Buttons that send, spend, delete, publish or agree to something.
     static func serious(_ s: String) -> Bool {
-        s.groups("\\b(send|post|publish|reply|submit|pay|payment|buy|order|book|checkout|purchase|subscribe|unsubscribe|donate|transfer|withdraw|confirm|delete|remove|erase|trash|bin|discard|empty|clear|reset|share|invite|call|dial|install|uninstall|update|upgrade|accept|agree|allow|approve|authori[sz]e|grant|merge|deploy|run|execute|log ?out|sign ?out|log ?in|sign ?in|sign ?up|register|block|report|archive|cancel (order|subscription|booking)|restart|shut ?down|quit|save|replace|overwrite|upload|follow|unfollow|like|comment|join|leave|connect|disconnect|move to|turn (on|off)|enable|disable|yes|ok|continue|proceed|place|bid|rent|tweet|retweet|repost)\\b") != nil
+        s.groups("\\b(send|post|publish|reply|submit|pay|payment|buy|order|book|checkout|purchase|subscribe|unsubscribe|donate|transfer|withdraw|confirm|delete|remove|erase|trash|bin|discard|empty|clear|reset|share|invite|call|dial|install|uninstall|update|upgrade|accept|agree|allow|approve|authori[sz]e|grant|merge|deploy|run|execute|log ?out|sign ?out|log ?in|sign ?in|sign ?up|register|block|report|archive|cancel (order|subscription|booking)|restart|shut ?down|quit|save|replace|overwrite|upload|follow|unfollow|like|comment|join|leave|connect|disconnect|move to|turn (on|off)|enable|disable|yes|ok|continue|proceed|place|bid|rent|tweet|retweet|repost)\\b|\\badd (?:people|members?|collaborators?|users?|guests?)\\b|\\badd .{1,60} to (?:this |the |your )?(?:repo(?:sitory)?|team|organi[sz]ation|group|project|workspace|channel|server)\\b") != nil
     }
 
     // MARK: checks that a person is there
@@ -143,6 +143,43 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         return all.first { !$0.small && !$0.away } ?? all.first
     }
 
+    /// The page as the user has it in front of them, signed in as they are. Fetching its address again would show what a stranger sees. Nil when the browser doesn't tell.
+    static func webPage(_ b: Brain, _ id: String, _ url: String) async -> String? {
+        guard AXIsProcessTrusted(), let a = NSRunningApplication.runningApplications(withBundleIdentifier: id).first, await may(a, b) == nil else { return nil }; let pid = a.processIdentifier
+        for i in 0..<4 {
+            if i > 0 { let app = AXUIElementCreateApplication(pid); for k in ["AXManualAccessibility", "AXEnhancedUserInterface"] { _ = AXUIElementSetAttributeValue(app, k as CFString, kCFBooleanTrue) }; try? await Task.sleep(for: .milliseconds(700)); if Task.isCancelled { return nil } }
+            if let t = await off({ webText(pid, url) }), t.count > 80 { return t }
+        }
+        return nil
+    }
+    nonisolated private static func webText(_ pid: pid_t, _ url: String) -> String? {
+        let end = Date() + 5; AXUIElementSetMessagingTimeout(AXUIElementCreateApplication(pid), 0.8)
+        func bare(_ s: String) -> String { s.components(separatedBy: "#")[0].replacing(regex: "/$", with: "") }
+        func link(_ e: AXUIElement) -> String { (get(e, "AXURL") as? URL)?.absoluteString ?? "" }
+        // The page itself, not a frame inside it and not the browser's own side panel.
+        var page: AXUIElement?, line = windows(pid).prefix(6).map(\.el), n = 0
+        while page == nil, !line.isEmpty, n < 1500, Date() < end { let e = line.removeFirst(); n += 1; guard let r = read(e) else { continue }; if r.item.role == "AXWebArea" { if bare(link(e)) == bare(url) { page = e }; continue }; line += r.kids }
+        guard let page else { return nil }
+        var out: [String] = [], now = "", size = 0, links: [String] = [], had: Set<String> = [], nodes = 0
+        func add(_ s: String) { let t = s.trimmed; guard !t.isEmpty else { return }; now += (now.isEmpty ? "" : " ") + t; size += t.count + 1 }
+        func br() { if !now.isEmpty, out.last != now { out.append(now) }; now = "" }
+        func go(_ e: AXUIElement, _ depth: Int) {
+            nodes += 1; guard nodes < 6000, depth < 80, size < 7000, Date() < end, let r = read(e) else { return }; let i = r.item
+            switch i.role {
+            case "AXStaticText": add(i.value.isEmpty ? i.label : i.value); return
+            case "AXHeading": br(); r.kids.forEach { go($0, depth + 1) }; if r.kids.isEmpty { add(i.label) }; br(); return
+            case "AXLink":
+                let u = link(e), t = inner(e).isEmpty ? i.label : inner(e); add(t)
+                if t.count > 14 || links.count < 60 && t.count > 2, u.hasPrefix("http"), u.count < 300, links.count < 60, had.insert(u).inserted { links.append(t.prefix(110) + " -> " + u) }; return
+            case "AXTextField", "AXTextArea", "AXComboBox": if !i.secure, !(i.label + i.value).isEmpty { add("[\(i.label)\(i.value.isEmpty ? "" : ": " + i.value.prefix(200))]") }; return
+            case "AXButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton", "AXMenuButton", "AXTab": if !i.label.isEmpty { add("[" + i.label + "]") }; return
+            default: break
+            }
+            r.kids.forEach { go($0, depth + 1) }; if ["AXGroup", "AXRow", "AXList", "AXArticle", "AXSection", "AXParagraph", "AXCell"].contains(i.role), now.count > 40 || i.role != "AXCell" { br() }
+        }
+        go(page, 0); br(); let l = links.joined(separator: "\n").prefix(3500)
+        return out.joined(separator: "\n") + (l.isEmpty ? "" : "\n\nLinks on this page:\n" + l)
+    }
     nonisolated private static func walk(_ pid: pid_t, _ id: String, _ name: String, _ win: Win?, _ every: [Win]) -> Seen {
         let app = AXUIElementCreateApplication(pid); AXUIElementSetMessagingTimeout(app, 0.8); var s = Seen(pid: pid, id: id, app: name), lines: [String] = [], size = 0, nodes = 0; let end = Date() + 3
         let top = win.flatMap { read($0.el) }; s.win = win; s.all = every; s.focus = focusWindow(pid, every)

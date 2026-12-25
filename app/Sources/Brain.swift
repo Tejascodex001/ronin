@@ -53,7 +53,17 @@ import Foundation
     /// The brain this job goes to now, and what the one before it found out.
     var next: Mind?, handing = "", handed = false
     init(_ r: Ronin) { ronin = r }
-    func forget() { warming?.cancel(); warming = nil; chosen = nil; before = nil; coder = nil; mine = false; quitLogins(); Servers.stop(); Tester.shared.close(); Phone.shared.rest(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    /// What the app did by itself at once, without a brain. He hears of it with the next question, or "close it" and "where did you save it" would mean nothing to him.
+    private var meanwhile: [(said: String, did: String, at: Date)] = []
+    func beside(_ said: String, _ did: String) {
+        guard !did.trimmed.isEmpty, !did.hasPrefix("Cleared."), did != "Yes, I hear you." else { return }
+        meanwhile = (meanwhile + [(String(said.prefix(300)), String((did + (did.hasPrefix("Stopped.") ? Recorder.last.map { " The file: \($0.path)" } ?? "" : "")).prefix(500)), Date())]).suffix(6)
+    }
+    private func catchUp() -> String {
+        let l = meanwhile.filter { Date().timeIntervalSince($0.at) < 600 }; meanwhile = []; guard !l.isEmpty else { return "" }; for x in l { said += " " + x.said.lowercased() }
+        return "\n(The app: since your last answer these were done at once, without you. " + l.map { "The user said \"\($0.said)\" and was told \"\($0.did)\"" }.joined(separator: "; ") + ". Words like \"it\" may mean that.)"
+    }
+    func forget() { meanwhile = []; warming?.cancel(); warming = nil; chosen = nil; before = nil; coder = nil; mine = false; quitLogins(); Servers.stop(); Tester.shared.close(); Phone.shared.rest(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
@@ -85,13 +95,14 @@ import Foundation
 
     /// Answers `text`, calling `chunk` with words as they arrive.
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
-        if last != .distantPast, Date().timeIntervalSince(last) > 600 { forget() }
+        if last != .distantPast, Date().timeIntervalSince(last) > 600 { let l = meanwhile; forget(); meanwhile = l }
         last = Date(); hear(text); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = "", missed: String?; let out: (String) -> Void = { c in
             // The one you picked is not there: you hear that first, and never get another one without a word.
             if !c.trimmed.isEmpty, !spoke { spoke = true; if let m = missed { chunk("I can't reach \(m) right now, so \(self.mind?.name ?? "another brain") answers this one.\n\n") } }
             full += c; chunk(c)
         }
+        let news = catchUp()
         var all = cfg.minds.filter(\.on), why: [String] = [], text = text, i = -1; mind = nil; next = nil; handed = false; let plain = text
         let pick = once ?? chosen; if let f = pick { all = [f] + all.filter { !Switch.same($0, f) } }; once = nil
         while i + 1 < all.count {
@@ -99,7 +110,7 @@ import Foundation
             mind = m; who = m.who; ronin.by = m.by; alone = i == all.count - 1; picked = pick.map { Switch.same($0, m) } ?? false
             if let p = pick, !picked, !handed, i > 0, missed == nil { missed = p.name }
             if i > 0, let w = why.last { Trail.add("  \(m.name) steps in: \(w)"); ronin.step("\(m.name) steps in", quiet: true) }
-            var ask = text; if missed != nil { ask += "\n(The app: the user picked \(missed!), but it can't be reached at this moment, so you, \(m.name), answer this one. The user is told so already.)" } else if let b = before, !Switch.same(b, m), !history.isEmpty, !handed { ask += "\n(The app: the user switched to you. You are \(m.name) now; the answers before this came from \(b.name).)" }
+            var ask = text + news; if missed != nil { ask += "\n(The app: the user picked \(missed!), but it can't be reached at this moment, so you, \(m.name), answer this one. The user is told so already.)" } else if let b = before, !Switch.same(b, m), !history.isEmpty, !handed { ask += "\n(The app: the user switched to you. You are \(m.name) now; the answers before this came from \(b.name).)" }
             do {
                 if m.isLogin { try await login(m, ask, out); before = m; history += [["role": "user", "content": text], ["role": "assistant", "content": full.trimmed]]; trim() }
                 else {
@@ -113,7 +124,7 @@ import Foundation
                 all.insert(contentsOf: [n, m], at: i + 1); handed = true; acted = false
                 text = plain + "\n(The app: \(m.name) looked at this first and handed it to you, because it is programming. Do the whole job yourself with your tools, not with code_task unless it is about a project in T3 Code." + (did.isEmpty ? "" : " Steps so far: \(did).") + (handing.isEmpty ? "" : " What it found: \(handing.prefix(3000))") + ")"
             } catch {
-                if Task.isCancelled { cutOff(text, full); throw CancellationError() }
+                if Task.isCancelled { cutOff(text + news, full); throw CancellationError() }
                 let after = i + 1 < all.count ? all[i + 1].name : nil
                 // Nothing was done or said yet, so the next one can simply take the question.
                 if !acted, !spoke { guard m.isLogin || Brain.down(error), after != nil || !why.isEmpty || error is URLError else { throw error }; if !m.isLogin { doors[m] = (Date(), false, nil) }; why.append(error is URLError ? "I can't reach \(m.name) right now." : error.localizedDescription); full = ""; continue }
@@ -344,8 +355,18 @@ import Foundation
         if Overdrive.on || !sawPrivate || known.contains(u.absoluteString) || Outside.quoted(u, self) || named(h) || Brain.big.contains(h) && !u.path().hasPrefix("/url") { return true }
         // The address itself can carry private text to a stranger, in any part of it. The bare front page can't.
         if tail <= 1, h.count < 40 { return true }
+        if Brain.section(u, of: known) { return true }
         return await ronin.confirm("Open this link?", (Outside.carries(u, self) ? "The address comes from the text I read, with something added to it:" : "I made up this address myself, after reading something of yours:") + "\n\(u.absoluteString)", serious: true, always: true)
     }
+    /// A usual part of a page he already has: the settings or the issues of the repo that is open. These few words can't carry anything private.
+    static func section(_ u: URL, of known: Set<String>) -> Bool {
+        guard u.scheme == "https", u.query() == nil, u.fragment() == nil, u.user() == nil, u.port == nil, let h = u.host() else { return false }
+        return known.contains { k in
+            guard let b = URL(string: k), b.host() == h else { return false }; let p = b.path().split(separator: "/"), q = u.path().split(separator: "/")
+            return q.count > p.count && q.count <= p.count + 3 && Array(q.prefix(p.count)) == p && q.dropFirst(p.count).allSatisfy { sections.contains(String($0)) }
+        }
+    }
+    private static let sections: Set<String> = ["settings", "access", "collaborators", "issues", "pulls", "pull-requests", "merge_requests", "actions", "releases", "tags", "branches", "commits", "wiki", "projects", "security", "pulse", "graphs", "contributors", "discussions", "pipelines", "members", "about", "contact", "help", "faq", "docs", "pricing", "blog", "news", "account", "profile", "orders", "billing", "notifications", "inbox", "calendar", "videos", "playlists", "community"]
     /// The user asked for something to be done, not only looked up or read.
     var told: Bool { wish.groups("\\b(send|sent|reply|respond|answer (him|her|them)|messag\\w*|text|mail|e-?mail|write|tell|ask|post|publish|share|submit|fill|apply|register|sign|book|reserve|order|buy|pay|purchase|check ?out|add|creat\\w*|make|build|set|chang\\w*|updat\\w*|edit|fix|save|delet\\w*|remov\\w*|clean\\w*|clear|trash|erase|empty|tidy|organi[sz]e|sort|move|rename|install|uninstall|call|ring|join|leave|invite|accept|decline|confirm|approve|forward|comment|follow|unfollow|(un)?subscribe|cancel|log (in|out)|upload|download|click|press|tap|type|merge|push|commit|deploy)\\b") != nil }
     /// Whether something to keep for good comes from the user: they asked him to remember, or said it themselves. A page can't plant it.

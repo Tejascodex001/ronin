@@ -40,17 +40,17 @@ enum Web {
     }
 
     /// The readable text of a public page.
-    static func page(_ url: URL, limit: Int = 9000, from: Int = 1) async throws -> String {
+    static func page(_ url: URL, limit: Int = 9000, from: Int = 1, links: Bool = false) async throws -> String {
         let quick: Result<String, Error>
-        do { quick = .success(try await fetched(url, limit, from)) } catch { quick = .failure(error) }
-        if case .success(let t) = quick, t.count > 700 { return t }
+        do { quick = .success(try await fetched(url, limit, from, links)) } catch { quick = .failure(error) }
+        if case .success(let t) = quick, t.components(separatedBy: "\n\nLinks on this page:")[0].count > 700 { return t }
         if case .failure(let e) = quick, case Blocked.link = e { throw e }
         if case .failure(let e) = quick, case Blocked.inside = e { throw e }
         // empty or refused: some sites only show their text to a real browser
         let shown = await Browser.free.read(url); if shown.count > 400 { return String(shown.prefix(limit)) }
         return try quick.get()
     }
-    private static func fetched(_ url: URL, _ limit: Int, _ from: Int) async throws -> String {
+    private static func fetched(_ url: URL, _ limit: Int, _ from: Int, _ links: Bool) async throws -> String {
         let d = try await data(url, limit: 3_000_000, seconds: 12); if d.type == "application/pdf" || d.bytes.starts(with: Data("%PDF-".utf8)) {
             guard d.whole else { return "This PDF is too big or came too slowly to read." }
             guard let p = PDFDocument(data: d.bytes), !p.isLocked else { return "This PDF can't be opened." }
@@ -59,7 +59,18 @@ enum Web {
         let r = (text: String(decoding: d.bytes, as: UTF8.self), type: d.type)
         guard r.type.contains("html") || r.type.contains("text") || r.type.contains("json") || r.type.contains("xml") else { return "This link is a \(r.type) file, not a page I can read." }
         let title = r.text.groups("<title[^>]*>([\\s\\S]*?)</title>").map { plain($0[1]) } ?? ""
-        return String((title.isEmpty ? "" : title + "\n\n") .appending(r.type.contains("html") ? text(r.text) : r.text).prefix(limit))
+        let ways = links && r.type.contains("html") ? Web.links(r.text, url) : ""
+        return String((title.isEmpty ? "" : title + "\n\n") .appending(r.type.contains("html") ? text(r.text) : r.text).prefix(limit - ways.count)) + ways
+    }
+    /// Where the longer links of a page lead, so "what is the first story about" needs no guessing. The short ones are mostly menus.
+    static func links(_ html: String, _ base: URL) -> String {
+        guard let x = try? NSRegularExpression(pattern: "<a\\b[^>]*?\\bhref\\s*=\\s*[\"']([^\"'#][^\"']*)[\"'][^>]*>([\\s\\S]{1,600}?)</a>", options: .caseInsensitive) else { return "" }
+        let h = html.replacing(regex: "<(script|style|noscript|svg|nav|footer|template)\\b[\\s\\S]*?</\\1>", with: " "), n = h as NSString; var had: Set<String> = [], out = ""
+        for m in x.matches(in: h, range: NSRange(location: 0, length: n.length)) {
+            let name = plain(n.substring(with: m.range(at: 2))); guard name.count > 14, let u = URL(string: n.substring(with: m.range(at: 1)).entities.trimmed, relativeTo: base)?.absoluteURL, allowed(u), u.absoluteString.count < 300, had.insert(u.absoluteString).inserted else { continue }
+            let l = "\n" + name.prefix(110) + " -> " + u.absoluteString; if out.count + l.count > 3000 { break }; out += l
+        }
+        return out.isEmpty ? "" : "\n\nLinks on this page:" + out
     }
     static func text(_ html: String) -> String {
         html.replacing(regex: "<(script|style|noscript|svg|nav|header|footer|form|aside|template)\\b[\\s\\S]*?</\\1>", with: " ").replacing(regex: "<!--[\\s\\S]*?-->", with: " ")

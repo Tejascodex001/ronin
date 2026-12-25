@@ -62,24 +62,29 @@ enum Mac {
     static func openApp(_ name: String, show: Bool = true) async -> String {
         let a: (name: String, url: URL)
         switch named(name) { case .one(let n, let u): a = (n, u); case .several(let l): return "Several apps fit \"\(name)\": \(l.map(\.name).joined(separator: ", ")). Nothing was opened. Use the full name, and ask the user if it isn't clear which one."; case .none: return "I can't find an app called \(name)." }
-        if pretend != nil { return "Opening \(a.name)." }
+        if pretend != nil || Config.trial != nil { return "Opening \(a.name)." }
         let c = NSWorkspace.OpenConfiguration(); c.activates = show
-        do { _ = try await NSWorkspace.shared.openApplication(at: a.url, configuration: c); return show ? "Opening \(a.name)." : "\(a.name) is open behind the user's window. Look at it with look_at_screen." } catch { return "\(a.name) didn't open: \(error.localizedDescription)" }
+        // Said out loud, or he later takes an app for one that he opened himself and closes it.
+        let up = !running(a.url).isEmpty
+        do { _ = try await NSWorkspace.shared.openApplication(at: a.url, configuration: c); return show ? up ? "\(a.name) was open already. It's in front now." : "Opening \(a.name)." : "\(a.name) \(up ? "was open already, " : "is open ")behind the user's window. Look at it with look_at_screen." } catch { return "\(a.name) didn't open: \(error.localizedDescription)" }
+    }
+    /// The list of running apps can lag behind for one that has only just started, so its id is asked for as well.
+    private static func running(_ u: URL) -> [NSRunningApplication] {
+        let l = NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.standardizedFileURL == u.standardizedFileURL }
+        return (l.isEmpty ? Bundle(url: u)?.bundleIdentifier.map(NSRunningApplication.runningApplications(withBundleIdentifier:)) ?? [] : l).filter { !$0.isTerminated }
     }
     static func quitApp(_ name: String) async -> String {
         guard let a = app(name) else { return "I can't find an app called \(name)." }
-        // The list of running apps can lag behind for one that has only just started, so its id is asked for as well.
-        func up() -> [NSRunningApplication] { let l = NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.standardizedFileURL == a.url.standardizedFileURL }; return (l.isEmpty ? Bundle(url: a.url)?.bundleIdentifier.map(NSRunningApplication.runningApplications(withBundleIdentifier:)) ?? [] : l).filter { !$0.isTerminated } }
         if Config.trial != nil { return "Closed \(a.name)." }
-        let l = up(); guard !l.isEmpty else { return "\(a.name) isn't running." }; l.forEach { $0.terminate() }
-        for _ in 0..<30 { if up().isEmpty { return "Closed \(a.name)." }; if Task.isCancelled { return "Stopped by the user." }; try? await Task.sleep(for: .milliseconds(100)) }
-        return "\(a.name) is still open. It may be asking whether to save something."
+        let l = running(a.url); guard !l.isEmpty else { return "\(a.name) isn't running." }; l.forEach { $0.terminate() }
+        for _ in 0..<30 { if running(a.url).isEmpty { return "Closed \(a.name)." }; if Task.isCancelled { return "Stopped by the user." }; try? await Task.sleep(for: .milliseconds(100)) }
+        return "\(a.name) is still open. It may be asking whether to save something: look at it with look_at_screen and tell the user what it asks. Never pick Delete or Don't Save unless they said so."
     }
 
     // MARK: web and files
-    static let sites = ["youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "github": "https://github.com", "google": "https://www.google.com", "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai", "instagram": "https://www.instagram.com", "reddit": "https://www.reddit.com", "linkedin": "https://www.linkedin.com", "netflix": "https://www.netflix.com", "twitter": "https://x.com", "x": "https://x.com", "whatsapp": "https://web.whatsapp.com", "spotify": "https://open.spotify.com", "googlecalendar": "https://calendar.google.com", "googledrive": "https://drive.google.com", "amazon": "https://www.amazon.in", "wikipedia": "https://en.wikipedia.org"]
+    static let sites = ["youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "github": "https://github.com", "google": "https://www.google.com", "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai", "instagram": "https://www.instagram.com", "reddit": "https://www.reddit.com", "linkedin": "https://www.linkedin.com", "netflix": "https://www.netflix.com", "twitter": "https://x.com", "x": "https://x.com", "whatsapp": "https://web.whatsapp.com", "spotify": "https://open.spotify.com", "googlecalendar": "https://calendar.google.com", "googledrive": "https://drive.google.com", "amazon": "https://www.amazon.in", "wikipedia": "https://en.wikipedia.org", "hackernews": "https://news.ycombinator.com"]
     static func site(_ s: String) -> URL? {
-        if let u = sites[key(s)] { return URL(string: u) }
+        if let u = sites[key(s)] ?? sites[key(s.lowercased().replacing(regex: "^(?:the|my) | (?:web ?site|web ?page|site|page)$", with: ""))] { return URL(string: u) }
         let t = s.lowercased().replacing(regex: "^(?:the |a )?(?:web ?site|web ?page|site|page) ", with: "").replacingOccurrences(of: " dot ", with: ".").trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
         guard t.groups("^(https?://)?([a-z0-9-]+\\.)+[a-z]{2,}(:\\d+)?(/\\S*)?$") != nil else { return nil }
         return URL(string: t.hasPrefix("http") ? t : "https://" + t)
@@ -148,14 +153,19 @@ enum Mac {
     }
     static func openFile(_ u: URL) -> String {
         guard FileManager.default.fileExists(atPath: u.path) else { return "That file isn't there." }
-        return NSWorkspace.shared.open(u) ? "Opening \(u.lastPathComponent)." : "\(u.lastPathComponent) didn't open."
+        let who = NSWorkspace.shared.urlForApplication(toOpen: u).map { " in " + $0.deletingPathExtension().lastPathComponent } ?? ""
+        return NSWorkspace.shared.open(u) ? "Opening \(u.lastPathComponent)\(who)." : "\(u.lastPathComponent) didn't open."
+    }
+    static func openFile(_ u: URL, in a: (name: String, url: URL)) async -> String {
+        guard FileManager.default.fileExists(atPath: u.path) else { return "That file isn't there." }
+        do { _ = try await NSWorkspace.shared.open([u], withApplicationAt: a.url, configuration: .init()); return "\(u.lastPathComponent) is open in \(a.name)." } catch { return "\(a.name) didn't open it: \(error.localizedDescription)" }
     }
 
     // MARK: the page you're looking at
     static func browserScript(_ id: String) -> String {
         id == "com.apple.Safari"
-            ? "tell application id \"\(id)\"\nset t to current tab of front window\nset r to (URL of t) & linefeed & (name of t)\ntry\nset r to r & linefeed & (do JavaScript \"document.body.innerText.slice(0,9000)\" in t)\nend try\nreturn r\nend tell"
-            : "tell application id \"\(id)\"\nset t to active tab of front window\nset r to (URL of t) & linefeed & (title of t)\ntry\nset r to r & linefeed & (execute t javascript \"document.body.innerText.slice(0,9000)\")\nend try\nreturn r\nend tell"
+            ? "tell application id \"\(id)\"\nset t to current tab of front window\nset r to (URL of t) & linefeed & (name of t)\ntry\nset r to r & linefeed & (do JavaScript \"document.body.innerText.slice(0,7000)+'\\\\n\\\\nLinks on this page:\\\\n'+Array.from(document.links).filter(a=>a.innerText.trim().length>14&&a.href.startsWith('http')&&a.href.length<300).slice(0,30).map(a=>a.innerText.trim().slice(0,110)+' -> '+a.href).join('\\\\n')\" in t)\nend try\nreturn r\nend tell"
+            : "tell application id \"\(id)\"\nset t to active tab of front window\nset r to (URL of t) & linefeed & (title of t)\ntry\nset r to r & linefeed & (execute t javascript \"document.body.innerText.slice(0,7000)+'\\\\n\\\\nLinks on this page:\\\\n'+Array.from(document.links).filter(a=>a.innerText.trim().length>14&&a.href.startsWith('http')&&a.href.length<300).slice(0,30).map(a=>a.innerText.trim().slice(0,110)+' -> '+a.href).join('\\\\n')\")\nend try\nreturn r\nend tell"
     }
     /// The browser in use: the front one, else the default one, else any that is running.
     /// `mine`: the user's own default browser, running or not. Some other apps take web links too, so a browser is one that says it browses the web.
@@ -170,13 +180,14 @@ enum Mac {
     }
     /// The names of all browsers on this Mac, in small letters.
     static let browserNames: [String] = NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!).filter { (Bundle(url: $0)?.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String])?.contains("NSUserActivityTypeBrowsingWeb") == true }.map { $0.deletingPathExtension().lastPathComponent.lowercased() }
-    static func currentPage() async -> (url: String, text: String)? {
+    static func currentPage(_ b: Brain) async -> (url: String, text: String)? {
         guard let id = browser() else { return nil }
         let r = await run("/usr/bin/osascript", ["-e", browserScript(id)], timeout: 45); guard r.code == 0 else { return nil }
         let parts = r.out.split(separator: "\n", maxSplits: 2, omittingEmptySubsequences: false).map(String.init); guard let u = parts.first, u.hasPrefix("http") else { return nil }
         let title = parts.count > 1 ? parts[1] : "", body = parts.count > 2 ? parts[2].trimmed : ""
         if body.count > 40, body != "missing value" { return (u, title + "\n\n" + body) }
-        return (u, title + "\n\n" + ((try? await Web.page(URL(string: u)!)) ?? "(I can see the address and title, but not the text of this page.)"))
+        if let t = await Screen.webPage(b, id, u) { return (u, title + "\n\n" + t) }
+        return (u, title + "\n\n(This is what somebody who isn't signed in gets at this address. What the user sees may differ: look_at_screen shows it.)\n" + ((try? await Web.page(URL(string: u)!, links: true)) ?? "(I can see the address and title, but not the text of this page.)"))
     }
 
     static func isFolder(_ u: URL) -> Bool { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: u.path, isDirectory: &d) && d.boolValue }

@@ -3,7 +3,7 @@ import Foundation
 /// Reads Excel sheets and PowerPoint slides without any other program. Both are zip files with XML inside.
 enum Sheet {
     private static let most = 40_000_000   // a tiny zip can unpack to something huge, so there is a limit
-    private static func part(_ u: URL, _ name: String) async -> Data? {
+    static func part(_ u: URL, _ name: String) async -> Data? {
         let plain = name.reduce(into: "") { if "[]*?\\".contains($1) { $0 += "\\" }; $0.append($1) }
         let r = await run("/usr/bin/unzip", ["-p", u.path, plain], timeout: 30, cap: most, clean: true); return r.code == 0 && !r.out.isEmpty ? Data(r.out.utf8) : nil
     }

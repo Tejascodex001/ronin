@@ -7,7 +7,7 @@ import Vision
     /// How many characters one read gives.
     private nonisolated static let page = 22_500
     /// Files whose old version is already in the Trash, or that Ronin made himself, in this answer. They need no second copy.
-    private static var kept: Set<String> = []
+    static var kept: Set<String> = []
     static func begin() { kept = [] }
     /// The file behind a path, or nil when it may hold keys, both as named and where a link leads.
     static func open(_ p: String) -> URL? { let u = Mac.path(p); return Mac.hiddenFromModel(URL(filePath: (p as NSString).expandingTildeInPath).standardizedFileURL.path) || Mac.hiddenFromModel(u.path) ? nil : u }
@@ -97,7 +97,8 @@ import Vision
     private static func fake(_ u: URL) -> String? {
         switch u.pathExtension.lowercased() {
         case "doc", "docx", "rtf", "odt": return "Text alone is not a real document of that kind. Write an .html file, then turn it into one with run_command: textutil -convert docx file.html"
-        case "xls", "xlsx", "ppt", "pptx", "pdf", "pages", "numbers", "key", "png", "jpg", "jpeg", "gif", "webp", "heic", "zip", "mp3", "m4a", "mp4", "mov": return "Text alone is not a real file of that kind. Make it with a program through run_command, or write .csv, .html or .md instead."
+        case "xlsx", "xlsm": return "Use write_sheet for an Excel file."
+        case "xls", "ppt", "pptx", "pdf", "pages", "numbers", "key", "png", "jpg", "jpeg", "gif", "webp", "heic", "zip", "mp3", "m4a", "mp4", "mov": return "Text alone is not a real file of that kind. Make it with a program through run_command, or write .csv, .html or .md instead."
         default: return nil
         }
     }

@@ -176,10 +176,10 @@ import SwiftUI
     /// Does the whole job; also used by the headless test mode.
     func work(_ text: String) async {
         smile?.cancel(); glad = false
-        var text = text; let (said, job) = await brain.turn(text, cfg); if Task.isCancelled { return }; if let said { Trail.add("ASKED \(text)"); Trail.add("  \(said)"); tell(said); return }; text = job
+        var text = text; let (said, job) = await brain.turn(text, cfg); if Task.isCancelled { return }; if let said { Trail.add("ASKED \(text)"); Trail.add("  \(said)"); brain.beside(text, said); tell(said); return }; text = job
         if let s = Knowhow.teach(text) { tell(s); return }
-        if let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); tell(done); return }
-        if let done = await sensed(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); tell(done); return }; if Task.isCancelled { return }
+        if let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); brain.beside(text, done); tell(done); return }
+        if let done = await sensed(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); brain.beside(text, done); tell(done); return }; if Task.isCancelled { return }
         guard hasBrain else {
             tell((cfg.minds.isEmpty ? "I don't have a brain to think with yet. Pick one in Settings, Brain." : "All my brains are switched off in Settings.") + " I can still open apps and sites, search the web, find files, set reminders, take notes, and control sound."); return
         }
@@ -243,10 +243,11 @@ import SwiftUI
     /// `quiet` is for hands-on work (clicks, typing, scrolling): it happens on your screen, so the panel says nothing.
     func step(_ s: String, quiet: Bool = false) { if Task.isCancelled || quietBrain != nil { return }; if !quiet { steps.append(s) }; log.append(s); if !reply.trimmed.isEmpty { aside = true }; set(.working); if headless { print(quiet ? "  silent:" : "  step:", s) } }
     /// `serious` is for what can't easily be undone. Whether he asks at all is set in Settings, for each brain.
-    /// Test mode: say no to questions with these words in them.
+    /// Test mode: what fits this pattern is refused, also when nobody would have been asked.
     var never = ""
-    private func refuses(_ t: String) -> Bool { !never.isEmpty && t.localizedCaseInsensitiveContains(never) }
+    private func refuses(_ t: String) -> Bool { !never.isEmpty && t.groups(never) != nil }
     func confirm(_ title: String, _ detail: String, serious: Bool = false, always: Bool = false, yours: Bool = false) async -> Bool {
+        if headless, !waits, refuses(title.groups("^(?:Run|Press|Did you want)\\b") == nil ? title : title + "\n" + detail) { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), "-> refused in test mode"); return false }
         // `yours`: a question only the user can answer, or a step only they can do. Everything else is a permission, and Overdrive gives them all.
         if Overdrive.on, !yours { if headless { print("  overdrive, not asked:", title) }; Trail.add("  overdrive, not asked: \(title)"); return !Task.isCancelled }
         let brain = quietBrain ?? brain, level = brain.mind.map { m in cfg.minds.first { $0.id == m.id }?.ask ?? m.ask } ?? (Config.trial == nil ? "serious" : "never")
@@ -254,7 +255,7 @@ import SwiftUI
         // Files, commands and links were weighed one by one already, see Outside.
         let planted = serious && level == "never" && brain.sawOutside && !brain.weighed && !brain.told
         if !always, !planted, level == "never" || (level == "serious" && !serious) { if headless { print("  no need to ask:", title) }; return !Task.isCancelled }
-        if headless, !waits { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree && !refuses(title) ? "-> yes" : "-> refused in test mode"); return agree && !refuses(title) }
+        if headless, !waits { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree ? "-> yes" : "-> refused in test mode"); return agree }
         if Task.isCancelled || quietBrain != nil { return false }   // nobody is there to press Yes for a scheduled job
         ask = Ask(title: title, detail: detail); show(true); set(.asking); if aloud { voice.say(title, cfg) }
         let ok = await withCheckedContinuation { answer = $0 }
@@ -348,6 +349,15 @@ import SwiftUI
         if let g = t.groups("^(?:set |start )?(?:a |an )?(?:timer (?:for|of) )?(\\d+(?:\\.\\d+)?|an?) ?-?(second|minute|min|hour)s?(?: timer)?(?: for (.+))?$"), t.groups("timer") != nil {
             let n = Double(g[1]) ?? 1; return timer(g[2].hasPrefix("s") ? n / 60 : g[2].hasPrefix("h") ? n * 60 : n, g[3])
         }
+        // "Go to my browser", "go to YouTube", "open a new tab and go to Wikipedia". Words that are also parts of a page or of the settings stay with the brain, which knows what is open.
+        if let g = t.groups("^(?:open|make|get)(?: me)?(?: an?| one)? new tab,?(?: and)?(?: then)? (?:go to|goto|open) (.+)$"), let u = Mac.site(g[1]) { step("Opening \(u.host() ?? "")"); return await Tabs.show(u) }
+        // "My RDR browser": a name that was heard wrong. When no app is called that, it is the one browser that is yours.
+        if let g = t.groups("^(?:open|launch|start|go(?: back)? to|switch to|bring up|take me to) ((?:the |my )?((?:[a-z.]+ ){1,2})browser)$"), Mac.app(g[1]) == nil, Mac.app(g[2]) == nil, g[2].groups("\\b(?:tor|private|new|other|another|different|second|phone|file|test)\\b") == nil, let id = Mac.browser(mine: true), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { let n = u.deletingPathExtension().lastPathComponent; step("Opening \(n)"); return await Mac.openApp(n) }
+        if let g = t.groups("^(?:go|switch|jump|take me|get me|bring me)(?: back)?(?: over)? to (.+)$"), g[1].groups("^(?:the |my )?(?:settings?|system settings|calendar|mail|messages|notes|photos|music|contacts|maps|reminders|home|news|files|store|x)$") == nil {
+            if browser(g[1]), let id = Mac.browser(mine: true), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { let n = u.deletingPathExtension().lastPathComponent; step("Opening \(n)"); return await Mac.openApp(n) }
+            let n = g[1].replacing(regex: "^(?:the|my) | app$", with: ""); if Mac.exact(n), let a = Mac.app(n) { step("Opening \(a.name)"); return await Mac.openApp(a.name) }
+            if let u = Mac.site(g[1]) { step("Opening \(u.host() ?? "")"); return await Tabs.visit(u) }
+        }
         // Two jobs in one sentence: the brain does both.
         if hasBrain, t.groups("\\bthen\\b|(?:,| and| &) (?:also |please )?(?:tell|show|find|search|look|open|play|click|type|write|send|make|read|check|go|remind|set|ask)\\b") != nil { return nil }
         if t.groups("^(what(?:'s| is) the time|what time is it|time)$") != nil { let f = DateFormatter(); f.dateFormat = "h:mm a"; return "It's \(f.string(from: Date()))." }
@@ -364,7 +374,7 @@ import SwiftUI
             let w = g[1].replacing(regex: "^(the|my) | (file|document|folder)$", with: ""); step("Finding \(w)"); found(await Mac.findFiles(w))
             return hits.isEmpty ? "I can't find an app, site or file called \(w)." : "No app by that name, but these files match. Pick one."
         }
-        if let g = t.groups("^(?:quit|close) (.+)$"), let a = Mac.app(g[1]) { step("Closing \(a.name)"); return await Mac.quitApp(a.name) }
+        if let g = t.groups("^(?:quit|close) (.+)$"), let a = Mac.app(g[1]) { step("Closing \(a.name)"); let r = await Mac.quitApp(a.name); return !r.contains("still open") ? r : hasBrain ? nil : "\(a.name) is still open. It may be asking whether to save something." }
         if let s = await level(t) { return s }
         if let g = t.groups("^(?:set |turn |put )?(?:the )?(?:volume|sound)(?: up| down)?(?: to| at)? (\\d{1,3}) ?(?:%|percent)?$") { step("Volume \(g[1])"); return await Mac.volume(Int(g[1]) ?? 50) }
         if let g = t.groups("^(?:turn (?:the )?(?:volume|sound) (up|down)|(?:turn |volume )(up|down)(?: the (?:volume|sound))?|(louder|quieter))$") {
@@ -374,6 +384,8 @@ import SwiftUI
         if t.groups("^unmute(?: the)?(?: sound| volume)?$") != nil { step("Unmuting"); return await Mac.mute(false) }
         if t.groups("^(?:play|resume)(?: (?:the )?(?:music|song))?$") != nil { return await media("play") }
         if t.groups("^pause(?: (?:the )?(?:music|song))?$") != nil { return await media("pause") }
+        // "pause it", "play it again": the music or video that is on.
+        if !Recorder.on, let g = t.groups("^(?:(pause)|(?:resume|unpause|continue|play))(?: (?:it|this|that)| (?:the |this |that )(?:music|song|video|track|stream))( again)?$"), !g[1].isEmpty || !g[2].isEmpty || t.groups("^(?:resume|unpause) ") != nil { return await media(g[1].isEmpty ? "play" : "pause", resume: true) }
         if t.groups("^(?:next|skip)(?: (?:the |this )?(?:song|track))?$") != nil { return await media("next") }
         if t.groups("^previous(?: (?:song|track))?$") != nil { return await media("previous") }
         if let g = t.groups("^(?:search|google|look up)(?: the web| online| google)?(?: for)? (.+?)( (?:in|on) (?:my |the )?browser)?$") {

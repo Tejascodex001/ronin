@@ -17,6 +17,9 @@ for t in ('stop the recording of the meeting notes in my app', 'start the server
 for t in ('Clear all the chat in this Ronin menu.', 'clear the chat', 'Okay, delete our conversation'): check('clears: ' + t, 'We start fresh' in ask(t))
 for t in ('clear the chat with ravi in slack', 'delete the messages from the team channel', 'clear my calendar'): check('does not clear: ' + t, 'We start fresh' not in ask(t))
 for s in ('open the website example dot com', 'open example.com', 'Open the site example dot com.'): check('opens at once: ' + s, 'https://example.com' in ask(s))
+for s, w in (('okay pause it', 'Paused.'), ('pause that video', 'Paused.'), ('play it again', 'ing.'), ('resume the music', 'ing.')): check('media at once: ' + s, w in ask(s), ask(s))
+for s, w in (('Okay, can you go to my browser?', 'Opening'), ('open a new tab and go to wikipedia', 'opened: https://en.wikipedia.org'), ('open the hacker news site', 'opened: https://news.ycombinator.com'), ('go to youtube', 'opened: https://www.youtube.com'), ('go to github.com', 'opened: https://github.com'), ('go back to obsidian', 'Obsidian'), ('Ronan, go to my RDR browser', 'Opening'), ('open my audible browser', 'Opening')): check('at once: ' + s, w in ask(s) and 'brain' not in ask(s), ask(s))
+for s in ('go to settings', 'go to the settings on this repo', 'go to collaborators', 'go to sound', 'go to displays'): check('for the brain: ' + s, "don't have a brain" in ask(s), ask(s))
 heard = lambda t: ronin('--heard', t).strip().splitlines()[-1]
 for t, w in (('Can I change to Deep Seek?', 'TO DeepSeek'), ('Okay, stop, change the model to DeepSeek.', 'TO DeepSeek'), ('Wait, switch to Claude 2', 'Claude 2'), ('stop the server', 'NOTHING'), ('can i use this photo', 'NOTHING')): check('switch: ' + t, w in heard(t), heard(t))
 check('his own panel is no app to look at', 'your own panel' in ronin('--tool', 'look_at_screen', json.dumps({'app': 'Ronin'}), trial=False))
@@ -25,5 +28,10 @@ p = subprocess.Popen([sys.executable, here + '/../providers/fake.py', tmp + '/b.
 try:
     say = lambda *s: ronin('--brain', 'http://127.0.0.1:47931/v1', '--model', 'script', '--yes', '--ask', 'please SCRIPT ' + json.dumps(list(s)))
     o = say(['run_command', {'command': 'echo hi'}], 'The answer is hi.'); check('an answer after a tool', 'The answer is hi.' in o, o)
+    # What was done at once, without the brain, is told to it with the next question.
+    ronin('--brain', 'http://127.0.0.1:47931/v1', '--model', 'script', '--yes', '--talk', 'open calculator|end|please SCRIPT ["ok then"]|end'); l = open(tmp + '/b.log').read()
+    check('the brain hears of quick commands', 'done at once, without you' in l and 'open calculator' in l, l[-600:])
+    o = ronin('--brain', 'http://127.0.0.1:47931/v1', '--model', 'script', '--yes', '--talk', 'open https://github.com/a/b|end|please SCRIPT ' + json.dumps([['list_folder', {'path': here}], ['open_url', {'url': 'https://github.com/a/b/settings'}], 'there']) + '|end')
+    check('the settings of a page he has need no question', 'a/b/settings' in o and 'Open this link?' not in o, o)
 finally: p.kill(); shutil.rmtree(tmp, ignore_errors=True)
 print(f'{n - bad} of {n} good'); sys.exit(bad > 0)

@@ -94,14 +94,15 @@ import Foundation
     // MARK: the question
     /// Words that cover an act of these tools. They only put something in one of your own lists.
     private static let own = ["add_event": "calendar|event|meeting|appointment|schedul|book|plan", "add_reminder": "remind|reminder|to-?do|task", "take_note": "note|jot|list", "notes_done": "done|did|solved?|tick|mark|check|cross|finish|complet|clos|resolv|sent|fixed|handled|note", "draft_email": "e?-?mail|repl|answer|messag|letter|send|tell|invit"]
-    static func weighs(_ name: String) -> Bool { ["write_file", "edit_file", "trash_file", "move_file", "run_command", "open_url"].contains(name) || own[name] != nil }
+    static func weighs(_ name: String) -> Bool { ["write_file", "write_sheet", "edit_file", "trash_file", "move_file", "run_command", "open_url"].contains(name) || own[name] != nil }
     /// Asks when an act seems to come from the text and not from you. True when he may go on.
     static func fine(_ name: String, _ a: Args, _ b: Brain) async -> Bool {
         if Overdrive.on { return true }
-        guard b.sawOutside, !b.outside.isEmpty else { if name == "write_file" { b.okayed.insert(Mac.path(a.text("path")).path) }; return true }
+        guard b.sawOutside, !b.outside.isEmpty else { if ["write_file", "write_sheet"].contains(name) { b.okayed.insert(Mac.path(a.text("path")).path) }; return true }
         var what = "", keys: [String] = []; func file(_ k: String, name: Bool = true) { let u = Mac.path(a.text(k)); if odd(u, b, name: name) { what = u.path }; keys.append(u.path) }
         switch name {
         case "write_file": file("path"); if !what.isEmpty { what += "\n\n" + a.body("text").prefix(600) }
+        case "write_sheet": file("path"); if !what.isEmpty { what += "\n\n" + (a.body("rows") + a.body("cells")).prefix(600) }
         case "edit_file": file("path"); if !what.isEmpty { what += "\n\n+ " + a.body("new").prefix(600) }
         case "trash_file": file("path")
         case "move_file": file("from", name: false); file("to", name: false); if !what.isEmpty { what = "From \(keys[0])\nTo \(keys[1])" }
@@ -120,7 +121,7 @@ import Foundation
         guard await b.ronin.confirm("Did you want this too?", "It seems to come from the text I read, not from you.\n\n\(ing[name] ?? "Run this"):\n\(what)", serious: true, always: true) else { return false }
         b.okayed.formUnion(keys); return true
     }
-    private static let ing = ["write_file": "Write", "edit_file": "Change", "trash_file": "Move to the Trash", "move_file": "Move", "open_url": "Open", "add_event": "Put on the calendar", "add_reminder": "Remind you of", "take_note": "Note down", "notes_done": "Change in your notes", "draft_email": "Draft an email"]
+    private static let ing = ["write_file": "Write", "write_sheet": "Write", "edit_file": "Change", "trash_file": "Move to the Trash", "move_file": "Move", "open_url": "Open", "add_event": "Put on the calendar", "add_reminder": "Remind you of", "take_note": "Note down", "notes_done": "Change in your notes", "draft_email": "Draft an email"]
     /// A memory is yours when you asked for it, or when most of its words are your own.
     static func yours(_ fact: String, _ b: Brain) -> Bool {
         if words(b).groups("\\b(?:remember|memori[sz]e|(?:your|to) memory|(?:keep|bear) in mind|don['’]?t forget|from now on|next time|learn (?:my|how i)|note that)\\b") != nil { return true }

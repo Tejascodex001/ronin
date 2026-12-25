@@ -7,7 +7,7 @@ enum Check {
     /// Only the tests switch it off, to measure what it is worth.
     static let on = ProcessInfo.processInfo.environment["RONIN_CHECK"] != "off"
     /// Tools that change something, or work something out.
-    private static let acts: Set<String> = ["run_command", "write_file", "edit_file", "move_file", "trash_file", "notes_done", "click", "type_text", "press_key", "do_steps", "drag", "add_event", "add_reminder", "draft_email", "local_server", "test_page", "test_app", "test_site"]
+    private static let acts: Set<String> = ["run_command", "write_file", "write_sheet", "edit_file", "move_file", "trash_file", "notes_done", "click", "type_text", "press_key", "do_steps", "drag", "add_event", "add_reminder", "draft_email", "local_server", "test_page", "test_app", "test_site"]
     static func acted(_ d: Did) -> Bool { acts.contains(d.name) }
     /// It made or changed something itself. A command counts as looking: it is what he proves things with.
     static func changed(_ d: Did) -> Bool { acts.contains(d.name) && !["run_command", "test_page", "test_app", "test_site"].contains(d.name) }
@@ -48,7 +48,7 @@ enum Check {
     static func made(_ d: Did) -> Bool {
         if looks.contains(d.name) || ["Nothing ", "The arguments were not", Tools.no, Outside.no, Tools.settings, Tools.locked].contains(where: d.result.hasPrefix) { return false }
         // The file tools say so when it worked. Any other answer of theirs is a refusal or a failure.
-        if ["write_file", "edit_file", "move_file", "trash_file", "notes_done"].contains(d.name) { return ["Saved ", "Added to ", "Changed ", "Moved to ", "It's in the Trash"].contains(where: d.result.hasPrefix) }
+        if ["write_file", "write_sheet", "edit_file", "move_file", "trash_file", "notes_done"].contains(d.name) { return ["Saved ", "Added to ", "Changed ", "Moved to ", "It's in the Trash"].contains(where: d.result.hasPrefix) }
         guard d.name == "run_command", let c = Args(d.args)?.body("command") else { return true }
         // A command that only reads: every program in it does, and nothing goes into a file.
         if c.replacing(regex: "\\d?>\\s*/dev/null|2>&1", with: "").contains(">") || c.groups("\\bsed\\s+-[a-zA-Z]*i|\\s-(?:delete|exec\\w*)\\b") != nil { return true }

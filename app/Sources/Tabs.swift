@@ -32,9 +32,17 @@ import AppKit
         }
         if !Task.isCancelled { ways[id] = -1 }; return false
     }
+    /// The site he opened last. Its next page goes into that same tab while it is still the one in front, so one errand leaves one tab.
+    private static var last: (host: String, at: Date)?
+    private static func again(_ u: URL) async -> Bool {
+        guard let h = u.host(), let l = last, l.host == h, Date().timeIntervalSince(l.at) < 300, let (id, tabs, _) = await open(),
+              let t = tabs.first(where: { $0.front && $0.window == 1 }), URL(string: t.url)?.host() == h else { return false }
+        return (await run("/usr/bin/osascript", ["-e", on(id, t, "set URL of t to \(quoted(u.absoluteString))\nactivate")], timeout: 20)).out.contains("done")
+    }
     /// A page the user wants to see.
     static func show(_ u: URL) async -> String {
         guard Web.allowed(u), Config.trial == nil else { return Mac.openURL(u) }
+        let same = await again(u); defer { last = u.host().map { ($0, Date()) } }; if same { return "Opened it in the tab of \(u.host() ?? "that site") that was in front." }
         return await fresh(u) ? "Opened \(u.host() ?? "the page") in a new tab." : Task.isCancelled ? "Stopped by the user." : Mac.openURL(u)
     }
 
@@ -139,11 +147,18 @@ import AppKit
         guard let (id, tabs, windows) = await open() else { return Tabs.cannot }
         let l = match(said, tabs); guard let t = l.first else { return "No tab fits \"\(said)\". Open now:\n" + text(tabs, windows) }
         guard l.count == 1 else { return "\(l.count) tabs fit. Say which:\n" + text(l, []) }; b.ronin.step("Going to a tab")
-        for act in ["focus t", "select t", "set active tab index of w to j\nset index of w to 1", "set current tab of w to t\nset index of w to 1"] {
+        for act in acts {
             let r = await run("/usr/bin/osascript", ["-e", on(id, t, act + "\nactivate")], timeout: 20)
             if r.code == 0 { return r.out.contains("done") ? "Now in front: \(t.title)." : "That tab is gone." }; if Task.isCancelled { return "Stopped by the user." }
         }
         return "This browser doesn't let me pick a tab. Use look_at_screen."
     }
+    /// "Go to YouTube": the tab that is open already, else a new one.
+    static func visit(_ u: URL) async -> String {
+        guard Config.trial == nil, let h = u.host()?.replacing(regex: "^www\\.", with: ""), let (id, tabs, _) = await open(), let t = tabs.first(where: { URL(string: $0.url)?.host()?.replacing(regex: "^www\\.", with: "") == h }) else { return await show(u) }
+        for act in acts where (await run("/usr/bin/osascript", ["-e", on(id, t, act + "\nactivate")], timeout: 20)).out.contains("done") { return "\(t.title) was open already. It's in front now." }
+        return await show(u)
+    }
+    private static let acts = ["focus t", "select t", "set active tab index of w to j\nset index of w to 1", "set current tab of w to t\nset index of w to 1"]
     static let cannot = "Could not ask the browser about its tabs. It may need permission in System Settings, Privacy & Security, Automation, or this browser can't be asked, such as Firefox. Use look_at_screen with the browser's name instead: the tabs are in its window."
 }
