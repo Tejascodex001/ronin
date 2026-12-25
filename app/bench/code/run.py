@@ -8,8 +8,9 @@ Afterwards tests he never saw decide: the ones that came with the real fix, or a
   python3 run.py check axum                       only check what is there now
 """
 import json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
+# Not in Documents: Docker may not read there, and just hangs.
 here = pathlib.Path(__file__).resolve().parent; HOME = pathlib.Path.home()
-work = HOME / "Documents/Ronin Bench/code"; store = pathlib.Path(os.environ.get("RONIN_BENCH_CACHE", HOME / "Library/Caches/ronin-bench"))
+work = HOME / "Ronin Bench/code"; store = pathlib.Path(os.environ.get("RONIN_BENCH_CACHE", HOME / "Library/Caches/ronin-bench"))
 tasks = json.loads((here / "tasks.json").read_text())
 env = {**os.environ, "PATH": f"{HOME}/.cargo/bin:{os.environ['PATH']}", "CI": "1", "npm_config_update_notifier": "false"}
 

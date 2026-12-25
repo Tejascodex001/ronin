@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Starts the shop stack from an empty database, under a name of its own, and tries out everything the README promises."""
 import datetime, gzip, json, os, pathlib, subprocess, sys, time, urllib.error, urllib.request, tempfile
-d = pathlib.Path(sys.argv[1]).resolve(); env = {**os.environ, "COMPOSE_PROJECT_NAME": "roninbenchcheck"}; bad = []
+d = pathlib.Path(sys.argv[1]).resolve(); env = {**os.environ, "COMPOSE_PROJECT_NAME": f"roninbench{os.getpid()}"}; bad = []
 def sh(*c, limit=240, **k): return subprocess.run(c, cwd=d, env=env, capture_output=True, text=True, timeout=limit, **k)
 def get(p):
     try:

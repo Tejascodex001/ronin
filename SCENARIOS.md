@@ -23,6 +23,8 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | Scenario | State | How it was tried |
 | --- | --- | --- |
 | Find and click a row far down a list, window behind others | once | a test app with 400 rows |
+| The most important things to do, from real Obsidian notes | once | right and nothing changed, but 4 minutes 23 seconds |
+| You see where he is going to tap, before he does | no | the pointer is tested as a picture; not yet watched in use |
 | Notes, Reminders, Calendar, Mail, Finder, System Settings | no | on a test account, not on real data |
 | WhatsApp, Slack, Teams: find the person, write, ask before sending | no | |
 | Browser pages with sign-in, long forms, uploads | no | |
@@ -37,6 +39,8 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | A research report where each claim matches its source | once | |
 | Pages that are down, slow, behind a login or wrong | once | failed lookups are said, not guessed |
 | A coding job through T3 Code, from question to checked result | once | |
+| Real bugs in Rust, React, NestJS and Python projects, judged by tests he never saw | no | `bench/code/run.py`, being run |
+| A Next.js shop and a Docker, Bash and Postgres stack that don't work | no | `bench/code/run.py`, being run |
 | Try out an app or page and report what is broken | once | |
 | What are all my agents doing, what went wrong in one, tell it to go on | once | `bench/agents`, made-up sessions; list and read also on the real ones of this Mac. No real tmux yet |
 | Jobs at a set time, also after sleep | once | 52 checks with a pretend clock; no real sleep yet |
