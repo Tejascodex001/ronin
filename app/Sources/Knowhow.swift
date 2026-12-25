@@ -100,7 +100,9 @@ import AppKit
         // A script that was written before and is run now: what it uses counts too.
         for w in parts.joined() where w.hasSuffix(".py") { let u = [place(w, nil)] + places.map { $0.appending(path: (w as NSString).lastPathComponent) }; if let t = u.lazy.compactMap({ try? String(contentsOf: $0, encoding: .utf8) }).first { scripts += "\n" + t.prefix(100_000) } }
         let made = (files + found(scripts)).reduce(into: [URL]()) { if !$0.contains($1) { $0.append($1) } }.filter { u in
-            guard let v = try? FileManager.default.attributesOfItem(atPath: u.path), let d = v[.modificationDate] as? Date, (v[.size] as? Int ?? 0) > 0 else { return false }; return d >= since }
+            guard let v = try? FileManager.default.attributesOfItem(atPath: u.path), let d = v[.modificationDate] as? Date, (v[.size] as? Int ?? 0) > 0 else { return false }
+            // Some converters put anything in a file called .pdf.
+            return d >= since && (u.pathExtension.lowercased() != "pdf" || (try? FileHandle(forReadingFrom: u).read(upToCount: 5)).map { $0 == Data("%PDF-".utf8) } == true) }
         parts = parts.map { p in Array(p.drop { ["do", "then", "else", "{", "!", "time", "exec", "env"].contains($0) || $0.groups("^\\w+=") != nil }) }
         var words: Set<String> = [], steps: [String] = [], installs: Set<String> = [], looked: Set<String> = []
         let uses = modules(scripts)
@@ -116,7 +118,7 @@ import AppKit
         }
         let need = uses.filter { packages[$0] != nil }; words.formUnion(need)
         let gone = (words.union(looked)).filter { $0 != joiner && !here($0) }; lacked.formUnion(gone)
-        let ok = code == "0" && r.groups("Traceback \\(most recent|command not found|No module named|No filter to convert|externally-managed") == nil && !(made.isEmpty && r.groups("\\bexit[ =:]+[1-9]") != nil)
+        let ok = code == "0" && r.groups("Traceback \\(most recent|command not found|No module named|No filter to convert|externally-managed") == nil && r.groups("\\bexit[ =:]+[1-9]") == nil
         if !ok, !installs.isEmpty, r.groups("externally-managed|break-system-packages") != nil { note(bad: "pip install outside a venv") }
         // A script with a mistake in it is no wrong way; a converter that refuses is.
         if !ok, gone.isEmpty, r.groups("No such file|does ?n.t exist|not found") == nil, let s = steps.last(where: { !$0.hasPrefix("python3") }) { note(bad: s) }
