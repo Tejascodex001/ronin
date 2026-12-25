@@ -36,13 +36,13 @@ You can also teach him: "remember how to do the weekly report: open the sales sh
 
 Needs macOS 26 on Apple silicon and Xcode's command line tools.
 
-1. Put the big files, which are not in this repo, into `app/vendor`:
-   - `lib/`: `libsherpa-onnx-c-api.dylib` and `libonnxruntime.1.dylib` from [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
-   - `voice/`: the Supertonic 3 voice files for sherpa-onnx (from its `tts-models` releases)
+1. Run `app/get-parts.sh`. It fetches the speech library and the built-in voice, 175 MB, and checks them.
 2. If you have your own DeepSeek server, put its address in `app/brain.local`, one line, such as `http://my-server:8888/v1`. Without that file, Ronin starts with no brain and you pick one in Settings.
 3. Run `app/build.sh build-01`. `FAST=1 app/build.sh build-01` is quicker, for testing.
 
-`app/sign.sh` signs with a key that lives only in the keychain of the Mac it was made on. It keeps the app's permissions after an update. On another Mac, replace it with your own signing.
+Without a signing key of your own, macOS asks for Ronin's permissions (Accessibility, Microphone and so on) again after every new build. `app/sign.sh` uses a key if you have one; put your own in there.
+
+`NOTICES.md` lists the parts made by others and their licences.
 
 ## What is where
 
