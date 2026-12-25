@@ -202,11 +202,11 @@ def _():
 def _():
     # Let go of by this test, or it would count as the work of the agent that runs the tests.
     d = tempfile.mkdtemp(dir=tmp); folder = os.path.join(d, 'pty-folder'); os.makedirs(folder)
-    code = """import os, pty, sys, time
+    code = """import os, pty, sys, threading, time
 if os.fork(): os._exit(0)
 os.setsid(); pid, fd = pty.fork()
 if pid == 0: os.execv('/bin/zsh', ['zsh', '-f'])
-open('../pid', 'w').write(str(pid)); time.sleep(1); os.write(fd, b'sleep 321\\n'); time.sleep(32); os.kill(pid, 9)"""
+open('../pid', 'w').write(str(pid)); threading.Thread(target=lambda: [os.read(fd, 999) for _ in range(99)], daemon=True).start(); time.sleep(1); os.write(fd, b'sleep 321\\n'); time.sleep(32); os.kill(pid, 9)"""
     subprocess.run([sys.executable, '-c', code], cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(23)
     o = subprocess.run([app, '--quiet', '--cut', '30000', '--tool', 'agents', '{"action":"list","which":"pty-folder"}'], capture_output=True, text=True, env={**os.environ, 'RONIN_NOTES': d}).stdout; assert '1. sleep (' in o and 'pty-folder' in o and '321' not in o, 'not found'
 

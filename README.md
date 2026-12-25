@@ -4,6 +4,7 @@ A small helper for the Mac. Press **Control+Option+Space**, say or type what you
 
 - **Brain:** the AI you pick: a login you already have, a key from an AI company, or a model on your own computer. Add more as backups.
 - **Coding jobs** go to T3 Code. He asks which project, and whether to use an old thread or a new one.
+- **Many agents at once:** ask "what are all my agents doing?", "what went wrong in the second one?" or "tell that one to go on". He sees T3 Code, Claude Code, Codex, tmux and other work in terminals, and shows you the exact text before he sends anything.
 - **Stop him:** Esc twice from any app, or say "stop".
 - **Safety:** passwords, terminals and privacy settings are off limits or always ask first. Commands run inside a macOS sandbox, and deleting means moving to the Trash.
 

@@ -43,7 +43,7 @@ enum Agents {
 
     // MARK: list
     @MainActor private static func list(_ which: String) async -> String {
-        let since = asked(), all = await look(which), k = Mac.key(which)
+        let since = asked(mark: which.isEmpty), all = await look(which), k = Mac.key(which)
         var rows = all.rows; if !k.isEmpty { rows = rows.filter { fits($0, k) } }
         // What ended long ago is only counted, or the few that matter now would drown in it.
         let old = k.isEmpty ? rows.filter { $0.state == .done && $0.since < since || $0.ask == .ended && $0.since < min(since, Date() - 172_800) } : [], gone = Set(old.map(\.id))
@@ -71,9 +71,10 @@ enum Agents {
         return "\(cut(flat(r.title), 70)) (\(cut(flat(r.place), 40)), \(r.by)), \(when)" + (r.what.isEmpty ? "" : ": " + r.what) + (r.extra.isEmpty ? "" : " [\(r.extra)]")
     }
     /// When he last asked. Asking again within five minutes is the same look, so nothing disappears from it.
-    private static func asked() -> Date {
+    private static func asked(mark: Bool) -> Date {
         let f = notes.appending(path: "agents-asked.json"), now = Date(), l = ((try? JSONDecoder().decode([Double].self, from: Data(contentsOf: f))) ?? []).map { Date(timeIntervalSince1970: $0) }
         let from = l.count == 2 ? (now.timeIntervalSince(l[1]) < 300 ? l[0] : l[1]) : now - 86_400
+        guard mark else { return from }   // a look at one project says nothing about the others
         try? FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true); try? JSONEncoder().encode([from.timeIntervalSince1970, now.timeIntervalSince1970]).write(to: f, options: .atomic); return from
     }
 
@@ -138,7 +139,7 @@ enum Agents {
         let last = all.last!.turn; var out: [String] = [], hits: [(Step, String)] = [], turn = last
         for t in stride(from: last, through: max(0, last - 3), by: -1) { hits = all.filter { $0.turn == t }.compactMap { s in let e = wrong(s); return e.isEmpty ? nil : (s, e) }; if !hits.isEmpty { turn = t; break } }
         if !hits.isEmpty {
-            func say(_ h: (Step, String), _ n: Int) -> String { "\(clock(h.0.at))\(h.0.kind == .did ? ", from: " + cut(flat(h.0.text), 160) : "")\n" + cut(h.1, n) }
+            func say(_ h: (Step, String), _ n: Int) -> String { "\(clock(h.0.at))\(h.0.kind == .did ? ", from: " + cut(job(h.0.text), 160) : "")\n" + cut(h.1, n) }
             out.append((r.state == .broken ? "What went wrong" : "Errors on the way, which it may have solved since") + "\(turn == last ? "" : ", in an earlier turn"), exactly as written:")
             var told: Set<String> = [hits[0].1]; out.append("First error, \(say(hits[0], 2200))")
             // One that ended the turn says more than all that he worked around on the way.
@@ -147,7 +148,7 @@ enum Agents {
             if more.count > 2 { out.append((more.count > 3 ? "(\(more.count - 3) more left out)\n" : "") + "Last one, \(say(more.last!, 1000))") }
         } else { out.append("No errors found in its last turns.") }
         let did = all.filter { $0.kind == .did }.suffix(8)
-        if !did.isEmpty { out.append("Last commands and tools:\n" + did.map { "- \(clock($0.at)) \(!$0.over ? "not finished" : $0.bad ? "FAILED" : "ok"): \(cut(flat($0.text), 180))" + (result($0).isEmpty ? "" : "\n    " + result($0).replacingOccurrences(of: "\n", with: "\n    ")) }.joined(separator: "\n")) }
+        if !did.isEmpty { out.append("Last commands and tools:\n" + did.map { "- \(clock($0.at)) \(!$0.over ? "not finished" : $0.bad ? "FAILED" : "ok"): \(cut(job($0.text), 180))" + (result($0).isEmpty ? "" : "\n    " + result($0).replacingOccurrences(of: "\n", with: "\n    ")) }.joined(separator: "\n")) }
         let talk = all.filter { $0.kind == .user || $0.kind == .said }.suffix(7), end = talk.last { $0.kind == .said }?.at
         if !talk.isEmpty { out.append("Last messages:\n" + talk.map { "\($0.kind == .user ? "User" : "Agent") (\(clock($0.at))): " + ($0.at == end && $0.kind == .said ? both($0.text, 1800) : both($0.text, 450)) }.joined(separator: "\n")) }
         return out.joined(separator: "\n\n")
@@ -352,7 +353,7 @@ enum Agents {
         case "dynamic_tool": brief(j["toolName"] as? String ?? "a tool", j["input"] as? [String: Any] ?? [:])
         case let k: k.replacingOccurrences(of: "_", with: " ")
         }
-        return short ? cut(flat(t), 110) : t
+        return short ? cut(job(t), 110) : t
     }
 
     // MARK: Claude Code and Codex in terminals
@@ -447,7 +448,7 @@ enum Agents {
             }
             // A command that runs has a shell under it. One that was asked for long ago and has none is waiting for a yes.
             if let o = open, ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"].contains(o.id), Date().timeIntervalSince(o.at) > 20, !(o.id == "Bash" && t.below(p.pid).contains { shells.contains($0.name) }) { r.state = .waits; r.ask = .permission; r.since = o.at; r.what = "seems to wait for permission: " + cut(flat(o.text), 160); return }
-            r.what = [cut(plain(s.steps.last { $0.kind == .said && $0.turn == last?.turn }?.text ?? ""), 110), open.map { cut(flat($0.text), 60) } ?? ""].filter { !$0.isEmpty }.joined(separator: " Now: ")
+            r.what = [cut(plain(s.steps.last { $0.kind == .said && $0.turn == last?.turn }?.text ?? ""), 110), open.map { cut(job($0.text), 60) } ?? ""].filter { !$0.isEmpty }.joined(separator: " Now: ")
             if open == nil, quiet > 1800 { r.state = .broken; r.since = changed; r.what = "no sign of life since then, may be stuck" }
         }
         func label(_ h: String) -> String { h == ".claude" ? "" : String(h.dropFirst(8)) }
@@ -594,6 +595,8 @@ enum Agents {
         return s < 60 ? "less than a minute" : s < 5400 ? "\(Int(s / 60)) min" : s < 172_800 ? "\(Int((s / 3600).rounded())) hours" : "\(Int(s / 86_400)) days"
     }
     private static func short(_ p: String) -> String { let s = p == home ? "~" : p.hasPrefix(home + "/") ? "~" + p.dropFirst(home.count) : p; return s.count > 40 ? "…/" + s.split(separator: "/").suffix(2).joined(separator: "/") : s }
+    /// A command without the names it sets first, so what it does comes into view.
+    private static func job(_ s: String) -> String { let t = flat(s), j = t.replacing(regex: "^(?:[A-Za-z_]\\w*=[^\\s\"'$()]*;? +)+", with: ""); return j.isEmpty ? t : j }
     /// What an agent said, without its stars and backticks.
     private static func plain(_ s: String) -> String { flat(s).replacing(regex: "\\*\\*|`|^#+ ", with: "") }
     private static func flat(_ s: String) -> String { String(s.prefix(4000)).replacing(regex: "\\s+", with: " ").trimmed }
