@@ -66,7 +66,7 @@ import Vision
     nonisolated static func paper(_ d: PDFDocument, _ from: Int, _ room: Int) -> String {
         guard d.pageCount > 0, from <= d.pageCount else { return "The PDF has only \(d.pageCount) pages." }
         var out = "", n = from - 1, scans = 0
-        while n < d.pageCount, let p = d.page(at: n) {
+        while n < d.pageCount, !Task.isCancelled, let p = d.page(at: n) {
             var t = (p.string ?? "").trimmed
             if t.count < 20 { if scans >= 5 { break }; scans += 1; let r = p.bounds(for: .mediaBox), k = 2000 / max(r.width, r.height, 1); if let i = p.thumbnail(of: NSSize(width: r.width * k, height: r.height * k), for: .mediaBox).cgImage(forProposedRect: nil, context: nil, hints: nil) { let w = words(i); if w.count > t.count { t = w } } }
             if out.count + t.count > room, !out.isEmpty { break }

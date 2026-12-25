@@ -1,4 +1,5 @@
 import Foundation
+import PDFKit
 
 struct Hit: Identifiable, Sendable { let id = UUID(); var title: String; var target: String; var note = ""; var isFile = false }
 
@@ -6,8 +7,8 @@ struct Hit: Identifiable, Sendable { let id = UUID(); var title: String; var tar
 enum Web {
     static let agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
-    static func search(_ q: String) async -> [Hit] {
-        let a = await Browser.shared.search(q); if !a.isEmpty { return a }
+    static func search(_ q: String, lane: Int = 0) async -> [Hit] {
+        let a = await Browser.lanes[lane].search(q); if !a.isEmpty { return a }
         let b = await duck(q); if !b.isEmpty { return b }
         // Bing often answers programs with unrelated pages: keep only results about the question
         let w = await Research.words(q), c = await bing(q)
@@ -36,18 +37,23 @@ enum Web {
     }
 
     /// The readable text of a public page.
-    static func page(_ url: URL, limit: Int = 9000) async throws -> String {
+    static func page(_ url: URL, limit: Int = 9000, from: Int = 1) async throws -> String {
         let quick: Result<String, Error>
-        do { quick = .success(try await fetched(url, limit)) } catch { quick = .failure(error) }
+        do { quick = .success(try await fetched(url, limit, from)) } catch { quick = .failure(error) }
         if case .success(let t) = quick, t.count > 700 { return t }
         if case .failure(let e) = quick, case Blocked.link = e { throw e }
         if case .failure(let e) = quick, case Blocked.inside = e { throw e }
         // empty or refused: some sites only show their text to a real browser
-        let shown = await Browser.shared.read(url); if shown.count > 400 { return String(shown.prefix(limit)) }
+        let shown = await Browser.free.read(url); if shown.count > 400 { return String(shown.prefix(limit)) }
         return try quick.get()
     }
-    private static func fetched(_ url: URL, _ limit: Int) async throws -> String {
-        let r = try await get(url, limit: 3_000_000, seconds: 12)
+    private static func fetched(_ url: URL, _ limit: Int, _ from: Int) async throws -> String {
+        let d = try await data(url, limit: 3_000_000, seconds: 12); if d.type == "application/pdf" || d.bytes.starts(with: Data("%PDF-".utf8)) {
+            guard d.whole else { return "This PDF is too big or came too slowly to read." }
+            guard let p = PDFDocument(data: d.bytes), !p.isLocked else { return "This PDF can't be opened." }
+            return String(Files.paper(p, from, limit - 200).prefix(limit))
+        }
+        let r = (text: String(decoding: d.bytes, as: UTF8.self), type: d.type)
         guard r.type.contains("html") || r.type.contains("text") || r.type.contains("json") || r.type.contains("xml") else { return "This link is a \(r.type) file, not a page I can read." }
         let title = r.text.groups("<title[^>]*>([\\s\\S]*?)</title>").map { plain($0[1]) } ?? ""
         return String((title.isEmpty ? "" : title + "\n\n") .appending(r.type.contains("html") ? text(r.text) : r.text).prefix(limit))
@@ -92,7 +98,9 @@ enum Web {
             guard let u = q.url, Web.allowed(u), !Web.isPrivate(u.host() ?? "") else { return nil }; return q
         }
     }
-    static func get(_ url: URL, limit: Int, seconds: Double) async throws -> (text: String, type: String) {
+    static func get(_ url: URL, limit: Int, seconds: Double) async throws -> (text: String, type: String) { let d = try await data(url, limit: limit, seconds: seconds); return (String(decoding: d.bytes, as: UTF8.self), d.type) }
+    /// The raw answer. A PDF may be much bigger and take longer than a page; `whole` is false when it was cut off.
+    static func data(_ url: URL, limit: Int, seconds: Double) async throws -> (bytes: Data, type: String, whole: Bool) {
         guard allowed(url) else { throw Blocked.link }
         let host = url.host() ?? ""
         if await Task.detached(operation: { isPrivate(host) }).value { throw Blocked.inside }
@@ -100,9 +108,10 @@ enum Web {
         let s = URLSession(configuration: .ephemeral); defer { s.finishTasksAndInvalidate() }
         let (bytes, resp) = try await s.bytes(for: q, delegate: Guard())
         let h = resp as? HTTPURLResponse; if let c = h?.statusCode, !(200..<300).contains(c) { throw Blocked.status(c) }
-        var d = Data(); d.reserveCapacity(200_000); let end = Date() + seconds
-        for try await b in bytes { d.append(b); if d.count >= limit || (d.count & 0xffff == 0 && Date() > end) { break } }
-        return (String(decoding: d, as: UTF8.self), h?.mimeType ?? "text/html")
+        let paper = h?.mimeType == "application/pdf", limit = paper ? 25_000_000 : limit, end = Date() + (paper ? seconds * 2 : seconds)
+        var d = Data(), whole = true; d.reserveCapacity(200_000)
+        for try await b in bytes { d.append(b); if d.count >= limit || (d.count & 0xffff == 0 && Date() > end) { whole = false; break } }
+        return (d, h?.mimeType ?? "text/html", whole)
     }
 }
 
