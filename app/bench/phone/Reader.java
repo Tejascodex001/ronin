@@ -104,7 +104,8 @@ public class Reader {
         int n = Math.min(text.length(), 1000), gone = 0, worst = 0; Bundle b = new Bundle(); b.putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, 0); b.putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, n);
         if (!i.refreshWithExtraData(key, b)) return ""; Parcelable[] p = i.getExtras().getParcelableArray(key); if (p == null || p.length < n) return ""; StringBuilder left = new StringBuilder();
         for (int k = 0; k < n; k++) {
-            char c = text.charAt(k); if (p[k] != null && ((RectF) p[k]).width() > 0.5f) { left.append(c); gone = 0; continue; } if (Character.isWhitespace(c)) { left.append(c); continue; }
+            char c = text.charAt(k); RectF q = (RectF) p[k], was = k > 0 ? (RectF) p[k - 1] : null; // older Androids pile the missing letters up in one place
+            if (q != null && q.width() > 0.5f && (was == null || q.left != was.left || q.top != was.top)) { left.append(c); gone = 0; continue; } if (Character.isWhitespace(c)) { left.append(c); continue; }
             // Signs that belong to the letter before them, as in Hindi or in an emoji, have no width of their own: only a whole run of them means something is missing.
             if (c < 128 && Character.isLetterOrDigit(c)) gone += Character.isDigit(c) ? 4 : 2; else if (Character.isLetter(c)) gone++; worst = Math.max(worst, gone);
         }
