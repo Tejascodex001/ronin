@@ -28,8 +28,10 @@ import Vision
         case "doc", "docx", "rtf", "odt":
             let r = await run("/usr/bin/textutil", ["-convert", "txt", "-stdout", u.path], timeout: 30, cap: 5_000_000, clean: true)
             return r.code == 0 ? lines(r.out, from, a.int("lines")) : "I can't open that document."
+        case "xlsx", "xlsm", "xltx": return await Sheet.excel(u).map { lines($0, from, a.int("lines")) } ?? "I can't open that sheet. It may be damaged or have a password."
+        case "pptx", "ppsx", "potx": return await Sheet.slides(u).map { lines($0, from, a.int("lines")) } ?? "I can't open those slides. They may be damaged or have a password."
         default:
-            guard let t = await Task.detached(operation: { text(u) }).value else { return "It is not a text file. For spreadsheets, slides and other kinds, look into it with python3 through run_command (xlsx, pptx and docx files are zip files with XML inside)." }
+            guard let t = await Task.detached(operation: { text(u) }).value else { return "It is not a text file. For other kinds, look into it with python3 through run_command." }
             return lines(t, from, a.int("lines"))
         }
     }
