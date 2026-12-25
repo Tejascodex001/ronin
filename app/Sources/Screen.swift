@@ -62,8 +62,8 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     }
 
     // MARK: reading the window
-    nonisolated static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
-    nonisolated private static let useful: [String: String] = ["AXButton": "button", "AXLink": "link", "AXTextField": "text box", "AXTextArea": "text box", "AXSearchField": "text box", "AXComboBox": "text box", "AXCheckBox": "checkbox", "AXRadioButton": "option", "AXPopUpButton": "menu button", "AXMenuButton": "menu button", "AXMenuItem": "menu item", "AXMenuBarItem": "menu", "AXSlider": "slider", "AXDisclosureTriangle": "arrow", "AXIncrementor": "stepper", "AXRow": "row", "AXTab": "tab"]
+    nonisolated static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXIncrementor"]
+    nonisolated private static let useful: [String: String] = ["AXButton": "button", "AXLink": "link", "AXTextField": "text box", "AXTextArea": "text box", "AXSearchField": "text box", "AXComboBox": "text box", "AXCheckBox": "checkbox", "AXRadioButton": "option", "AXPopUpButton": "menu button", "AXMenuButton": "menu button", "AXMenuItem": "menu item", "AXMenuBarItem": "menu", "AXSlider": "slider", "AXDisclosureTriangle": "arrow", "AXIncrementor": "number box", "AXRow": "row", "AXTab": "tab"]
     nonisolated static func get(_ e: AXUIElement, _ a: String) -> CFTypeRef? { var v: CFTypeRef?; return AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success ? v : nil }
     nonisolated static func el(_ v: CFTypeRef?) -> AXUIElement? { v.flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil } }
     nonisolated private static let wanted = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue", "AXPosition", "AXSize", "AXEnabled", "AXChildren", "AXHelp", "AXSelected"]
@@ -508,7 +508,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if let n = await ready(b) { return n }; guard let s = seen else { return moved }; var f: Item
         if let number { guard number > 0, number <= s.items.count, s.items[number - 1].text else { return "[\(number)] is not a text box." }; f = s.items[number - 1] }
         else { guard let g = focused(s.pid), g.text else { return "Nothing was typed: no text box has the cursor. Give the number of one." }; f = g }
-        if f.secure { return "That is a password box. The user must fill it in." }
+        if f.secure { return "That is a password box. The user must fill it in." }; let replace = replace || f.role == "AXIncrementor"
         if s.id.groups(coder) != nil || guarded(s, f) { guard await ask(b, "Type this in \(s.app)?", text, always: true) else { return Tools.no } }
         if number != nil, !same(f, s) { return await changed(s) }
         b.ronin.step("Typing in \(s.app)", quiet: true); watch(b.ronin); let e = f.el, mid = CGPoint(x: f.frame.midX, y: f.frame.midY), was = raw(e), web = webby(s); if !front, !near { await rouse(s) }
@@ -548,10 +548,10 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
                 if now == old, AXUIElementSetAttributeValue(e, "AXValue" as CFString, (replace ? text : old + text) as CFString) == .success { await settle(web ? 1500 : 400) }
             }
         } else if replace, !(web && f.role == "AXTextArea"), plainText(now) != want, !plainText(now).hasPrefix(want) { AXUIElementSetAttributeValue(e, "AXValue" as CFString, text as CFString); try? await Task.sleep(for: .milliseconds(150)); now = raw(e) ?? now }
-        if plainText(now).contains(want) { return await after("Typed it. Nothing was sent.", b, s) }
+        if f.role == "AXIncrementor" ? plainText(now) == want : plainText(now).contains(want) { return await after("Typed it. Nothing was sent.", b, s) }
         let r = await after(now == old ? "The text did NOT arrive in the box. Try once more with front true." : "Typed, but the box now reads: \(now.suffix(300)). Check that before going on.", b, s); went = false; return r
     }
-    private static func raw(_ e: AXUIElement) -> String? { get(e, "AXValue") as? String }
+    private static func raw(_ e: AXUIElement) -> String? { let v = get(e, "AXValue"); return v as? String ?? (v as? NSNumber)?.stringValue }
     private static func overlap(_ a: AXUIElement, _ b: AXUIElement) -> Bool { guard let x = read(a)?.item.frame, let y = read(b)?.item.frame else { return false }; return x.intersects(y) }
     /// Checked between keystrokes: a cut-off, another app or a password box ends the typing.
     private static func still(_ s: Seen, _ up: Bool) -> String? {
@@ -591,8 +591,11 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         else if near { aside?(true); defer { aside?(false) }; try? await Task.sleep(for: .milliseconds(40)); key(code, flags, s.pid) }
         else {
             // Behind other windows a shortcut works best through the menu item it belongs to.
-            await rouse(s); let pid = s.pid, set = Set(mods), m = !webby(s) && mods.contains("cmd") && last.count == 1 ? await off { menuItem(pid, last, set) } : nil
-            if let m { let r = await off { AXUIElementPerformAction(m, "AXPress" as CFString) }; if r != .success && r != .cannotComplete { key(code, flags, pid) } } else { key(code, flags, pid) }
+            await rouse(s); let pid = s.pid, web = webby(s), set = Set(mods), m = !web && mods.contains("cmd") && last.count == 1 ? await off { menuItem(pid, last, set) } : nil
+            // A browser takes no shortcuts while it is behind, but its own buttons work.
+            if web, mods == ["cmd"], let n = ["r": "^reload", "t": "^new tab$", "[": "^(go )?back$", "]": "^(go )?forward$", "l": "^address and search"][last], let i = s.items.first(where: { $0.label.groups(n) != nil && !inPage($0.el) }) {
+                let e = i.el; if i.text { AXUIElementSetAttributeValue(e, "AXFocused" as CFString, kCFBooleanTrue) } else { _ = await off { AXUIElementPerformAction(e, "AXPress" as CFString) } }
+            } else if let m { let r = await off { AXUIElementPerformAction(m, "AXPress" as CFString) }; if r != .success && r != .cannotComplete { key(code, flags, pid) } } else { key(code, flags, pid) }
         }
         return await after("Pressed \(combo).", b, s)
     }

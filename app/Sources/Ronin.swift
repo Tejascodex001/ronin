@@ -212,7 +212,7 @@ import SwiftUI
         step(a.capitalized); return Mac.media(v) ? ["play": "Playing.", "pause": "Paused.", "next": "Next one.", "previous": "Going back."][a.lowercased()]! : "Nothing answered the music controls."
     }
     func timer(_ minutes: Double, _ label: String) -> String {
-        let n = minutes < 1 ? "\(Int(minutes * 60)) seconds" : minutes == 1 ? "1 minute" : "\(minutes.formatted(.number.precision(.fractionLength(0...1)))) minutes"
+        let n = minutes < 1 ? { "\($0) second\($0 == 1 ? "" : "s")" }(Int((minutes * 60).rounded())) : minutes == 1 ? "1 minute" : "\(minutes.formatted(.number.precision(.fractionLength(0...1)))) minutes"
         step("Timer: \(n)")
         Task { try? await Task.sleep(for: .seconds(minutes * 60)); show(true); if !headless { NSSound(named: "Glass")?.play() }; let s = label.isEmpty ? "Your \(n) are up." : "Time's up: \(label)."; if job == nil { you = "Timer"; steps = []; hits = []; tell(s) } else if aloud { voice.say(s, cfg) }; if headless { print("  timer:", s) } }
         return "Timer set for \(n)."
@@ -227,7 +227,9 @@ import SwiftUI
     private func quick(_ raw: String) async -> String? {
         let t = raw.trimmed.replacing(regex: "^(?:(?:hey|hi|ok|okay|so|um|uh|well|now|alright|all right|ronin|just|please|can you|could you|will you|would you|i want you to|go ahead and)[,.]* +)+", with: "").replacing(regex: "[.!?]+$", with: "").replacing(regex: "(?:,? (?:please|for me|right now|now))+$", with: "").trimmed
         // "open Hum and set the volume to 30": every part must be a quick command, otherwise the brain takes all of it.
-        let parts = t.replacing(regex: ",? (?:and then|then|and) ", with: "\u{1}").split(separator: "\u{1}").map(String.init)
+        var parts = t.replacing(regex: ",? (?:and then|then|and) ", with: "\u{1}").split(separator: "\u{1}").map(String.init)
+        // "open WhatsApp and Notes": the second name is an app too.
+        if parts.count > 1, parts[0].groups("^(?:open|launch|start) ") != nil { parts = parts.map { !simple($0) && Mac.app($0) != nil ? "open " + $0 : $0 } }
         guard parts.count > 1, parts.count < 5, parts.allSatisfy({ simple($0) }) else { return await one(t) }
         var said: [String] = []; for p in parts { if let r = await one(p) { said.append(r) } }
         return said.joined(separator: " ")
@@ -266,7 +268,7 @@ import SwiftUI
         if let g = t.groups("^(?:open|show me|show) (?:me )?(?:a |the )?(?:(?:web|google|internet) )?search(?: results)? (?:for|on|about) (.+)$") { step("Opening a search"); return Mac.openURL(Web.resultsPage(g[1])) }
         if let g = t.groups("^(?:open|launch|start) (.+)$") {
             let named = g[1].groups(" app$") != nil
-            if browser(g[1]), let id = Mac.browser(), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { let n = u.deletingPathExtension().lastPathComponent; step("Opening \(n)"); return await Mac.openApp(n) }
+            if browser(g[1]), let id = Mac.browser(mine: true), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { let n = u.deletingPathExtension().lastPathComponent; step("Opening \(n)"); return await Mac.openApp(n) }
             if let a = Mac.app(g[1]) { step("Opening \(a.name)"); return await Mac.openApp(a.name) }
             if !named, let u = Mac.site(g[1]) { step("Opening \(u.host() ?? "")"); return Mac.openURL(u) }
             if hasBrain { return nil }

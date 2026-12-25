@@ -23,7 +23,7 @@ enum Guard {
         ("\\b(curl|wget|fetch)\\b.*\\|\\s*(\\S*/)?(env\\s+)?((ba|z|da|k|c)?sh|python\\S*|perl|ruby|node|osascript)\\b|\\b(ba|z|da)?sh\\b.*[<$]\\(\\s*(curl|wget)|" + at + "eval\\b|base64\\b.*(-d|--decode).*\\|", "This runs code straight from the internet, or code you can't read here."),
         ("\\b(launchctl|crontab)\\b|LaunchAgents|LaunchDaemons|\\bnohup\\b", "This makes something keep running by itself in the background."),
         (at + "(nmap|tcpdump|tshark)\\b", "This looks around on the network."),
-        ("\\bosascript\\b(\\s+-[a-df-zA-Z]\\s*\\w*)*\\s+[^-\\s<|;&]|\\|\\s*(\\S*/)?osascript\\b|\\bosascript\\b.*\\b(run script|load script|eval)\\b", "This runs a script whose text you can't see here."),
+        ("\\bosascript\\b(?:\\s+-(?:[ls]\\s+\\w+|(?!e\\b)\\w+))*+(?:\\s+[^-\\s<|;&]|(?:\\s+-)?\\s*<(?!<))|\\|\\s*(\\S*/)?osascript\\b|\\bosascript\\b.*\\b(run script|load script|eval)\\b", "This runs a script whose text you can't see here."),
         ("\\bchown\\s|\\bchmod\\b.*(777|[+]s|o[+])", "This lets others change files."),
         ("\\bnetworksetup\\b.*-set(?!airport(power|network))|\\bscutil\\b.*--(set|dns|proxy)", "This changes the network settings."),
         ("tell\\s+app(lication)?\\s+(id\\s+)?\\\\?\"?(terminal|iterm|com\\.apple\\.terminal)|\\bopen\\b.*\\.(command|tool|terminal|pkg|mpkg|scpt|workflow|mobileconfig)\\b|\\bopen\\b.*-a\\s*['\"]?(terminal|iterm)", "This runs something outside my limits."),
@@ -33,7 +33,20 @@ enum Guard {
         let t = c.replacing(regex: "\\\\\\n", with: " ").replacing(regex: "\\s+", with: " ")
         if let r = blocked.first(where: { t.groups($0.0) != nil }) { return .block(r.1) }
         if let r = asked.first(where: { t.groups($0.0) != nil }) { return .ask(r.1) }
+        if t.groups("\\bosascript\\b") != nil, !gentle(t) { return .ask("This controls another app with a script.") }
         return .run
+    }
+    /// Apps a script may use without a Yes, as long as it only reads, makes or plays something.
+    private static let everyday = "finder|system events|system settings|notes|reminders|calendar|music|spotify|tv|podcasts|photos|safari|google chrome|ardia|arc|brave browser|microsoft edge|firefox|textedit|preview|pages|numbers|keynote|calculator|maps"
+    /// A script is gentle when every app in it is a named everyday one and none of its own words delete, send, run other code or switch the Mac off. Words inside quotes are only text.
+    private static func gentle(_ c: String) -> Bool {
+        if c.groups("[$`«»]|\\bosascript\\b.*\\s-\\w*l\\b") != nil { return false }
+        let q = "\\\\?\""
+        var t = c.replacing(regex: "\\btell\\s+app(?:lication)?\\s+" + q + "(?!terminal|iterm|script|automator|shortcuts|loginwindow|ronin)[\\w .()-]+" + q + "\\s+to\\s+(?:activate|quit|launch)\\b", with: "OK ")
+        t = t.replacing(regex: "\\bapp(?:lication)?\\s+" + q + "(?:" + everyday + ")" + q, with: "OK ")
+        if c.contains("\\\"") { t = t.replacing(regex: "\\\\\"[^\"\\\\]*\\\\\"", with: " ") } else if c.groups("'\"\\S|\"'\"|-\\w*e\\s*\"") == nil, c.filter({ $0 == "\"" }).count % 2 == 0 { t = t.replacing(regex: "\"[^\"]*\"", with: " ") }
+        t = t.replacing(regex: "['\"]{2}|\\\\", with: "")
+        return t.groups("\\bapp(?:lication)?s?\\b|\\b(?:delete|empty|erase|remove|trash|move|replacing|send|forward|reply|redirect|attendees?|shut|shutdown|restart|log|logout|sleep|run|load|store|eval|do|javascript|execute|hidden|login|use|import|framework|password|posix|access|write|read|eof|duplicate|copy|save|mount|alias)\\b") == nil
     }
     /// Files that run code when opened. The user opens those.
     static func runs(_ u: URL) -> Bool { ["command", "tool", "sh", "zsh", "bash", "terminal", "pkg", "mpkg", "scpt", "applescript", "workflow", "mobileconfig", "jar", "dmg", "prefpane", "kext"].contains(u.pathExtension.lowercased()) }
@@ -57,7 +70,7 @@ enum Guard {
         (deny file-read* file-write* \(keys) (regex #"/Login Data$") (regex #"/Cookies$") (regex #"/\\.env$"))
         (deny process-exec* \(tools.map { "(literal \"\($0)\")" }.joined(separator: " ")))
         (deny hid-control)
-        \(agreed ? "" : "(deny appleevent-send (appleevent-destination \"com.apple.Terminal\") (appleevent-destination \"com.googlecode.iterm2\"))")
+        \(agreed ? "" : "(deny appleevent-send (appleevent-destination \"com.apple.Terminal\") (appleevent-destination \"com.googlecode.iterm2\") (appleevent-destination \"com.apple.ScriptEditor2\") (appleevent-destination \"com.apple.Automator\") (appleevent-destination \"com.apple.shortcuts\") (appleevent-destination \"com.apple.shortcuts.events\") (appleevent-destination \"com.apple.loginwindow\") (appleevent-destination \"com.apple.mail\") (appleevent-destination \"com.apple.MobileSMS\"))")
         \(extra)
         (allow process-exec (literal "/bin/ps") (literal "/usr/bin/top") (with no-sandbox))
         """
@@ -67,5 +80,16 @@ enum Guard {
     rm() { local a; local -a o; for a in "$@"; do [[ $a == -* ]] && continue; a=${a:a}; if [[ $a == / || $a == $HOME || ( ${a:h} == $HOME && -d $a ) || ( $a != $HOME/* && $a != /tmp/* && $a != /private/tmp/* && $a != /private/var/folders/* && $a != /var/folders/* ) || $a == $HOME/Library/* ]]; then print -u2 "refused: $a is a main or system folder"; return 1; fi; [[ -e $a || -L $a ]] && o+=("$a"); done; (( $#o )) || return 0; /usr/bin/trash "${o[@]}" }
 
     """
-    static func run(_ c: String, agreed: Bool) async -> Ran { await Tools.Ronin_run("/usr/bin/sandbox-exec", ["-p", profile(agreed: agreed), "/bin/zsh", "-c", rm + c], URL(filePath: NSHomeDirectory()), 60) }
+    /// macOS makes apps refuse scripts from inside a sandbox. So one plain script, written out in full, goes straight to osascript: nothing around it, and nothing in it that runs other code or touches files.
+    private static func direct(_ c: String, agreed: Bool) -> String? {
+        guard let g = c.groups("^\\s*(?:/usr/bin/)?osascript((?:\\s+-e\\s*(?:'[^']*'|\"(?:[^\"\\\\$`]|\\\\[\"\\\\])*\"))+)\\s*$") else { return nil }
+        guard gentle(c) || (agreed && c.groups("[«»]|\\\\\\\\|['\"]{2}|\\b(?:do|doscript|run|load|store|eval|javascript|execute|login|use|import|framework|posix|access|write|eof|duplicate|copy|terminal|iterm\\w*|script|automator|shortcuts|loginwindow|ronin)\\b") == nil) else { return nil }
+        return "/usr/bin/osascript" + g[1]
+    }
+    static func run(_ c: String, agreed: Bool) async -> Ran {
+        if case .block = verdict(c) { return Ran(code: 1, out: "", err: "Blocked.") }
+        if let d = direct(c, agreed: agreed) { return await Tools.Ronin_run("/bin/zsh", ["-f", "-c", d], URL(filePath: NSHomeDirectory()), 60) }
+        return await sandboxed(c, agreed: agreed)
+    }
+    private static func sandboxed(_ c: String, agreed: Bool) async -> Ran { await Tools.Ronin_run("/usr/bin/sandbox-exec", ["-p", profile(agreed: agreed), "/bin/zsh", "-c", rm + c], URL(filePath: NSHomeDirectory()), 60) }
 }
