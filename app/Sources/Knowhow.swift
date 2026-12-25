@@ -208,14 +208,15 @@ import AppKit
             // Nothing to tell when it was only some script, or when it is not clear where a package came from.
             if steps != ["python3"], away.allSatisfy({ got.contains($0) || installed($0) }) { route = steps.joined(separator: ", then ") }
         }
-        // A noted way that was tried and never worked in this job loses its place.
+        // A noted way that was tried and never worked in this job loses its place, and what did work comes instead.
+        var fell = false
         for i in notes.indices.reversed() where !words(notes[i].route).isSubset(of: used) {
-            let w = words(notes[i].route), l = tries.filter { w.isSubset(of: $0.words) }; if !w.isEmpty, !l.isEmpty, !l.contains(where: \.ok) { drop(&notes, i) }
+            let w = words(notes[i].route), l = tries.filter { w.isSubset(of: $0.words) }; if !w.isEmpty, !l.isEmpty, !l.contains(where: \.ok) { drop(&notes, i); fell = true }
         }
         let gone = lacked.filter { !here($0) && !used.contains($0) }.sorted()
         if !route.isEmpty {
             if let i = notes.firstIndex(where: { words($0.route) == words(route) }) { var n = notes.remove(at: i); n.worked += 1; n.failed = 0; n.day = today; n.bad = Array((bad + n.bad.filter { !bad.contains($0) }).prefix(4)); n.lacks = Array(Set(n.lacks + gone)).filter { !here($0) }.sorted(); notes.insert(n, at: 0) }
-            else if !lacked.isEmpty || bad.count > 1 { notes.insert(Note(route: route, day: today, bad: Array(bad.prefix(4)), lacks: gone), at: 0) }
+            else if fell || !lacked.isEmpty || bad.count > 1 { notes.insert(Note(route: route, day: today, bad: Array(bad.prefix(4)), lacks: gone), at: 0) }
         }
         save(name, notes)
     }
