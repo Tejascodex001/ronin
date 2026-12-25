@@ -124,6 +124,17 @@ enum Mac {
     // MARK: sound
     static func volume(_ n: Int) async -> String { let v = max(0, min(100, n)); _ = await run("/usr/bin/osascript", ["-e", "set volume output volume \(v) without output muted"]); return "Volume \(v)." }
     static func volumeNow() async -> Int { Int((await run("/usr/bin/osascript", ["-e", "output volume of (get volume settings)"])).out.trimmed) ?? 50 }
+    /// The built-in screen's brightness, set to a value or changed by some points. No command and no permission needed.
+    static func brightness(_ to: Int?, change: Int?) -> String {
+        typealias G = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32; typealias S = @convention(c) (CGDirectDisplayID, Float) -> Int32
+        var ids = [CGDirectDisplayID](repeating: 0, count: 8), n: UInt32 = 0; CGGetOnlineDisplayList(8, &ids, &n)
+        guard let h = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_NOW), let g = dlsym(h, "DisplayServicesGetBrightness"), let s = dlsym(h, "DisplayServicesSetBrightness"),
+              let d = ids.prefix(Int(n)).first(where: { CGDisplayIsBuiltin($0) != 0 }) else { return "I can only change the brightness of the Mac's own screen, and it isn't on." }
+        var now: Float = 0; guard unsafeBitCast(g, to: G.self)(d, &now) == 0 else { return "I couldn't read the brightness." }
+        guard to != nil || change != nil else { return "Brightness is at \(Int((now * 100).rounded()))." }
+        let v = max(1, min(100, to ?? Int((now * 100).rounded()) + (change ?? 0)))
+        return unsafeBitCast(s, to: S.self)(d, Float(v) / 100) == 0 ? "Brightness \(v)." : "I couldn't change the brightness."
+    }
     static func mute(_ on: Bool) async -> String { _ = await run("/usr/bin/osascript", ["-e", "set volume \(on ? "with" : "without") output muted"]); return on ? "Muted." : "Sound is back." }
     /// play 0, pause 1, toggle 2, next 4, previous 5: the same commands the keyboard's media keys send, so Hum and others answer.
     static func media(_ c: Int32) -> Bool {

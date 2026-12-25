@@ -4,20 +4,67 @@ import Speech
 /// Hearing: Apple's on-device recogniser. Sound never leaves the Mac.
 final class Ear: @unchecked Sendable {
     enum Problem: Error { case noMic, noSpeech }
-    private var engine: AVAudioEngine?, feed: AsyncStream<AnalyzerInput>.Continuation?, analyzer: SpeechAnalyzer?, words: Task<String, Error>?
+    private var engine: AVAudioEngine?, feed: AsyncStream<AnalyzerInput>.Continuation?, analyzer: SpeechAnalyzer?, words: Task<String, Error>?, clock: Task<Void, Never>?
+    var onLevel: (@Sendable (Float) -> Void)?
 
     /// Starts listening. `hints` are names he should recognise, such as your apps.
     func start(hints: [String], partial: @escaping @Sendable (String) -> Void) async throws {
         guard await within(60, { await AVCaptureDevice.requestAccess(for: .audio) }) == true else { throw Problem.noMic }
-        let (fmt, push) = try await open(hints: hints, partial: partial)
+        let talk = Talk()
+        let (fmt, push) = try await open(hints: hints) { s, final in partial(talk.add(s, final: final)) }
+        try mic(fmt, push, talk)
+    }
+    private func mic(_ fmt: AVAudioFormat, _ push: AsyncStream<AnalyzerInput>.Continuation, _ talk: Talk) throws {
         let e = AVAudioEngine(), input = e.inputNode, from = input.outputFormat(forBus: 0)
         guard from.sampleRate > 0, let conv = AVAudioConverter(from: from, to: fmt) else { throw Problem.noMic }
-        input.installTap(onBus: 0, bufferSize: 2048, format: from) { b, _ in if let o = Ear.convert(b, conv, fmt) { push.yield(AnalyzerInput(buffer: o)) } }
+        input.installTap(onBus: 0, bufferSize: 2048, format: from) { [onLevel] b, _ in onLevel?(talk.level(b)); if let o = Ear.convert(b, conv, fmt) { push.yield(AnalyzerInput(buffer: o)) } }
         e.prepare(); try e.start(); engine = e
+    }
+
+    /// What has been said since the last finished sentence, and how loud the room is.
+    private final class Talk: @unchecked Sendable {
+        private let lock = NSLock(); private var done = "", soft = "", changed = Date(), loud = Date(), floor: Float = 0.01
+        func level(_ b: AVAudioPCMBuffer) -> Float {
+            guard let d = b.floatChannelData?[0], b.frameLength > 0 else { return 0 }
+            var t: Float = 0; for i in 0..<Int(b.frameLength) { t += d[i] * d[i] }; let v = (t / Float(b.frameLength)).squareRoot()
+            lock.withLock { floor = v < floor ? max(0.0005, v) : min(0.05, floor * 1.004); if v > max(0.004, floor * 3) { loud = Date() } }
+            return min(1, v * 9)
+        }
+        func add(_ s: String, final: Bool) -> String { lock.withLock { if final { done += s; soft = "" } else { soft = s }; changed = Date(); return (done + soft).trimmed } }
+        /// Half a second to a second of silence ends a sentence. In a loud room, words that stop coming do.
+        var over: Bool { lock.withLock { !(done + soft).trimmed.isEmpty && (Date().timeIntervalSince(loud) > 0.8 && Date().timeIntervalSince(changed) > 0.4 || Date().timeIntervalSince(changed) > 2) } }
+        var still: Double { lock.withLock { Date().timeIntervalSince(changed) } }
+        func take() -> String { lock.withLock { defer { done = ""; soft = "" }; return (done + soft).trimmed } }
+    }
+
+    /// Keeps listening and hands over one sentence at a time. A sound file can stand in for the microphone.
+    func live(hints: [String], file: URL?, partial: @escaping @Sendable (String) -> Void, sentence: @escaping @Sendable (String) -> Void, quiet: @escaping @Sendable () -> Void) async throws {
+        if file == nil { guard await within(60, { await AVCaptureDevice.requestAccess(for: .audio) }) == true else { throw Problem.noMic } }
+        let talk = Talk()
+        let (fmt, push) = try await open(hints: hints) { s, final in partial(talk.add(s, final: final)) }
+        if let file { play(file, fmt, push, talk) } else { try mic(fmt, push, talk) }
+        clock = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(80)); if Task.isCancelled { return }
+                if talk.over { try? await self?.analyzer?.finalize(through: nil); try? await Task.sleep(for: .milliseconds(60)); if Task.isCancelled { return }; let t = talk.take(); if !t.isEmpty { sentence(t) } }
+                if talk.still > 180 { return quiet() }
+            }
+        }
+    }
+    private func play(_ u: URL, _ fmt: AVAudioFormat, _ push: AsyncStream<AnalyzerInput>.Continuation, _ talk: Talk) {
+        Task {
+            guard let f = try? AVAudioFile(forReading: u), let conv = AVAudioConverter(from: f.processingFormat, to: fmt) else { return }
+            while f.framePosition < f.length, let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 2048) {
+                guard (try? f.read(into: b)) != nil, b.frameLength > 0 else { return }
+                _ = talk.level(b); if let o = Ear.convert(b, conv, fmt) { push.yield(AnalyzerInput(buffer: o)) }
+                try? await Task.sleep(for: .seconds(Double(b.frameLength) / f.processingFormat.sampleRate))
+            }
+        }
     }
 
     /// Stops and returns everything that was said.
     func stop() async -> String {
+        clock?.cancel(); clock = nil
         engine?.inputNode.removeTap(onBus: 0); engine?.stop(); engine = nil
         feed?.finish(); feed = nil
         try? await analyzer?.finalizeAndFinishThroughEndOfInput(); analyzer = nil
@@ -27,7 +74,7 @@ final class Ear: @unchecked Sendable {
 
     /// The same path as the microphone, fed from a sound file (used by `--hear`).
     func hear(file: URL, hints: [String]) async throws -> String {
-        let f = try AVAudioFile(forReading: file), (fmt, push) = try await open(hints: hints) { _ in }
+        let f = try AVAudioFile(forReading: file), (fmt, push) = try await open(hints: hints) { _, _ in }
         guard let conv = AVAudioConverter(from: f.processingFormat, to: fmt) else { throw Problem.noSpeech }
         while f.framePosition < f.length {
             let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 2048)!; try f.read(into: b); if b.frameLength == 0 { break }
@@ -36,14 +83,15 @@ final class Ear: @unchecked Sendable {
         return await stop()
     }
 
-    private func open(hints: [String], partial: @escaping @Sendable (String) -> Void) async throws -> (AVAudioFormat, AsyncStream<AnalyzerInput>.Continuation) {
+    /// `news` gets the new words and whether they are final.
+    private func open(hints: [String], news: @escaping @Sendable (String, Bool) -> Void) async throws -> (AVAudioFormat, AsyncStream<AnalyzerInput>.Continuation) {
         let t = SpeechTranscriber(locale: Locale(identifier: "en-IN"), preset: .progressiveTranscription)
         if let r = try await AssetInventory.assetInstallationRequest(supporting: [t]) { try await r.downloadAndInstall() }
         guard let fmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [t]) else { throw Problem.noSpeech }
         let a = SpeechAnalyzer(modules: [t]), ctx = AnalysisContext(); ctx.contextualStrings[.general] = hints; try await a.setContext(ctx)
         words = Task {
             var done = ""
-            for try await r in t.results { let s = String(r.text.characters); if r.isFinal { done += s; partial(done) } else { partial(done + s) } }
+            for try await r in t.results { let s = String(r.text.characters); if r.isFinal { done += s }; news(s, r.isFinal) }
             return done
         }
         let (stream, push) = AsyncStream<AnalyzerInput>.makeStream(); feed = push; analyzer = a

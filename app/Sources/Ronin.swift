@@ -3,103 +3,208 @@ import SwiftUI
 
 /// The conversation: takes what you say, does the quick things itself and sends the rest to the brain.
 @MainActor final class Ronin: ObservableObject {
-    enum Mood: String { case idle, listening, thinking, working, speaking, asking }
+    enum Mood: String { case idle, listening, thinking, working, speaking, asking }   // listening: the microphone is live and he is waiting for you
     struct Ask { var title: String, detail: String }
+    struct Option: Identifiable, Sendable { var id: String, title: String, note = "" }
+    struct Choice { var title: String, options: [Option] }
 
     @Published var you = ""
     @Published var reply = ""
-    @Published var steps: [String] = []
+    /// The steps the panel shows. `log` also holds the silent ones, so he knows how far he got when cut off.
+    @Published var steps: [String] = [] { didSet { if steps.isEmpty { log = [] } } }
+    private var log: [String] = []
     @Published var hits: [Hit] = []
     @Published var ask: Ask?
+    @Published var choice: Choice?
+    @Published var filter = ""
+    /// Which brain is answering, shown on the card.
+    @Published var by = ""
     @Published var draft = ""
     @Published var open = false
     @Published var typing = false
+    /// Hands-free: the microphone stays on and a short silence ends each sentence.
+    @Published private(set) var live = false
+    /// What he hears right now, before the sentence is finished.
+    @Published var heard = ""
+    let pulse = Pulse()
+    @Published private(set) var busy = false
     @Published private(set) var mood: Mood = .idle
     @Published var cfg = Config.load() { didSet { if !headless { cfg.save() } } }
     let voice: Voice, ear = Ear()
-    var onMood: ((Mood) -> Void)?, onLevel: ((Float) -> Void)?, onOpen: ((Bool) -> Void)?
+    var onOpen: ((Bool) -> Void)?, onHide: (() -> Void)?
+    /// Answers for the test mode, used in order.
+    var picks: [String] = []
     var headless = false, agree = false
     lazy var brain = Brain(self)
-    private var job: Task<Void, Never>?, answer: CheckedContinuation<Bool, Never>?, hide: Task<Void, Never>?, unsaid = "", hearing = false
+    private var job: Task<Void, Never>? { didSet { busy = job != nil } }
+    private var latest: Task<Void, Never>?, answer: CheckedContinuation<Bool, Never>?, picked: CheckedContinuation<String?, Never>?, bare = false, hide: Task<Void, Never>?, unsaid = "", hearing = false
     private var appNames: [String] = []
 
     init(resources: URL) {
         voice = Voice(folder: resources.appending(path: "voice"))
-        voice.onLevel = { v in Task { @MainActor [weak self] in self?.onLevel?(v) } }
+        voice.onLevel = { v in Task { @MainActor [weak self] in self?.pulse.level = v } }
+        ear.onLevel = { v in Task { @MainActor [weak self] in self?.pulse.level = v } }
         voice.onStart = { Task { @MainActor [weak self] in guard let self, self.mood != .asking, self.mood != .listening else { return }; self.set(.speaking) } }
         voice.onDone = { Task { @MainActor [weak self] in self?.settle() } }
         appNames = Mac.apps().map(\.name)
     }
 
-    func set(_ m: Mood) { guard m != mood else { return }; mood = m; onMood?(m) }
+    func set(_ m: Mood) { guard m != mood else { return }; mood = m }
+    /// What he had done when he was last cut off.
+    private(set) var lastSteps: [String] = []
+    /// Results to show, unless the answer they belong to was cut off.
+    func found(_ h: [Hit]) { if !Task.isCancelled { hits = h } }
+    var userTalking: Bool { live && !heard.isEmpty }
     func show(_ v: Bool) { hide?.cancel(); if open != v { open = v; onOpen?(v) } }
     private func settle() {
-        guard job == nil, ask == nil, mood != .listening, !voice.busy else { return }
+        guard job == nil, ask == nil, choice == nil, !hearing, !voice.busy else { return }
+        if live { return set(.listening) }
         set(.idle); hide?.cancel()
         hide = Task { try? await Task.sleep(for: .seconds(hits.isEmpty ? 14 : 40)); if !Task.isCancelled, !typing, draft.isEmpty, mood == .idle { show(false) } }
     }
 
     // MARK: talking to him
+    /// Ends whatever he is saying or doing, at once. The talk so far is kept.
+    private func cut() { lastSteps = Array(log.suffix(8)); voice.stop(); unsaid = ""; job?.cancel(); decide(false); pick(nil as String?) }
+    private var names: [String] { ["Ronin"] + (choice?.options.prefix(40).map(\.title) ?? []) + appNames }
+    private func noMic() { hearing = false; live = false; reply = "I can't hear you yet. Allow the microphone for Ronin in System Settings, Privacy & Security."; set(.idle); settle() }
+
+    /// Hold to talk. Pressing also cuts him off, unless he is waiting for your Yes, No or choice.
     func beginListening() {
-        voice.stop(); hearing = true; show(true); typing = false; if ask == nil { you = ""; reply = ""; steps = []; hits = [] }
+        if live { endLive() }
+        voice.stop(); hearing = true; heard = ""; show(true); if !waiting { cut(); job = nil; by = ""; you = ""; reply = ""; steps = []; hits = [] }
         set(.listening)
         Task {
-            do { try await ear.start(hints: ["Ronin"] + appNames) { t in Task { @MainActor [weak self] in if self?.hearing == true { self?.you = t } } }
+            do { try await ear.start(hints: names) { t in Task { @MainActor [weak self] in if self?.hearing == true { self?.heard = t } } }
                 if !hearing { _ = await ear.stop() }
-            } catch { hearing = false; reply = "I can't hear you yet. Allow the microphone for Ronin in System Settings, Privacy & Security."; set(.idle); settle() }
+            } catch { noMic() }
         }
     }
     func endListening() {
         guard hearing else { return }; hearing = false; set(.thinking)
-        Task { let t = await ear.stop(); if t.isEmpty { if ask != nil { set(.asking) } else { reply = "I didn't catch that."; settle() } } else { handle(t) } }
+        Task { let t = await ear.stop(); heard = ""; if t.isEmpty { if waiting { set(.asking) } else { reply = "I didn't catch that."; settle() } } else { handle(t) } }
     }
-    func cancelListening() { hearing = false; Task { _ = await ear.stop() }; set(ask == nil ? .idle : .asking) }
+    func cancelListening() { hearing = false; heard = ""; Task { _ = await ear.stop() }; set(waiting ? .asking : .idle) }
+
+    /// Hands-free. He listens until you end it, or after three quiet minutes. Answers are shown, not spoken, so he doesn't hear himself.
+    func beginLive(file: URL? = nil) {
+        guard !live else { return }; voice.stop(); live = true; heard = ""; show(true); if job == nil, !waiting { set(.listening) }
+        Task {
+            do {
+                try await ear.live(hints: names, file: file, partial: { t in Task { @MainActor [weak self] in self?.overhear(t) } }, sentence: { t in Task { @MainActor [weak self] in self?.sentence(t) } }, quiet: { Task { @MainActor [weak self] in self?.endLive() } })
+                if !live { _ = await ear.stop() }
+            } catch { noMic() }
+        }
+    }
+    func endLive() { guard live else { return }; live = false; heard = ""; pulse.level = 0; Task { _ = await ear.stop() }; if mood == .listening { set(.idle); settle() } }
+    private func overhear(_ t: String) {
+        guard live else { return }; heard = t
+        // "Stop" works at once, without waiting for the silence after it.
+        if job != nil, t.groups("^(?:(?:no|hey|ronin|ok|okay)[,. ]+)*(stop|wait|hold on|cancel)\\b") != nil { cut(); job = nil; set(.listening) }
+    }
+    private func sentence(_ t: String) {
+        guard live else { return }; heard = ""
+        if headless { print("  heard:", t) }
+        guard draft.trimmed.isEmpty, t.contains(where: \.isLetter) else { return }   // you are typing, or it was only noise
+        handle(t)
+    }
+
+    private var waiting: Bool { ask != nil || choice != nil }
+    private var hasBrain: Bool { !bare && (cfg.brainOn || cfg.claudeBackup) }
+    private var aloud: Bool { cfg.speak && !headless && !live }
     func startTyping() { show(true); typing = true }
-    func stop() { voice.stop(); job?.cancel(); job = nil; decide(false); if hearing { cancelListening() }; set(.idle) }
-    func close() { stop(); typing = false; draft = ""; show(false) }
+    func stop() { cut(); job = nil; if hearing { cancelListening() }; set(live ? .listening : .idle); if !live { settle() } }
+    func close() { endLive(); stop(); typing = false; draft = ""; show(false) }
 
     func handle(_ raw: String) {
         let text = raw.trimmed; guard !text.isEmpty else { return }
+        if let c = choice {   // say a name, a number or "new thread"
+            if text.groups("^(no|nope|cancel|stop|never ?mind)\\b[^a-z]*$") != nil { return pick(nil as String?) }
+            if let o = Ronin.match(text, c.options) { return pick(o.id) }
+            set(.asking); reply = "I don't see that one. Say its name or number."; if aloud { voice.say(reply, cfg) }; return
+        }
         if ask != nil {   // you can answer a Yes/No card by voice too
             if text.groups("^(yes|yeah|yep|sure|ok|okay|do it|go ahead)\\b[^a-z]*$") != nil { return decide(true) }
-            if text.groups("^(no|nope|don't|cancel|stop)\\b") != nil { return decide(false) }
-            set(.asking); return
+            if text.groups("^(no|nope|don't|cancel|stop)\\b[^a-z]*$") != nil { return decide(false) }
+            // Anything longer is a new instruction, so it counts as a no and he does the new thing.
+            guard text.split(separator: " ").count > 2 else { return set(.asking) }
         }
-        job?.cancel(); voice.stop(); show(true); you = text; reply = ""; steps = []; hits = []; unsaid = ""; set(.thinking)
-        job = Task { await work(text); if !Task.isCancelled { job = nil; settle() } }
+        let old = latest; cut(); show(true); you = text; by = ""; set(.thinking)
+        job = Task {
+            await old?.value   // it leaves at once when cut off, and first writes down how far it got
+            if Task.isCancelled { return }
+            reply = ""; steps = []; hits = []; unsaid = ""
+            await work(text); if !Task.isCancelled { job = nil; if voice.busy, mood == .working || mood == .thinking { set(.speaking) }; settle() }
+        }
+        latest = job
     }
+    /// Waits until he is done; used by the test mode.
+    func finished() async { while job != nil || voice.busy { try? await Task.sleep(for: .milliseconds(50)) } }
     /// Does the whole job; also used by the headless test mode.
     func work(_ text: String) async {
         if let done = await quick(text) { tell(done); return }
-        guard cfg.brainOn else {
-            tell("My brain is switched off while the DGX is being rebuilt. I can still open apps and sites, search the web, find files, set reminders, take notes, and control sound."); return
+        guard hasBrain else {
+            tell("Both my brains are switched off in Settings. I can still open apps and sites, search the web, find files, set reminders, take notes, and control sound."); return
         }
         do {
             try await brain.answer(text, cfg) { [weak self] c in self?.stream(c) }
-            flush(); if reply.trimmed.isEmpty { tell("Done.") }
+            try Task.checkCancellation(); flush(); if reply.trimmed.isEmpty { tell("Done.") }
         } catch is CancellationError {} catch {
             if Task.isCancelled { return }
-            unsaid = ""; tell((error as? URLError) != nil ? "I can't reach DeepSeek on the DGX right now." : error.localizedDescription)
+            unsaid = ""
+            // No brain answered and nothing was done yet: the simple version of search, open and find still works.
+            if !brain.acted, reply.trimmed.isEmpty { bare = true; let s = await quick(text); bare = false; if let s { by = "No brain"; tell(s); return } }
+            tell(error.localizedDescription)
         }
     }
-    private func tell(_ s: String) { reply = s; if cfg.speak && !headless { voice.say(s, cfg) } }
+    private func tell(_ s: String) { if Task.isCancelled { return }; reply = s; if aloud { voice.say(s, cfg) } }
     /// Speaks sentence by sentence, so he starts before the whole answer has arrived.
     private func stream(_ c: String) {
+        if Task.isCancelled { return }
         if !(reply.isEmpty && c.trimmed.isEmpty) { reply += c }; unsaid += c
         while let r = unsaid.range(of: "[.!?…][\"”']?\\s+|\\n+", options: .regularExpression) {
-            let s = String(unsaid[..<r.upperBound]); unsaid.removeSubrange(..<r.upperBound); if cfg.speak && !headless { voice.say(s, cfg) }
+            let s = String(unsaid[..<r.upperBound]); unsaid.removeSubrange(..<r.upperBound); if aloud { voice.say(s, cfg) }
         }
     }
-    private func flush() { reply = reply.trimmed; if cfg.speak && !headless { voice.say(unsaid, cfg) }; unsaid = "" }
+    private func flush() { reply = reply.trimmed; if aloud { voice.say(unsaid, cfg) }; unsaid = "" }
 
     // MARK: used by the tools
-    func step(_ s: String) { steps.append(s); set(.working); if headless { print("  step:", s) } }
-    func confirm(_ title: String, _ detail: String) async -> Bool {
+    /// `quiet` is for hands-on work (clicks, typing, scrolling): it happens on your screen, so the panel says nothing.
+    func step(_ s: String, quiet: Bool = false) { if Task.isCancelled { return }; if !quiet { steps.append(s) }; log.append(s); set(.working); if headless { print(quiet ? "  silent:" : "  step:", s) } }
+    /// `serious` is for what can't easily be undone. Whether he asks at all is set in Settings, for each brain.
+    func confirm(_ title: String, _ detail: String, serious: Bool = false, always: Bool = false) async -> Bool {
+        let level = brain.who == "DeepSeek" ? cfg.askDeep : cfg.askClaude
+        if !always, level == "never" || (level == "serious" && !serious) { if headless { print("  no need to ask:", title) }; return !Task.isCancelled }
         if headless { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree ? "-> yes" : "-> refused in test mode"); return agree }
         if Task.isCancelled { return false }
-        ask = Ask(title: title, detail: detail); show(true); set(.asking); if cfg.speak { voice.say(title, cfg) }
+        ask = Ask(title: title, detail: detail); show(true); set(.asking); if aloud { voice.say(title, cfg) }
         let ok = await withCheckedContinuation { answer = $0 }
-        set(job == nil ? .idle : .thinking); return ok
+        if Task.isCancelled { return false }; set(job == nil ? .idle : .thinking); return ok
+    }
+    /// Shows a list and waits for a click or a spoken choice. Nil means cancelled.
+    func choose(_ title: String, _ options: [Option]) async -> String? {
+        if headless {
+            print("  choose:", title); for (i, o) in options.prefix(8).enumerated() { print("    \(i + 1). \(o.title) | \(o.note)") }
+            guard !picks.isEmpty else { print("    -> cancelled in test mode"); return nil }
+            let s = picks.removeFirst(), o = Ronin.match(s, options); print("    said \(s) -> \(o?.title ?? "no match")"); return o?.id
+        }
+        if Task.isCancelled { return nil }
+        filter = ""; choice = Choice(title: title, options: options); show(true); set(.asking); if aloud { voice.say(title, cfg) }
+        let id = await withCheckedContinuation { picked = $0 }
+        if Task.isCancelled { return nil }; set(job == nil ? .idle : .thinking); return id
+    }
+    func pick(_ id: String?) { choice = nil; filter = ""; picked?.resume(returning: id); picked = nil }
+    static func match(_ said: String, _ all: [Option]) -> Option? {
+        let t = said.lowercased().replacing(regex: "[.!?]+$", with: "").replacing(regex: "^(?:(?:please|use|pick|choose|open|take|in|on|the|project|thread|option|number) )+|(?: (?:one|project|thread|please))+$", with: "").trimmed
+        if all.first?.id == "new", said.groups("\\bnew\\b") != nil { return all[0] }
+        let words = ["one": 1, "first": 1, "two": 2, "to": 2, "second": 2, "three": 3, "third": 3, "four": 4, "for": 4, "fourth": 4, "five": 5, "fifth": 5, "six": 6, "sixth": 6, "seven": 7, "seventh": 7, "eight": 8, "eighth": 8, "nine": 9, "ninth": 9, "ten": 10, "tenth": 10]
+        let k = Mac.key(t.isEmpty ? said : t), names = all.map { Mac.key($0.title) }
+        if let i = names.firstIndex(of: k) { return all[i] }
+        if let n = Int(k) ?? words[k], n > 0, n <= all.count { return all[n - 1] }
+        guard k.count > 2 else { return nil }
+        if let i = names.firstIndex(where: { $0.hasPrefix(k) }) ?? names.firstIndex(where: { $0.contains(k) }) { return all[i] }
+        let near = names.enumerated().map { ($0.offset, Mac.distance($0.element, k)) }.min { $0.1 < $1.1 }
+        return near.flatMap { $0.1 <= max(1, k.count / 4) ? all[$0.0] : nil }
     }
     func decide(_ yes: Bool) { ask = nil; answer?.resume(returning: yes); answer = nil }
     func media(_ a: String) -> String {
@@ -109,10 +214,11 @@ import SwiftUI
     func timer(_ minutes: Double, _ label: String) -> String {
         let n = minutes < 1 ? "\(Int(minutes * 60)) seconds" : minutes == 1 ? "1 minute" : "\(minutes.formatted(.number.precision(.fractionLength(0...1)))) minutes"
         step("Timer: \(n)")
-        Task { try? await Task.sleep(for: .seconds(minutes * 60)); show(true); if !headless { NSSound(named: "Glass")?.play() }; let s = label.isEmpty ? "Your \(n) are up." : "Time's up: \(label)."; if job == nil { you = "Timer"; steps = []; hits = []; tell(s) } else if cfg.speak { voice.say(s, cfg) }; if headless { print("  timer:", s) } }
+        Task { try? await Task.sleep(for: .seconds(minutes * 60)); show(true); if !headless { NSSound(named: "Glass")?.play() }; let s = label.isEmpty ? "Your \(n) are up." : "Time's up: \(label)."; if job == nil { you = "Timer"; steps = []; hits = []; tell(s) } else if aloud { voice.say(s, cfg) }; if headless { print("  timer:", s) } }
         return "Timer set for \(n)."
     }
     func pick(_ h: Hit) {
+        if h.target.hasPrefix("t3app:") { Task { let r = await T3.show(String(h.target.dropFirst(6))); if r.code != 0 { reply = T3.problem(r) } }; return }
         if !h.isFile { if let u = URL(string: h.target) { _ = Mac.openURL(u) }; return }
         let u = URL(filePath: h.target); if Mac.isSafe(u) { _ = Mac.openFile(u) } else { NSWorkspace.shared.activateFileViewerSelecting([u]) }
     }
@@ -127,26 +233,46 @@ import SwiftUI
         return said.joined(separator: " ")
     }
     private func simple(_ t: String) -> Bool {
-        if !cfg.brainOn, t.groups("^(?:search|google|look up)\\b .+$") != nil { return true }
+        if !hasBrain, t.groups("^(?:search|google|look up)\\b .+$") != nil { return true }
         if let g = t.groups("^(?:open|launch|start) (.+)$") { return Mac.app(g[1]) != nil || Mac.site(g[1]) != nil }
+        if t.groups(Ronin.levels) != nil { return true }
         return t.groups("^(?:(?:set |turn |put )?(?:the )?(?:volume|sound)\\b.*\\d+|(?:turn |the |volume )*(?:volume )?(?:up|down)|mute|unmute|play|pause|next(?: song| track)?|previous(?: song| track)?)$") != nil
+    }
+    /// "reduce the brightness by 20%", "brightness 50", "turn the volume down 10", "dim the screen".
+    private static let levels = "^(?:(reduce|lower|decrease|dim|drop|increase|raise|boost|brighten|set|change|turn|put|make) )?(?:(up|down) )?(?:the |my )?(?:(?:screen|display|mac)(?:'s)? )?(volume|sound|brightness|screen|display)(?: (up|down))?(?: (to|at|by))?(?: (\\d{1,3}) ?(?:%|percent)?)?$"
+    private func level(_ t: String) async -> String? {
+        guard let g = t.groups(Ronin.levels) else { return nil }
+        let verb = g[1].lowercased(), dir = (g[2] + g[4]).lowercased(), noun = g[3].lowercased(), light = !["volume", "sound"].contains(noun), n = Int(g[6])
+        if ["screen", "display"].contains(noun), !["dim", "brighten"].contains(verb) { return nil }
+        let sign = dir == "down" || ["reduce", "lower", "decrease", "dim", "drop"].contains(verb) ? -1 : dir == "up" || ["increase", "raise", "boost", "brighten"].contains(verb) ? 1 : 0
+        guard n != nil || sign != 0, !(g[5].lowercased() == "by" && sign == 0) else { return nil }
+        let to = g[5].lowercased() == "to" || g[5].lowercased() == "at" || sign == 0
+        guard !(to && n == nil) else { return nil }
+        if light { return Mac.brightness(to ? n : nil, change: to ? nil : sign * (n ?? 15)) }
+        let v = to ? n! : await Mac.volumeNow() + sign * (n ?? 15); return await Mac.volume(v)
     }
     private func one(_ t: String) async -> String? {
         if t.groups("^(stop|quiet|shut up|be quiet|never ?mind)$") != nil { return "" }
+        if t.groups("^(hide|go away|disappear|hide yourself)$") != nil { onHide?(); return "" }
+        if t.groups("^(?:(?:quit|exit|close|shut ?down)(?: ronin| yourself)|quit|exit|goodbye|bye|go to sleep)$") != nil { if headless { return "(would quit)" }; NSApp.terminate(nil); return "" }
         if let g = t.groups("^(?:set |start )?(?:a |an )?(?:timer (?:for|of) )?(\\d+(?:\\.\\d+)?|an?) ?-?(second|minute|min|hour)s?(?: timer)?(?: for (.+))?$"), t.groups("timer") != nil {
             let n = Double(g[1]) ?? 1; return timer(g[2].hasPrefix("s") ? n / 60 : g[2].hasPrefix("h") ? n * 60 : n, g[3])
         }
+        // Two jobs in one sentence: the brain does both.
+        if hasBrain, t.groups("\\bthen\\b|(?:,| and| &) (?:also |please )?(?:tell|show|find|search|look|open|play|click|type|write|send|make|read|check|go|remind|set|ask)\\b") != nil { return nil }
         if t.groups("^(what(?:'s| is) the time|what time is it|time)$") != nil { let f = DateFormatter(); f.dateFormat = "h:mm a"; return "It's \(f.string(from: Date()))." }
         if t.groups("^(what(?:'s| is) (?:the date|today's date)|what day is it(?: today)?)$") != nil { let f = DateFormatter(); f.dateFormat = "EEEE, d MMMM"; return "It's \(f.string(from: Date()))." }
+        if let g = t.groups("^(?:open|show me|show) (?:me )?(?:a |the )?(?:(?:web|google|internet) )?search(?: results)? (?:for|on|about) (.+)$") { step("Opening a search"); return Mac.openURL(Web.resultsPage(g[1])) }
         if let g = t.groups("^(?:open|launch|start) (.+)$") {
             let named = g[1].groups(" app$") != nil
             if let a = Mac.app(g[1]) { step("Opening \(a.name)"); return await Mac.openApp(a.name) }
             if !named, let u = Mac.site(g[1]) { step("Opening \(u.host() ?? "")"); return Mac.openURL(u) }
-            if cfg.brainOn { return nil }
-            let w = g[1].replacing(regex: "^(the|my) | (file|document|folder)$", with: ""); step("Finding \(w)"); hits = await Mac.findFiles(w)
+            if hasBrain { return nil }
+            let w = g[1].replacing(regex: "^(the|my) | (file|document|folder)$", with: ""); step("Finding \(w)"); found(await Mac.findFiles(w))
             return hits.isEmpty ? "I can't find an app, site or file called \(w)." : "No app by that name, but these files match. Pick one."
         }
         if let g = t.groups("^(?:quit|close) (.+)$"), let a = Mac.app(g[1]) { step("Closing \(a.name)"); return Mac.quitApp(a.name) }
+        if let s = await level(t) { return s }
         if let g = t.groups("^(?:set |turn |put )?(?:the )?(?:volume|sound)(?: up| down)?(?: to| at)? (\\d{1,3}) ?(?:%|percent)?$") { step("Volume \(g[1])"); return await Mac.volume(Int(g[1]) ?? 50) }
         if let g = t.groups("^(?:turn (?:the )?(?:volume|sound) (up|down)|(?:turn |volume )(up|down)(?: the (?:volume|sound))?|(louder|quieter))$") {
             let up = ["up", "louder"].contains((g[1] + g[2] + g[3]).lowercased()), now = await Mac.volumeNow(); step(up ? "Louder" : "Quieter"); return await Mac.volume(now + (up ? 15 : -15))
@@ -159,20 +285,20 @@ import SwiftUI
         if t.groups("^previous(?: (?:song|track))?$") != nil { return media("previous") }
         if let g = t.groups("^(?:search|google|look up)(?: the web| online| google)?(?: for)? (.+?)( (?:in|on) (?:my |the )?browser)?$") {
             if !g[2].isEmpty { step("Searching in your browser"); return Mac.openURL(Web.resultsPage(g[1])) }
-            if cfg.brainOn { return nil }   // the brain searches, reads and answers
-            step("Searching: \(g[1])"); hits = await Web.search(g[1])
+            if hasBrain { return nil }   // the brain searches, reads and answers
+            step("Searching: \(g[1])"); found(await Web.search(g[1]))
             guard let h = hits.first else { return "The search came back empty." }
             return "Here's what I found. The top result is \(h.title.components(separatedBy: " | ")[0].components(separatedBy: " - ")[0])."
         }
-        if let g = t.groups("^(?:find|where is|where's|locate) (?:the |my |a )?(?:(?:file|files|document|folder)s? (?:called |named |about )?)?(.+?)(?: files?| documents?| folder)?$"), !cfg.brainOn || t.groups("\\b(file|files|document|folder|pdf)\\b") != nil {
-            step("Finding files: \(g[1])"); hits = await Mac.findFiles(g[1]); return hits.isEmpty ? "I found no file for \(g[1])." : hits.count == 1 ? "Found one: \(hits[0].title)." : "Found \(hits.count). The newest is \(hits[0].title)."
+        if let g = t.groups("^(?:find|where is|where's|locate) (?:the |my |a )?(?:(?:file|files|document|folder)s? (?:called |named |about )?)?(.+?)(?: files?| documents?| folder)?$"), !hasBrain || t.groups("\\b(file|files|document|folder|pdf)\\b") != nil {
+            step("Finding files: \(g[1])"); found(await Mac.findFiles(g[1])); return hits.isEmpty ? "I found no file for \(g[1])." : hits.count == 1 ? "Found one: \(hits[0].title)." : "Found \(hits.count). The newest is \(hits[0].title)."
         }
         if let g = t.groups("^(?:take a |make a |add a )?note(?: that| down)?[:,]? (.+)$") { step("Writing a note"); return Mac.note(g[1]) }
         if let g = t.groups("^remember(?: that)? (.+)$") { step("Remembering"); return Mac.append("- " + g[1], to: Config.memory) ? "I'll remember that." : "I couldn't save that." }
         if let g = t.groups("^remind me (?:to |about )?(.+)$") {
             var what = g[1], when: Date?
             if let d = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue), let m = d.firstMatch(in: what, range: NSRange(what.startIndex..., in: what)), let r = Range(m.range, in: what) { when = m.date; what.removeSubrange(r) }
-            if when == nil, what.groups("\\bin (\\d+|a|an|half) (min|hour|day)") != nil || cfg.brainOn {
+            if when == nil, what.groups("\\bin (\\d+|a|an|half) (min|hour|day)") != nil || hasBrain {
                 if let m = what.groups("^(.*?) ?\\bin (\\d+|an?) (minute|min|hour|day)s?\\b(.*)$") { let n = Double(m[2]) ?? 1; when = Date() + n * (m[3].hasPrefix("m") ? 60 : m[3].hasPrefix("h") ? 3600 : 86400); what = m[1] + m[4] } else { return nil }
             }
             what = what.replacing(regex: "\\s+", with: " ").replacing(regex: "^(to |at |on )+| (to|at|on|by)$", with: "").trimmed

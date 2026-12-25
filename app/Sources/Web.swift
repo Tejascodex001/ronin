@@ -7,7 +7,11 @@ enum Web {
     static let agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
     static func search(_ q: String) async -> [Hit] {
-        let a = await duck(q); return a.isEmpty ? await bing(q) : a
+        let a = await Browser.shared.search(q); if !a.isEmpty { return a }
+        let b = await duck(q); if !b.isEmpty { return b }
+        // Bing often answers programs with unrelated pages: keep only results about the question
+        let w = await Research.words(q), c = await bing(q)
+        return c.filter { h in let t = (h.title + " " + h.note).lowercased(); return w.filter { t.contains($0) }.count * 2 >= w.count }
     }
     static func resultsPage(_ q: String) -> URL { var c = URLComponents(string: "https://duckduckgo.com/")!; c.queryItems = [.init(name: "q", value: q)]; return c.url! }
 
@@ -32,11 +36,21 @@ enum Web {
     }
 
     /// The readable text of a public page.
-    static func page(_ url: URL) async throws -> String {
-        let r = try await get(url, limit: 3_000_000, seconds: 15)
+    static func page(_ url: URL, limit: Int = 9000) async throws -> String {
+        let quick: Result<String, Error>
+        do { quick = .success(try await fetched(url, limit)) } catch { quick = .failure(error) }
+        if case .success(let t) = quick, t.count > 700 { return t }
+        if case .failure(let e) = quick, case Blocked.link = e { throw e }
+        if case .failure(let e) = quick, case Blocked.inside = e { throw e }
+        // empty or refused: some sites only show their text to a real browser
+        let shown = await Browser.shared.read(url); if shown.count > 400 { return String(shown.prefix(limit)) }
+        return try quick.get()
+    }
+    private static func fetched(_ url: URL, _ limit: Int) async throws -> String {
+        let r = try await get(url, limit: 3_000_000, seconds: 12)
         guard r.type.contains("html") || r.type.contains("text") || r.type.contains("json") || r.type.contains("xml") else { return "This link is a \(r.type) file, not a page I can read." }
         let title = r.text.groups("<title[^>]*>([\\s\\S]*?)</title>").map { plain($0[1]) } ?? ""
-        return String((title.isEmpty ? "" : title + "\n\n") .appending(r.type.contains("html") ? text(r.text) : r.text).prefix(9000))
+        return String((title.isEmpty ? "" : title + "\n\n") .appending(r.type.contains("html") ? text(r.text) : r.text).prefix(limit))
     }
     static func text(_ html: String) -> String {
         html.replacing(regex: "<(script|style|noscript|svg|nav|header|footer|form|aside|template)\\b[\\s\\S]*?</\\1>", with: " ").replacing(regex: "<!--[\\s\\S]*?-->", with: " ")
