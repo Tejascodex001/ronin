@@ -8,9 +8,9 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 
 | Scenario | State | How it was tried |
 | --- | --- | --- |
-| 18 everyday jobs: tidy, add up, rename, compare, write letters | once | `bench/run_ronin.py`; the full run on the current code isn't finished |
+| 18 everyday jobs: tidy, add up, rename, compare, write letters | once | `bench/run_ronin.py`, 25 December: 17 of 18 right, 40 to 260 s each, one took 469 s |
 | Each of the 18, five times in a row | no | |
-| A rule that is only in the README and in no test (`fix-library`) | bad | he missed it; a sharper last check is being tried |
+| A rule that is only in the README and in no test (`fix-library`) | once | missed at first; with a sharper last check right 4 times out of 4 |
 | Hundreds of files, or one very big file | no | |
 | Scanned PDFs and photos of bills | no | |
 | Word, Excel and PowerPoint files, look unchanged after his edit | no | |
