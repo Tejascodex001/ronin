@@ -15,6 +15,8 @@ enum Web {
         let w = await Research.words(q), c = await bing(q)
         return c.filter { h in let t = (h.title + " " + h.note).lowercased(); return w.filter { t.contains($0) }.count * 2 >= w.count }
     }
+    /// The page with results for the user to look at. What he searches himself doesn't go there.
+    static func searchPage(_ q: String) -> URL { var c = URLComponents(string: "https://www.google.com/search")!; c.queryItems = [.init(name: "q", value: q)]; return c.url! }
     static func resultsPage(_ q: String) -> URL { var c = URLComponents(string: "https://duckduckgo.com/")!; c.queryItems = [.init(name: "q", value: q)]; return c.url! }
 
     static func duck(_ q: String) async -> [Hit] {

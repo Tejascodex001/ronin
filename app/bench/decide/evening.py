@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""What went wrong in real talks on the evening of 25 December, as checks. No model, nothing on the screen is touched; the recorder films a few seconds into a folder that is thrown away.
+   app/bench/decide/evening.py <test build>"""
+import json, os, shutil, subprocess, sys, tempfile, time
+here = os.path.dirname(os.path.abspath(__file__)); exe = os.path.join(sys.argv[1], 'Ronin.app/Contents/MacOS/Ronin'); bad = n = 0; tmp = tempfile.mkdtemp()
+def ronin(*a, s=60, trial=True): return subprocess.run([exe, '--quiet', *a], capture_output=True, text=True, timeout=s, env={**os.environ, **({'RONIN_TRIAL': tmp} if trial else {})}).stdout
+def check(what, ok, got=''):
+    global n, bad; n += 1; bad += not ok; print(('ok    ' if ok else 'FAIL  ') + what + ('' if ok else f' | {str(got)[-500:]}'))
+def ask(t): return ronin('--ask', t)
+# The recording: started and stopped by a plain sentence, and it is a real film.
+o = ronin('--talk', 'Okay, can you start a screen recording?|3|Okay, stop the video recording.|end'); f = [x for x in os.listdir(tmp) if x.endswith('.mov')]
+check('start and stop a recording by a sentence', 'Recording the whole screen' in o and 'Stopped.' in o and len(f) == 1 and os.path.getsize(tmp + '/' + f[0]) > 1000, o)
+o = ronin('--talk', 'start recording my screen|1'); f2 = [x for x in os.listdir(tmp) if x.endswith('.mov')]; time.sleep(.5)
+check('a recording still going when Ronin ends is saved', len(f2) == 2 and all(os.path.getsize(tmp + '/' + x) > 1000 for x in f2) and tmp not in subprocess.run(['ps', '-axo', 'command'], capture_output=True, text=True).stdout, o)
+check('stop with nothing going on says so', 'Nothing is being recorded' in ask('Stop the screen recording'))
+for t in ('stop the recording of the meeting notes in my app', 'start the server', 'record a macro in excel', 'finish the video for my client'): check('no recording: ' + t, 'ecording the' not in ask(t) and 'being recorded' not in ask(t))
+for t in ('Clear all the chat in this Ronin menu.', 'clear the chat', 'Okay, delete our conversation'): check('clears: ' + t, 'We start fresh' in ask(t))
+for t in ('clear the chat with ravi in slack', 'delete the messages from the team channel', 'clear my calendar'): check('does not clear: ' + t, 'We start fresh' not in ask(t))
+heard = lambda t: ronin('--heard', t).strip().splitlines()[-1]
+for t, w in (('Can I change to Deep Seek?', 'TO DeepSeek'), ('Okay, stop, change the model to DeepSeek.', 'TO DeepSeek'), ('Wait, switch to Claude 2', 'Claude 2'), ('stop the server', 'NOTHING'), ('can i use this photo', 'NOTHING')): check('switch: ' + t, w in heard(t), heard(t))
+check('his own panel is no app to look at', 'your own panel' in ronin('--tool', 'look_at_screen', json.dumps({'app': 'Ronin'}), trial=False))
+# "I'm looking" and then the answer: only the answer stays.
+p = subprocess.Popen([sys.executable, here + '/../providers/fake.py', tmp + '/b.log', '47931', '47932']); time.sleep(.6)
+try:
+    say = lambda *s: ronin('--brain', 'http://127.0.0.1:47931/v1', '--model', 'script', '--yes', '--ask', 'please SCRIPT ' + json.dumps(list(s)))
+    o = say(['run_command', {'command': 'echo hi'}], 'The answer is hi.'); check('an answer after a tool', 'The answer is hi.' in o, o)
+finally: p.kill(); shutil.rmtree(tmp, ignore_errors=True)
+print(f'{n - bad} of {n} good'); sys.exit(bad > 0)

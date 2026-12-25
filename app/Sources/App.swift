@@ -53,12 +53,12 @@ import SwiftUI
         #if RONIN_TEST
         if shown { Task { await demo() }; return }
         #endif
-        Schedules.shared.start(ronin); Remote.shared.start(ronin)
+        Schedules.shared.start(ronin); Remote.shared.start(ronin); Task { await Recorder.tidy() }
         if !ronin.cfg.welcomed { openSettings() }
     }
     /// Opening the app again, from Spotlight or the Dock, brings him back and opens the panel.
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if card != nil { type() }; return false }
-    func applicationWillTerminate(_ n: Notification) { Remote.shared.quit(); Sense.shared.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
+    func applicationWillTerminate(_ n: Notification) { Remote.shared.quit(); Recorder.quit(); Sense.shared.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
     /// The icon sits where you left it, or in the bottom right corner. The panel opens towards the free side.
     func place() {
         let z = CGFloat(44), main = NSScreen.main?.visibleFrame ?? .zero; var p = NSPoint(x: main.maxX - z - 16, y: main.minY + 16)
@@ -159,7 +159,7 @@ import SwiftUI
             let u = FileManager.default.temporaryDirectory.appending(path: "ronin-mem.wav"); print("start", memoryMB())
             for _ in 0..<2 { _ = ronin.voice.render("The voice model is loaded, and I am speaking one full sentence.", ronin.cfg, to: u); print("voice loaded", memoryMB(), "+ helper", ronin.voice.hostMB); ronin.voice.dropNow(); print("voice dropped", memoryMB(), "+ helper", ronin.voice.hostMB) }
         }
-        if args.contains("--overdrive") { ronin.cfg.overdrive = true }
+        ronin.cfg.overdrive = args.contains("--overdrive")   // never your own setting
         ronin.agree = args.contains("--yes"); ronin.never = value("--no") ?? ""; if let l = value("--asks") { for i in ronin.cfg.minds.indices { ronin.cfg.minds[i].ask = l } }; await Connect.headless(args)
         // Pictures of the settings pages and the panel, drawn without showing a window.
         if let d = value("--pages") {
@@ -201,7 +201,6 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         for (i, x) in args.enumerated() where x == "--tool" && i + 2 < args.count { print("\(args[i + 1]) ->", (await Tools.call(args[i + 1], args[i + 2], ronin.brain)).prefix(Int(value("--cut") ?? "") ?? 400)) }
         if args.contains("--job") { Knowhow.end() }
         // The remote control for the phone, on this Mac alone: "--remote PORT --remote-folder DIR". Lines on stdin steer it, see Remote.say.
-        if let l = value("--apps") { Mac.pretend = l.components(separatedBy: "|") }
         if let p = value("--remote").flatMap({ UInt16($0) }), let d = value("--remote-folder") {
             ronin.waits = true; Remote.shared.trial(ronin, p, URL(filePath: d)); try? await Task.sleep(for: .milliseconds(300)); print("REMOTE", Remote.shared.place ?? "-", Remote.shared.trouble); print("READY")
             let (said, c) = AsyncStream.makeStream(of: String.self); Thread.detachNewThread { while let l = readLine() { c.yield(l) }; c.finish() }
@@ -225,7 +224,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
             await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(600))
         }
         if let f = value("--live") { let t0 = Date(); ronin.beginLive(file: URL(filePath: f)); while ronin.live, Date().timeIntervalSince(t0) < (Double(value("--for") ?? "") ?? 40) { try? await Task.sleep(for: .milliseconds(100)) }; await ronin.finished(); print("RONIN (\(ronin.by)):", ronin.reply.prefix(600)) }
-        await Knowhow.saved(); Screen.rest(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin.brain.quitLogins(); exit(0)
+        await Knowhow.saved(); Screen.rest(); Recorder.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin.brain.quitLogins(); exit(0)
     }
     /// Which brains a test uses: only the ones it names, in this order. `--config` reads another settings file, `--minds` a list of brains, `--keys` made-up keys for them.
     func brains() async {
@@ -246,6 +245,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
             print("login:", got.map { "\($0.name) added" } ?? "none", Logins.shared.signing?.trouble ?? "")
         }
         // What each said name would open, among these apps: "--apps A|B --names x|y".
+        if let l = value("--apps") { Mac.pretend = l.components(separatedBy: "|") }
         if let l = value("--names") { for n in l.components(separatedBy: "|") { let t = Date(); let r = switch Mac.named(n) { case .one(let a, _): a; case .several(let l): "ask: " + l.map(\.name).joined(separator: ", "); case .none: "none" }; print("name\t\(n)\t\(r)\t\(String(format: "%.1f", Date().timeIntervalSince(t) * 1000))") } }
         if args.contains("--accounts-list") { for k in [Mind.Kind.claude, .codex] { for a in Logins.accounts(k) { print("account", k.rawValue, "|", a.name, "|", await Logins.signedIn(k, a.home).ok ? "in" : "out") } }; print("brains:", ronin.cfg.minds.map(\.name).joined(separator: ", ")) }
         if let n = value("--drop") { if let l = Logins.shared.own.first(where: { $0.name == n }) { await Logins.shared.remove(l); print("dropped", n) } }

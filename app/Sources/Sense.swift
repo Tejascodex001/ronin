@@ -183,6 +183,7 @@ struct SmallModel: Codable, Equatable, Sendable {
         ("usual", ["back to the normal model please", "go back to the brain we had before", "your normal brain is fine again"]),
         ("other", ["which model are you", "what does claude cost per month", "open the claude website", "is deep seek better than claude at rust", "what do you think of deep seek", "how loud is a jet engine", "write a song about rain", "which song is this", "find me a brighter lamp under two thousand rupees", "add dark mode to the dashboard project", "the login page crashes when the password is empty fix it", "go through my mails and tell me which ones need a reply", "open whats app", "whats the time now", "how are you doing today", "tell me a joke", "wake me in twenty minutes", "mute the notifications from the team channel for a day", "pause the download", "stop the docker container", "play chess with me", "skip the intro of my talk and read the second part", "go back to the last page", "the next meeting is when", "able try", "hmm", "and then the", "can you please", "take the notes of todays meeting and make a list", "ask claude code in my terminal what it is doing", "compare claude two and claude three on speed", "turn the brightness of the photo up a little", "make the title louder in the design", "how do i change the model in t3 code", "change the model in the config file to sonnet", "did you switch", "send the deep seek paper to ravi", "summarise the deep seek paper", "pause my subscription", "make the background darker on the home page"]),
     ]
+    private static let plain = Set("a an the this that these it its is my me i im you we us he to on off of for from in at with and or but so not no dont do does did can could would will want wanna like liked love let lets please ok okay hey ronin now again more another other one ones different next previous last before first back then here there just only really go going get give put turn keep make start stop hold pause halt freeze play playing plays run resume continue skip jump change switch hear second moment minute while bit little sec music song songs track tracks video videos movie film playlist audio sound man bro dude yeah yes".split(separator: " ").map(String.init))
     /// The model is quick to see a brightness in every "bright". These plain checks on the words catch that.
     static func stands(_ c: String, _ t: String) -> Act? {
         if t.groups("^(?:what|which|who|whose|when|where|how|why (?!is it (?:muted|so (?:loud|quiet|dark|bright)))|is|are|was|were|did|does|do you|compare|find|buy|write|explain|open|tell|read|add|fix|send|translate|log)\\b") != nil { return nil }
@@ -190,7 +191,8 @@ struct SmallModel: Codable, Equatable, Sendable {
         if sound || media {
             // "The brightness of the photo", "the volume in the design": that is some other thing.
             if t.groups("\\b(?:of|in|on|from|for|at) (?:the |my |a |our |this |that )?(?!(?:\\w+ )?(?:screen|display|mac|sound|volume|music|song|track|video|playlist|audio|light|brightness|bit|little|moment|second|while|now|minute)\\b|(?:here|now|from|it|again|the last|before)\\b)\\w+") != nil { return nil }
-            if media { return t.groups("\\b(?:music|songs?|tracks?|videos?|movie|film|playlist|audio|sound|playing|it|that|this)\\b") == nil ? nil : .media(c) }; return .level(c)
+            // One word more than these, such as "recording", "close", "Apple" or a name, and something else is meant.
+            if media { return t.groups("\\b(?:music|songs?|tracks?|videos?|movie|film|playlist|audio|sound|playing|it|that|this)\\b") != nil && t.split(separator: " ").allSatisfy({ plain.contains(String($0)) }) ? .media(c) : nil }; return .level(c)
         }
         if c == "list" { return .brains }; if c == "usual" { return .usual }
         // A name it did not hear is a guess, so you get the list.
@@ -239,7 +241,7 @@ extension Ronin {
             case "brighter", "dimmer": step(w == "brighter" ? "Brighter" : "Dimmer"); return Mac.brightness(nil, change: w == "brighter" ? 15 : -15)
             default: step(w == "louder" ? "Louder" : "Quieter"); return await Mac.volume(await Mac.volumeNow() + (w == "louder" ? 15 : -15))
             }
-        case .media(let w): return media(w)
+        case .media(let w): return await media(w, resume: true)
         case .brain(let n): return await brain.turn("switch to \(n)", cfg).say
         case .brains: return await brain.turn("switch the model", cfg).say
         case .usual: return await brain.turn("switch back", cfg).say

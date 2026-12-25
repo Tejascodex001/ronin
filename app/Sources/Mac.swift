@@ -66,9 +66,14 @@ enum Mac {
         let c = NSWorkspace.OpenConfiguration(); c.activates = show
         do { _ = try await NSWorkspace.shared.openApplication(at: a.url, configuration: c); return show ? "Opening \(a.name)." : "\(a.name) is open behind the user's window. Look at it with look_at_screen." } catch { return "\(a.name) didn't open: \(error.localizedDescription)" }
     }
-    static func quitApp(_ name: String) -> String {
-        guard let a = app(name), let r = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.standardizedFileURL == a.url.standardizedFileURL }) else { return "\(name) isn't running." }
-        return r.terminate() ? "Closing \(a.name)." : "\(a.name) refused to close."
+    static func quitApp(_ name: String) async -> String {
+        guard let a = app(name) else { return "I can't find an app called \(name)." }
+        // The list of running apps can lag behind for one that has only just started, so its id is asked for as well.
+        func up() -> [NSRunningApplication] { let l = NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.standardizedFileURL == a.url.standardizedFileURL }; return (l.isEmpty ? Bundle(url: a.url)?.bundleIdentifier.map(NSRunningApplication.runningApplications(withBundleIdentifier:)) ?? [] : l).filter { !$0.isTerminated } }
+        if Config.trial != nil { return "Closed \(a.name)." }
+        let l = up(); guard !l.isEmpty else { return "\(a.name) isn't running." }; l.forEach { $0.terminate() }
+        for _ in 0..<30 { if up().isEmpty { return "Closed \(a.name)." }; if Task.isCancelled { return "Stopped by the user." }; try? await Task.sleep(for: .milliseconds(100)) }
+        return "\(a.name) is still open. It may be asking whether to save something."
     }
 
     // MARK: web and files
@@ -175,13 +180,6 @@ enum Mac {
     }
 
     static func isFolder(_ u: URL) -> Bool { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: u.path, isDirectory: &d) && d.boolValue }
-    static func tabsScript(_ id: String) -> String {
-        "set d to character id 9\nset r to \"\"\ntell application id \"\(id)\"\nrepeat with w in windows\nrepeat with t in tabs of w\nset r to r & (\(id == "com.apple.Safari" ? "name" : "title") of t) & d & (URL of t) & linefeed\nend repeat\nend repeat\nend tell\nreturn r"
-    }
-    static func tabs() async -> String? {
-        guard let id = browser() else { return nil }; let r = await run("/usr/bin/osascript", ["-e", tabsScript(id)], timeout: 45)
-        return r.code == 0 ? String(r.out.trimmed.prefix(9000)) : nil
-    }
     static func status() async -> String {
         async let bat = run("/usr/bin/pmset", ["-g", "batt"]), mem = run("/usr/bin/memory_pressure", ["-Q"])
         let v = try? URL(filePath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]), gb = { (n: Int64) in "\(n / 1_000_000_000) GB" }
@@ -190,7 +188,7 @@ enum Mac {
     }
 
     // MARK: sound
-    static func volume(_ n: Int) async -> String { let v = max(0, min(100, n)); _ = await run("/usr/bin/osascript", ["-e", "set volume output volume \(v) without output muted"]); return "Volume \(v)." }
+    static func volume(_ n: Int) async -> String { let v = max(0, min(100, n)); if Config.trial == nil { _ = await run("/usr/bin/osascript", ["-e", "set volume output volume \(v) without output muted"]) }; return "Volume \(v)." }
     static func volumeNow() async -> Int { Int((await run("/usr/bin/osascript", ["-e", "output volume of (get volume settings)"])).out.trimmed) ?? 50 }
     /// The built-in screen's brightness, set to a value or changed by some points. No command and no permission needed.
     static func brightness(_ to: Int?, change: Int?) -> String {
@@ -201,11 +199,12 @@ enum Mac {
         var now: Float = 0; guard unsafeBitCast(g, to: G.self)(d, &now) == 0 else { return "I couldn't read the brightness." }
         guard to != nil || change != nil else { return "Brightness is at \(Int((now * 100).rounded()))." }
         let v = max(1, min(100, to ?? Int((now * 100).rounded()) + (change ?? 0)))
-        return unsafeBitCast(s, to: S.self)(d, Float(v) / 100) == 0 ? "Brightness \(v)." : "I couldn't change the brightness."
+        return Config.trial != nil || unsafeBitCast(s, to: S.self)(d, Float(v) / 100) == 0 ? "Brightness \(v)." : "I couldn't change the brightness."
     }
-    static func mute(_ on: Bool) async -> String { _ = await run("/usr/bin/osascript", ["-e", "set volume \(on ? "with" : "without") output muted"]); return on ? "Muted." : "Sound is back." }
+    static func mute(_ on: Bool) async -> String { if Config.trial == nil { _ = await run("/usr/bin/osascript", ["-e", "set volume \(on ? "with" : "without") output muted"]) }; return on ? "Muted." : "Sound is back." }
     /// play 0, pause 1, toggle 2, next 4, previous 5: the same commands the keyboard's media keys send, so Hum and others answer.
     static func media(_ c: Int32) -> Bool {
+        if Config.trial != nil { return true }
         guard let h = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW), let s = dlsym(h, "MRMediaRemoteSendCommand") else { return false }
         typealias F = @convention(c) (Int32, CFDictionary?) -> Bool; return unsafeBitCast(s, to: F.self)(c, nil)
     }

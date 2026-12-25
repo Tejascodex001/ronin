@@ -157,6 +157,8 @@ import Network
     private struct Turn { var n = 0, you = "", reply = "", by = "", steps: [String] = [], hits: [String] = []
         var json: [String: Any] { ["n": n, "you": you, "reply": reply, "by": by, "steps": steps, "hits": hits] } }
     private var now = Turn(), past: [Turn] = []
+    /// "Clear the chat": the phones forget it too.
+    func forget() { past = []; for l in lines.values where l.streaming { send(l, whole: true) } }
     /// He changes many times a second while an answer streams in. The phone gets the newest state at most eight times a second.
     private func soon() { guard !due, kept.on else { return }; due = true; Task { try? await Task.sleep(for: .milliseconds(120)); due = false; look(); settle() } }
     private func look() {

@@ -73,7 +73,7 @@ struct Args {
         Tool("open_app", "Open an app on the Mac, or bring it to the front.", [need("name", "App name"), need("show", "false when it is only a step in a job you do yourself: then it opens behind the user's window. Leave out when the user wants to see it", "boolean", optional: true)]) { a, b in
             b.ronin.step("Opening \(a.text("name"))"); return a.hides ? await Screen.behind { await Mac.openApp(a.text("name"), show: false) } : await Mac.openApp(a.text("name")) },
         Tool("quit_app", "Close an app.", [need("name", "App name")]) { a, b in
-            await b.ronin.confirm("Close \(a.text("name"))?", "The app will be asked to quit.") ? Mac.quitApp(a.text("name")) : no },
+            await b.ronin.confirm("Close \(a.text("name"))?", "The app will be asked to quit.") ? await Mac.quitApp(a.text("name")) : no },
         Tool("open_apps", "List every app that is open now and its windows, the user's own one first. Any of them can be used with look_at_screen while the user does something else.") { _, b in b.ronin.step("Checking open apps", quiet: true); return await Screen.list(b) },
         // MARK: web
         Tool("web_search", "Search the web. Returns titles, links and snippets.", [need("query", "Search words")]) { a, b in
@@ -84,18 +84,22 @@ struct Args {
             guard await b.mayOpen(u) else { return no }; b.ronin.step("Reading \(u.host() ?? "")"); b.sawOutside = true
             do { let t = try await Web.page(u, from: max(1, a.int("from") ?? 1)); if t.count > 200 { Research.read.insert(u.absoluteString) }; return t } catch { return "Could not read it: \(error.localizedDescription)" } },
         Tool("open_search", "Open a web search in the user's browser, when they want to see the results themselves.", [need("query", "Search words"), need("show", "false when it is only a step in a job you do yourself: then it opens behind the user's window. Leave out when the user wants to see it", "boolean", optional: true)]) { a, b in
-            let u = Web.resultsPage(a.text("query")); guard await b.mayOpen(u) else { return no }; b.ronin.step("Opening a search"); return a.hides ? await Screen.behind { await Mac.openBehind(u) } : Mac.openURL(u) },
+            let u = Web.searchPage(a.text("query")); guard await b.mayOpen(u) else { return no }; b.ronin.step("Opening a search"); return a.hides ? await Screen.behind { await Mac.openBehind(u) } : await Tabs.show(u) },
         Tool("open_url", "Open a web page in the user's default browser, for them to see or for you to use.", [need("url", "Full https link"), need("show", "false when it is only a step in a job you do yourself: then it opens behind the user's window. Leave out when the user wants to see it", "boolean", optional: true)]) { a, b in
             guard let u = URL(string: a.text("url")), Web.allowed(u) else { return "That is not a web link." }
-            guard await b.mayOpen(u) else { return no }; b.ronin.step("Opening \(u.host() ?? "")"); return a.hides ? await Screen.behind { await Mac.openBehind(u) } : Mac.openURL(u) },
+            guard await b.mayOpen(u) else { return no }; b.ronin.step("Opening \(u.host() ?? "")"); return a.hides ? await Screen.behind { await Mac.openBehind(u) } : await Tabs.show(u) },
         Tool("browser_page", "Read the page the user is looking at in their browser right now. Only when they refer to it.") { _, b in
             b.ronin.step("Looking at your browser"); b.sawPrivate = true; b.sawOutside = true
             guard let p = await Mac.currentPage() else { return "Could not read the browser. It may need permission in System Settings, Privacy & Security, Automation, or this browser can't be asked, such as Firefox. Use look_at_screen with the browser's name instead: that works with every browser." }
             b.trust([p.url]); return p.url + "\n" + p.text },
         Tool("browser_tabs", "List the titles and links of the tabs open in the user's browser. Only when they ask about their tabs.") { _, b in
             b.ronin.step("Listing your tabs"); b.sawPrivate = true; b.sawOutside = true
-            guard let t = await Mac.tabs() else { return "Could not list tabs. It may need permission in System Settings, Privacy & Security, Automation, or this browser can't be asked, such as Firefox. Use look_at_screen with the browser's name instead: the tabs are in its window." }
-            b.trust(t.components(separatedBy: "\n").compactMap { $0.components(separatedBy: "\t").last }); return t },
+            guard let (_, tabs, windows) = await Tabs.open() else { return Tabs.cannot }
+            let t = Tabs.text(tabs, windows); b.trust(tabs.map(\.url)); return t },
+        Tool("go_to_tab", "Bring one tab of the user's browser to the front.", [need("name", "Words of its title or address")]) { a, b in b.sawPrivate = true; b.sawOutside = true; return await Tabs.bring(a.text("name"), b) },
+        Tool("close_tab", "Close a tab of the user's browser, or a small window that hangs over it. Quick and exact, so use this and not a shortcut or the mouse.", [need("name", "Words of its title or address, or \"this\" for the one in front"), need("all", "true to close every tab that fits", "boolean", optional: true)]) { a, b in b.sawPrivate = true; b.sawOutside = true; return await Tabs.close(a.text("name"), all: a.yes("all"), b) },
+        Tool("record_screen", "Start or stop a video recording of the whole screen. Stops one the user began too, and says where it is saved. Never use the Screenshot app for it.", [need("action", "start or stop"), need("sound", "true to record the microphone as well", "boolean", optional: true)]) { a, b in
+            let on = a.text("action").lowercased().hasPrefix("sta"); b.ronin.step(on ? "Recording the screen" : "Ending the recording"); return on ? await Recorder.start(sound: a.yes("sound")) : await Recorder.stop() },
         // MARK: any open app, also behind the user's own window
         Tool("look_at_screen", "See a window of any app, also when it is behind others, minimised or on another desktop. An app that is not open yet is opened behind the user's window, so open_app is not needed first. You get a numbered list of its buttons, links and text boxes, with the text around them. click, type_text, press_key and scroll then work in that window, while the user keeps their own app in front.", [need("app", "The app's name. Leave out only for the app the user is in now", optional: true), need("window", "Part of the window's title, when the app has more than one", optional: true), need("find", "Words to look for in the whole window, also in what is scrolled out of sight. You get only what fits. Quicker than scrolling through a long list or page", optional: true), need("picture", "true to also get a picture and the words in it, for when the list is not enough", "boolean", optional: true)]) { a, b in
             await Screen.look(b, app: a.text("app"), window: a.text("window"), picture: a.yes("picture"), find: a.text("find")) },
@@ -165,7 +169,7 @@ struct Args {
             guard let n = a.int("percent") else { return "I need a number from 0 to 100." }; b.ronin.step("Volume \(n)"); return await Mac.volume(n) },
         Tool("brightness", "Read, set or change the brightness of the Mac's screen. Give one of the two, or neither to read it.", [need("percent", "Set to this, 1 to 100", "integer", optional: true), need("change", "Change by this many points, for example -20", "integer", optional: true)]) { a, b in
             b.ronin.step("Brightness"); return Mac.brightness(a.int("percent"), change: a.int("change")) },
-        Tool("media", "Control whatever is playing music.", [need("action", "play, pause, next or previous")]) { a, b in b.ronin.media(a.text("action")) },
+        Tool("media", "The play, pause and skip keys, for music or a video that is already loaded. It can't find or start a certain song or video: open that in the browser or the music app.", [need("action", "play, pause, next or previous")]) { a, b in await b.ronin.media(a.text("action")) },
         Tool("copy_text", "Put text on the clipboard, ready to paste.", [need("text", "The text")]) { a, b in
             b.ronin.step("Copying"); NSPasteboard.general.clearContents(); let ok = NSPasteboard.general.setString(a.body("text"), forType: .string); Screen.ownCopy = NSPasteboard.general.changeCount; return ok ? "Copied." : "Could not copy it." },
         Tool("read_clipboard", "Read the text the user last copied.") { _, b in
@@ -231,7 +235,7 @@ struct Args {
     static func Ronin_run(_ e: String, _ a: [String], _ d: URL, _ t: Double, tidy: Bool = false, env: [String: String] = [:]) async -> Ran { await run(e, a, cwd: d, timeout: t, cap: 4000, tail: 7500, tidy: tidy, low: true, env: Guard.surroundings().merging(env) { $1 }) }
 
     /// Tools that show on the screen, use the user's own data or go online. In the test bench they do nothing.
-    private static let shown: Set<String> = ["open_app", "quit_app", "open_apps", "browser_page", "browser_tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_file", "calendar_events", "add_event", "add_reminder", "set_timer", "volume", "brightness", "media", "copy_text", "read_clipboard", "draft_email", "code_task", "agents", "use_connection", "web_search", "gather", "save_report"]
+    private static let shown: Set<String> = ["open_app", "quit_app", "open_apps", "browser_page", "browser_tabs", "go_to_tab", "close_tab", "record_screen", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_file", "calendar_events", "add_event", "add_reminder", "set_timer", "volume", "brightness", "media", "copy_text", "read_clipboard", "draft_email", "code_task", "agents", "use_connection", "web_search", "gather", "save_report"]
     static func call(_ name: String, _ json: String, _ b: Brain) async -> String {
         guard let t = all.first(where: { $0.name == name }) else { return "There is no tool called \(name)." }
         guard let a = Args(json) else { return "The arguments were not valid JSON. Send them again." }

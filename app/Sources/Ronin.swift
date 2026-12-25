@@ -119,6 +119,8 @@ import SwiftUI
         if headless { print("  heard:", t) }
         guard draft.trimmed.isEmpty, t.contains(where: \.isLetter) else { return }   // you are typing, or it was only noise
         if t.groups("^(?:(?:h+m+|u[hm]+|a+h+|o+h+|e+r+m*)[,.!? ]*)+$") != nil { return }
+        // One small word left over from a breath or from the room is no request, and must not end what he is doing.
+        if !waiting, t.groups("^(?:i|a|an|it|is|to|the|and|or|so|but|of|in|on|at|for|with|you|he|she|we|they|my|that|this|if|as|be|was)[,.!? ]*$") != nil { Trail.add("  heard only \"\(t.prefix(20))\", so nothing was done"); return }
         if !waiting, let old = job {
             if Ronin.halts(t, whole: true) { return stop() }
             // "Can you hear me?" and a lone "hmm" or "okay" are no new job, so what he is doing goes on.
@@ -162,7 +164,7 @@ import SwiftUI
         job = Task {
             await old?.value   // it leaves at once when cut off, and first writes down how far it got
             if Task.isCancelled { return }
-            reply = ""; steps = []; hits = []; unsaid = ""; begun = turn
+            reply = ""; steps = []; hits = []; unsaid = ""; aside = false; begun = turn
             // Nothing from him for a while: say what he is waiting for, so it doesn't look as if he hadn't heard.
             let dog = Task { try? await Task.sleep(for: .seconds(7)); if !Task.isCancelled, reply.trimmed.isEmpty, log.isEmpty { step("Waiting for \(brain.mind?.name ?? "an answer")", quiet: true) } }; defer { dog.cancel() }
             await work(text); if !Task.isCancelled { job = nil; if voice.busy, mood == .working || mood == .thinking { set(.speaking) }; settle() }
@@ -220,11 +222,15 @@ import SwiftUI
     /// Speaks sentence by sentence, so he starts before the whole answer has arrived.
     private func stream(_ c: String) {
         if Task.isCancelled { return }
+        // "I'm looking it up now" and then the answer: the first was only about the way there, so it moves up to the steps.
+        if aside, !c.trimmed.isEmpty { aside = false; let was = reply.trimmed; if was.count < 260 { steps.append(was); reply = "" } else { reply = was + "\n\n" } }
         if !(reply.isEmpty && c.trimmed.isEmpty) { reply += c }; unsaid += c
         while let r = unsaid.range(of: "[.!?…][\"”']?\\s+|\\n+", options: .regularExpression) {
             let s = String(unsaid[..<r.upperBound]); unsaid.removeSubrange(..<r.upperBound); if aloud, cfg.speakAll { voice.say(s, cfg) }
         }
     }
+    /// He has said something and then went on working.
+    private var aside = false
     private func flush() { reply = reply.trimmed; if aloud { voice.say(cfg.speakAll ? unsaid : Ronin.gist(reply), cfg) }; unsaid = "" }
     /// What is worth saying out loud: the first two sentences of the last part, which is where the result stands.
     static func gist(_ s: String) -> String {
@@ -235,7 +241,7 @@ import SwiftUI
 
     // MARK: used by the tools
     /// `quiet` is for hands-on work (clicks, typing, scrolling): it happens on your screen, so the panel says nothing.
-    func step(_ s: String, quiet: Bool = false) { if Task.isCancelled || quietBrain != nil { return }; if !quiet { steps.append(s) }; log.append(s); set(.working); if headless { print(quiet ? "  silent:" : "  step:", s) } }
+    func step(_ s: String, quiet: Bool = false) { if Task.isCancelled || quietBrain != nil { return }; if !quiet { steps.append(s) }; log.append(s); if !reply.trimmed.isEmpty { aside = true }; set(.working); if headless { print(quiet ? "  silent:" : "  step:", s) } }
     /// `serious` is for what can't easily be undone. Whether he asks at all is set in Settings, for each brain.
     /// Test mode: say no to questions with these words in them.
     var never = ""
@@ -280,9 +286,13 @@ import SwiftUI
         return near.flatMap { $0.1 <= max(1, k.count / 4) ? all[$0.0] : nil }
     }
     func decide(_ yes: Bool) { ask = nil; answer?.resume(returning: yes); answer = nil }
-    func media(_ a: String) -> String {
+    /// `resume`: go on with what was paused, and nothing else. With nothing there, macOS starts its Music app for the play key; that is closed again.
+    func media(_ a: String, resume: Bool = false) async -> String {
         let c: [String: Int32] = ["play": 0, "pause": 1, "next": 4, "previous": 5]; guard let v = c[a.lowercased()] else { return "I can play, pause, or skip." }
-        step(a.capitalized); return Mac.media(v) ? ["play": "Playing.", "pause": "Paused.", "next": "Next one.", "previous": "Going back."][a.lowercased()]! : "Nothing answered the music controls."
+        func music() -> NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").first { !$0.isTerminated } }
+        let was = music() != nil; step(a.capitalized); let ok = Mac.media(v)
+        if ok, v == 0, !was { for _ in 0..<10 { try? await Task.sleep(for: .milliseconds(120)); if let m = music() { if resume { m.terminate(); return "Nothing was paused. What should I play?" }; return "Nothing was paused, so Music has opened." } } }
+        return ok ? ["play": "Playing.", "pause": "Paused.", "next": "Next one.", "previous": "Going back."][a.lowercased()]! : "Nothing answered the music controls."
     }
     func timer(_ minutes: Double, _ label: String) -> String {
         let n = minutes < 1 ? { "\($0) second\($0 == 1 ? "" : "s")" }(Int((minutes * 60).rounded())) : minutes == 1 ? "1 minute" : "\(minutes.formatted(.number.precision(.fractionLength(0...1)))) minutes"
@@ -292,7 +302,7 @@ import SwiftUI
     }
     func pick(_ h: Hit) {
         if h.target.hasPrefix("t3app:") { Task { let r = await T3.show(String(h.target.dropFirst(6))); if r.code != 0 { reply = T3.problem(r) } }; return }
-        if !h.isFile { if let u = URL(string: h.target) { _ = Mac.openURL(u) }; return }
+        if !h.isFile { if let u = URL(string: h.target) { Task { _ = await Tabs.show(u) } }; return }
         let u = URL(filePath: h.target); if Mac.isSafe(u) { _ = Mac.openFile(u) } else { NSWorkspace.shared.activateFileViewerSelecting([u]) }
     }
 
@@ -331,6 +341,8 @@ import SwiftUI
         if t.groups("^(stop|quiet|shut up|be quiet|never ?mind)$") != nil { return "" }
         if Ronin.calls(t) || Ronin.calls(raw) { return "Yes, I hear you." }
         if raw.groups("^(?:(?:hey|hi|hello)[,. ]*)+(?:ronin|ronan)?[.!? ]*$") != nil { return "Hello. What can I do?" }
+        if let on = Recorder.meant(t) { step(on ? "Recording the screen" : "Ending the recording"); return on ? await Recorder.start() : await Recorder.stop() }
+        if t.groups("^(?:clear|delete|erase|wipe|empty|reset|forget)(?: (?:all|everything|of|the|this|that|my|our|your|whole|old))*(?: (?:chats?|conversations?|talk|history|messages))+(?: (?:in|on|of|from|with) (?:the |this |your |my )*(?:ronin(?:'s)?|you)?(?: ?(?:menu|panel|window|app))?)?$") != nil { brain.forget(); Remote.shared.forget(); lastSteps = []; return "Cleared. We start fresh." }
         if t.groups("^(hide|go away|disappear|hide yourself)$") != nil { onHide?(); return "" }
         if t.groups("^(?:(?:quit|exit|close|shut ?down)(?: ronin| yourself)|quit|exit|goodbye|bye|go to sleep)$") != nil { if far { return "Then you couldn't reach me from your phone any more. Quit me at the Mac." }; if headless { return "(would quit)" }; NSApp.terminate(nil); return "" }
         if let g = t.groups("^(?:set |start )?(?:a |an )?(?:timer (?:for|of) )?(\\d+(?:\\.\\d+)?|an?) ?-?(second|minute|min|hour)s?(?: timer)?(?: for (.+))?$"), t.groups("timer") != nil {
@@ -340,19 +352,19 @@ import SwiftUI
         if hasBrain, t.groups("\\bthen\\b|(?:,| and| &) (?:also |please )?(?:tell|show|find|search|look|open|play|click|type|write|send|make|read|check|go|remind|set|ask)\\b") != nil { return nil }
         if t.groups("^(what(?:'s| is) the time|what time is it|time)$") != nil { let f = DateFormatter(); f.dateFormat = "h:mm a"; return "It's \(f.string(from: Date()))." }
         if t.groups("^(what(?:'s| is) (?:the date|today's date)|what day is it(?: today)?)$") != nil { let f = DateFormatter(); f.dateFormat = "EEEE, d MMMM"; return "It's \(f.string(from: Date()))." }
-        if let g = t.groups("^(?:open|show me|show) (?:me )?(?:a |the )?(?:(?:web|google|internet) )?search(?: results)? (?:for|on|about) (.+)$") { step("Opening a search"); return Mac.openURL(Web.resultsPage(g[1])) }
+        if let g = t.groups("^(?:open|show me|show) (?:me )?(?:a |the )?(?:(?:web|google|internet) )?search(?: results)? (?:for|on|about) (.+)$") { step("Opening a search"); return await Tabs.show(Web.searchPage(g[1])) }
         if let g = t.groups("^(?:open up|bring up|pull up|fire up|start up|open|launch|start) (.+)$") ?? (Mac.exact(t) ? ["", t] : nil) {
             let named = g[1].groups(" app$") != nil
             if browser(g[1]), let id = Mac.browser(mine: true), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { let n = u.deletingPathExtension().lastPathComponent; step("Opening \(n)"); return await Mac.openApp(n) }
             if let a = Mac.app(g[1]) { step("Opening \(a.name)"); return await Mac.openApp(a.name) }
             // More than one fits: you say which, he never guesses.
             if case .several(let l) = Mac.named(g[1]), let id = await choose("Which one?", l.prefix(9).map { .init(id: $0.name, title: $0.name) }) { step("Opening \(id)"); return await Mac.openApp(id) } else if case .several = Mac.named(g[1]) { return "All right, nothing opened." }
-            if !named, let u = Mac.site(g[1]) { step("Opening \(u.host() ?? "")"); return Mac.openURL(u) }
+            if !named, let u = Mac.site(g[1]) { step("Opening \(u.host() ?? "")"); return await Tabs.show(u) }
             if hasBrain { return nil }
             let w = g[1].replacing(regex: "^(the|my) | (file|document|folder)$", with: ""); step("Finding \(w)"); found(await Mac.findFiles(w))
             return hits.isEmpty ? "I can't find an app, site or file called \(w)." : "No app by that name, but these files match. Pick one."
         }
-        if let g = t.groups("^(?:quit|close) (.+)$"), let a = Mac.app(g[1]) { step("Closing \(a.name)"); return Mac.quitApp(a.name) }
+        if let g = t.groups("^(?:quit|close) (.+)$"), let a = Mac.app(g[1]) { step("Closing \(a.name)"); return await Mac.quitApp(a.name) }
         if let s = await level(t) { return s }
         if let g = t.groups("^(?:set |turn |put )?(?:the )?(?:volume|sound)(?: up| down)?(?: to| at)? (\\d{1,3}) ?(?:%|percent)?$") { step("Volume \(g[1])"); return await Mac.volume(Int(g[1]) ?? 50) }
         if let g = t.groups("^(?:turn (?:the )?(?:volume|sound) (up|down)|(?:turn |volume )(up|down)(?: the (?:volume|sound))?|(louder|quieter))$") {
@@ -360,12 +372,12 @@ import SwiftUI
         }
         if t.groups("^mute(?: the)?(?: sound| volume)?$") != nil { step("Muting"); return await Mac.mute(true) }
         if t.groups("^unmute(?: the)?(?: sound| volume)?$") != nil { step("Unmuting"); return await Mac.mute(false) }
-        if t.groups("^(?:play|resume)(?: (?:the )?(?:music|song))?$") != nil { return media("play") }
-        if t.groups("^pause(?: (?:the )?(?:music|song))?$") != nil { return media("pause") }
-        if t.groups("^(?:next|skip)(?: (?:the |this )?(?:song|track))?$") != nil { return media("next") }
-        if t.groups("^previous(?: (?:song|track))?$") != nil { return media("previous") }
+        if t.groups("^(?:play|resume)(?: (?:the )?(?:music|song))?$") != nil { return await media("play") }
+        if t.groups("^pause(?: (?:the )?(?:music|song))?$") != nil { return await media("pause") }
+        if t.groups("^(?:next|skip)(?: (?:the |this )?(?:song|track))?$") != nil { return await media("next") }
+        if t.groups("^previous(?: (?:song|track))?$") != nil { return await media("previous") }
         if let g = t.groups("^(?:search|google|look up)(?: the web| online| google)?(?: for)? (.+?)( (?:in|on) (?:my |the )?browser)?$") {
-            if !g[2].isEmpty { step("Searching in your browser"); return Mac.openURL(Web.resultsPage(g[1])) }
+            if !g[2].isEmpty { step("Searching in your browser"); return await Tabs.show(Web.searchPage(g[1])) }
             if hasBrain { return nil }   // the brain searches, reads and answers
             step("Searching: \(g[1])"); found(await Web.search(g[1]))
             guard let h = hits.first else { return "The search came back empty." }

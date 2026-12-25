@@ -116,6 +116,8 @@ To build the Android app: `cd android && ./gradlew assembleRelease`, copy the re
 | `Agents.swift` | What all your agents and terminals are doing, what went wrong in one, answering one. Tests: `app/bench/agents/run.py app/build-01` |
 | `Phone.swift` | Trying out phone apps on an Android emulator or the iPhone simulator, without a window. Tests: `app/bench/phone/run.py app/build-01` |
 | `Remote.swift`, `RemotePage.swift`, `app/remote/phone.html`, `android/` | Your phone as a remote control: the small server inside Ronin, its page in Settings, the page the phone shows, and the Android app around it. Tests: `app/bench/remote/run.py app/build-01` |
+| `Tabs.swift` | Opening, finding and closing tabs of your own browser |
+| `Recorder.swift` | Recording the screen by a sentence. Tests for this and other things that went wrong in real talks: `app/bench/decide/evening.py app/build-01` |
 | `Knowhow.swift` | What worked in earlier jobs, and how-tos you teach him |
 | `Connect.swift`, `ConnectWire.swift`, `ConnectSign.swift`, `ConnectView.swift` | Services you connect, such as Notion or Gmail (MCP): the two tools for the brain, the talk with a service, signing in, the page in Settings. Tests: `app/bench/connect/run.py app/build-01` |
 

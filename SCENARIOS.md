@@ -56,6 +56,7 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | Give a job from the phone: connect with the code, follow it, Yes, No, Stop, pick from a list, a removed phone, the Mac gone and back | ok | `bench/remote/run.py`, 14 tests; `browser-tests`, 11 checks at two sizes; pretend brain |
 | The Android app: connect, voice button, questions, Yes and Stop from the notification, "done" when it is closed | once | Android 16 emulator, pretend brain |
 | The same from a real phone over Tailscale, on mobile data, and on an iPhone | no | |
+| A whole evening of talk in a row, on real apps, as the owner does it: browser, tabs, a repo's settings, inviting people, recording, music, video, switching the model | bad | 25 December, about 50 requests: tabs in a small extra window, "stop the recording" paused music, an editor installed unasked, people invited without checking first, 53 s to start a recording. Fixed on the same evening and checked with a real brain, but with pretend apps; not yet again on real ones |
 | Jobs at a set time, also after sleep | once | 52 checks with a pretend clock; no real sleep yet |
 | How-to notes from one job help the next | once | with commands; not yet in real apps |
 

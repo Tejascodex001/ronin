@@ -25,7 +25,7 @@ struct Config: Codable {
     static let file = dir.appending(path: "config.json")
     /// For the test bench only: memory, notes and old copies go to this folder, and nothing shows on the screen or leaves the Mac. The real app has no such switch.
     #if RONIN_TEST
-    static let trial: URL? = Set(CommandLine.arguments).isDisjoint(with: ["--ask", "--tool", "--remote"]) ? nil : ProcessInfo.processInfo.environment["RONIN_TRIAL"].map { URL(filePath: $0) }
+    static let trial: URL? = Set(CommandLine.arguments).isDisjoint(with: ["--ask", "--tool", "--remote", "--talk"]) ? nil : ProcessInfo.processInfo.environment["RONIN_TRIAL"].map { URL(filePath: $0) }
     #else
     static let trial: URL? = nil
     #endif
@@ -207,7 +207,7 @@ enum Trail {
     static func tool(_ name: String, _ a: Args, _ result: String, _ took: Double) {
         let args = a.raw.filter { plain.contains($0.key) }.sorted { $0.key < $1.key }.map { "\($0.key)=\("\($0.value)".prefix(160))" }.joined(separator: " ")
         // Only the first line: that says what happened. The rest is what a window, page or file holds.
-        let quiet = ["read_page", "browser_page", "browser_tabs", "read_file", "read_clipboard", "calendar_events", "run_command", "find_files", "list_folder", "web_search", "gather", "search_files", "notes_todo", "notes_done", "edit_file", "local_server", "test_page", "test_app", "test_site", "agents"].contains(name)
+        let quiet = ["read_page", "browser_page", "browser_tabs", "go_to_tab", "read_file", "read_clipboard", "calendar_events", "run_command", "find_files", "list_folder", "web_search", "gather", "search_files", "notes_todo", "notes_done", "edit_file", "local_server", "test_page", "test_app", "test_site", "agents"].contains(name)
         let first = result.components(separatedBy: "\n")[0].components(separatedBy: "now reads:")[0]; add("  \(name) \(args) -> \(quiet && first.count > 60 ? "\(result.count) characters" : String(first.prefix(160))) (\(String(format: "%.1f", took))s)")
     }
 }

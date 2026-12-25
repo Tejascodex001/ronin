@@ -1,0 +1,149 @@
+import AppKit
+
+/// The tabs of the user's browser: a page opens as a new tab of the window they already have, and one can be brought up or closed by its name.
+/// Handing a link to macOS instead lets some browsers show it in a small window of its own that hangs over the real one.
+@MainActor enum Tabs {
+    struct Tab: Equatable { var window: Int, index: Int, id: String, front: Bool, title: String, url: String }
+    struct Window: Equatable { var index: Int, name: String }
+    /// The way that worked for a browser. They don't share one language: a script a browser doesn't understand isn't started at all.
+    private static var ways: [String: Int] = [:]
+
+    static func quoted(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").filter { !$0.isNewline } + "\"" }
+    static func opening(_ id: String, _ u: URL) -> [String] {
+        // Once the tab is there the script must not fail any more, or the page would be opened a second time some other way.
+        let head = "tell application id \(quoted(id))\nif (count of windows) is 0 then error \"no window\" number 9001\n", p = "with properties {URL:\(quoted(u.absoluteString))}"
+        func then(_ s: String) -> String { "\ntry\n\(s)\nend try\ntry\nactivate\nend try\nend tell" }
+        if id == "com.apple.Safari" { return [head + "set t to make new tab at end of tabs of front window \(p)" + then("set current tab of front window to t")] }
+        return [
+            head + "set t to make new tab \(p)" + then("focus t"),
+            head + "set k to missing value\nrepeat with w in windows\nif mode of w is \"normal\" then\nset k to w\nexit repeat\nend if\nend repeat\nif k is missing value then error \"no window\" number 9001\ntell k to make new tab at end of tabs \(p)" + then("set index of k to 1"),
+            head + "set t to make new tab at end of tabs of front window \(p)" + then("select t"),
+        ]
+    }
+    /// False when this browser isn't open or can't be asked, such as Firefox: then the link goes to it the usual way.
+    private static func fresh(_ u: URL) async -> Bool {
+        guard let id = Mac.browser(mine: true), id.groups("^[A-Za-z0-9.-]+$") != nil, !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return false }
+        let l = opening(id, u); guard ways[id] != -1 else { return false }
+        for i in ways[id].map({ [$0] }) ?? Array(l.indices) {
+            let r = await run("/usr/bin/osascript", ["-e", l[i]], timeout: 20); if r.code == 0 { ways[id] = i; return true }
+            if Task.isCancelled { return true }
+            // No window, not allowed (-1743), or no answer in time: other words won't help. Anything else means that it doesn't know these.
+            guard r.out.groups("\\((?:9001|-1743|-1712|-600)\\)") == nil, r.code > 0 else { return false }
+        }
+        if !Task.isCancelled { ways[id] = -1 }; return false
+    }
+    /// A page the user wants to see.
+    static func show(_ u: URL) async -> String {
+        guard Web.allowed(u), Config.trial == nil else { return Mac.openURL(u) }
+        return await fresh(u) ? "Opened \(u.host() ?? "the page") in a new tab." : Task.isCancelled ? "Stopped by the user." : Mac.openURL(u)
+    }
+
+    // MARK: what is open
+    static func listing(_ id: String) -> String {
+        let name = id == "com.apple.Safari" ? "name" : "title", active = id == "com.apple.Safari" ? "index of current tab of w" : "active tab index of w"
+        return """
+        set d to character id 9
+        set r to ""
+        set i to 0
+        tell application id \(quoted(id))
+        repeat with w in windows
+        set i to i + 1
+        set j to 0
+        set a to 0
+        try
+        set a to \(active)
+        end try
+        try
+        set r to r & "W" & d & i & d & (name of w) & linefeed
+        end try
+        repeat with t in tabs of w
+        set j to j + 1
+        set k to ""
+        try
+        set k to (id of t) as text
+        end try
+        try
+        set r to r & "T" & d & i & d & j & d & k & d & (a is j) & d & (\(name) of t) & d & (URL of t) & linefeed
+        end try
+        end repeat
+        end repeat
+        end tell
+        return r
+        """
+    }
+    static func parse(_ s: String) -> (tabs: [Tab], windows: [Window]) {
+        var t: [Tab] = [], w: [Window] = [], had: Set<String> = []
+        for l in s.components(separatedBy: .newlines) {
+            let p = l.components(separatedBy: "\t")
+            if p.count > 2, p[0] == "W", let i = Int(p[1]) { w.append(Window(index: i, name: p[2...].joined(separator: " "))) }
+            // In some browsers every window lists the same tabs. Each is shown once.
+            if p.count > 6, p[0] == "T", let i = Int(p[1]), let j = Int(p[2]), p[3].isEmpty || had.insert(p[3]).inserted { t.append(Tab(window: i, index: j, id: p[3], front: p[4] == "true", title: p[5..<(p.count - 1)].joined(separator: " "), url: p.last!)) }
+        }
+        return (t, w)
+    }
+    static func open() async -> (id: String, tabs: [Tab], windows: [Window])? {
+        guard let id = Mac.browser(mine: true).flatMap({ NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty ? nil : $0 }) ?? Mac.browser(), id.groups("^[A-Za-z0-9.-]+$") != nil else { return nil }
+        let r = await run("/usr/bin/osascript", ["-e", listing(id)], timeout: 45); guard r.code == 0 else { return nil }
+        let (t, w) = parse(r.out); return (id, t, w)
+    }
+    static func text(_ t: [Tab], _ w: [Window]) -> String {
+        var s = t.map { ($0.front && $0.window == 1 ? "(in front) " : "") + $0.title + "\t" + $0.url }.joined(separator: "\n")
+        if w.count > 1 { s += "\n\nWindows, the front one first: " + w.map { "\"\($0.name.prefix(80))\"" }.joined(separator: ", ") }
+        return String(s.prefix(9000))
+    }
+    /// The tabs somebody means with a few words: "this", a link, or words of the title or address in any order.
+    static func match(_ said: String, _ t: [Tab]) -> [Tab] {
+        let q = said.lowercased().trimmed
+        if q.groups("^(?:this|current|front|active|the open)(?: (?:one|tab|page))?$") != nil { return t.filter { $0.front && $0.window == 1 } }
+        let exact = t.filter { $0.url.lowercased() == q || $0.title.lowercased().trimmed == q }; if !exact.isEmpty { return exact }
+        let w = q.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty && !["tab", "the", "page", "https", "http", "www"].contains($0) }; guard !w.isEmpty else { return [] }
+        return t.filter { x in let all = (x.title + " " + x.url).lowercased(); return w.allSatisfy(all.contains) }
+    }
+    private static func on(_ id: String, _ t: Tab, _ act: String) -> String {
+        """
+        set i to 0
+        tell application id \(quoted(id))
+        repeat with w in windows
+        set i to i + 1
+        set j to 0
+        repeat with t in tabs of w
+        set j to j + 1
+        \(t.id.isEmpty ? "if i is \(t.window) and j is \(t.index) and (URL of t) is \(quoted(t.url)) then" : "if ((id of t) as text) is \(quoted(t.id)) then")
+        \(act)
+        return "done"
+        end if
+        end repeat
+        end repeat
+        end tell
+        return "gone"
+        """
+    }
+    static func close(_ said: String, all: Bool, _ b: Brain) async -> String {
+        guard let (id, tabs, windows) = await open() else { return Tabs.cannot }
+        let l = match(said, tabs)
+        if l.isEmpty {
+            // A small window that hangs over the browser is often no tab of it.
+            let q = said.lowercased().trimmed, w = windows.count > 1 ? windows.filter { $0.name.lowercased().contains(q) } : []
+            guard w.count == 1, !q.isEmpty else { return "Nothing was closed: no tab fits \"\(said)\". Open now:\n" + text(tabs, windows) }
+            guard await b.ronin.confirm("Close this browser window?", w[0].name) else { return Tools.no }; b.ronin.step("Closing a browser window")
+            let r = await run("/usr/bin/osascript", ["-e", "tell application id \(quoted(id))\nif (name of window \(w[0].index)) is not \(quoted(w[0].name)) then return \"gone\"\nclose window \(w[0].index)\nreturn \"done\"\nend tell"], timeout: 20)
+            return r.out.contains("done") ? "Closed the window \"\(w[0].name)\"." : "That window didn't close."
+        }
+        guard l.count == 1 || all else { return "Nothing was closed: \(l.count) tabs fit. Say which, or set all to true if the user wants all of them closed:\n" + text(l, []) }
+        guard await b.ronin.confirm(l.count == 1 ? "Close this tab?" : "Close these \(l.count) tabs?", l.map(\.title).joined(separator: "\n")) else { return Tools.no }
+        b.ronin.step(l.count == 1 ? "Closing a tab" : "Closing \(l.count) tabs"); var done: [String] = []
+        for t in l.reversed() { if (await run("/usr/bin/osascript", ["-e", on(id, t, "close t")], timeout: 20)).out.contains("done") { done.append(t.title) }; if Task.isCancelled { break } }   // from the back, so the numbers of the others stay right
+        return done.isEmpty ? "That tab didn't close." : "Closed: " + done.joined(separator: ", ") + "."
+    }
+    static func bring(_ said: String, _ b: Brain) async -> String {
+        guard let (id, tabs, windows) = await open() else { return Tabs.cannot }
+        let l = match(said, tabs); guard let t = l.first else { return "No tab fits \"\(said)\". Open now:\n" + text(tabs, windows) }
+        guard l.count == 1 else { return "\(l.count) tabs fit. Say which:\n" + text(l, []) }; b.ronin.step("Going to a tab")
+        for act in ["focus t", "select t", "set active tab index of w to j\nset index of w to 1", "set current tab of w to t\nset index of w to 1"] {
+            let r = await run("/usr/bin/osascript", ["-e", on(id, t, act + "\nactivate")], timeout: 20)
+            if r.code == 0 { return r.out.contains("done") ? "Now in front: \(t.title)." : "That tab is gone." }; if Task.isCancelled { return "Stopped by the user." }
+        }
+        return "This browser doesn't let me pick a tab. Use look_at_screen."
+    }
+    static let cannot = "Could not ask the browser about its tabs. It may need permission in System Settings, Privacy & Security, Automation, or this browser can't be asked, such as Firefox. Use look_at_screen with the browser's name instead: the tabs are in its window."
+}

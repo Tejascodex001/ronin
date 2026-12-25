@@ -39,7 +39,7 @@ import Foundation
     private static func wish(_ text: String, _ names: [String]) -> Wish? {
         let t = Words.tidy(text).replacing(regex: "\\s+", with: " ")
         let name = "((?:the )?(?:" + ([models, claude, deepseek, "chat ?gpt|codex|gemini|ollama|mistral|open ?router|lm studio"] + names.filter { $0.count > 2 }.map(NSRegularExpression.escapedPattern)).joined(separator: "|") + "))"
-        let pre = "^(?:(?:ok|okay|hey|hi|please|now|ronin|so|then|and|no|or|like|i mean|(?:can|could|will|would),? you|can(?=,)|let['’]?s|i want(?:ed)?(?: you)? to|you can|you should|just|to|i (?:told|asked) you(?: to)?|i said)[,. ]+)*", post = "(?: (?:model|brain|again|now|please|instead|then|from now on|for now|always|by default|as (?:the |my )?default|for good|permanently))*(?:,? (?:right|okay|ok|man|bro|already)(?=[.!?]*$))*"
+        let pre = "^(?:(?:ok|okay|hey|hi|please|now|ronin|so|then|and|no|or|like|i mean|(?:can|could|will|would),? you|(?:can|could|may),? (?:i|we)|stop|wait|sorry|actually|can(?=,)|let['’]?s|i want(?:ed)?(?: you)? to|you can|you should|just|to|i (?:told|asked) you(?: to)?|i said)[,. ]+)*", post = "(?: (?:model|brain|again|now|please|instead|then|from now on|for now|always|by default|as (?:the |my )?default|for good|permanently))*(?:,? (?:right|okay|ok|man|bro|already)(?=[.!?]*$))*"
         func last(_ g: [String]) -> String { (g.last ?? "").trimmed }
         // "use Claude 3 for coding": a setting, not a job.
         if let g = t.groups(pre + "(?:use|take|switch to|set) " + name + " (?:model )?(?:for|to do) (?:all |any |my |the )*(?:coding|code|programming)(?: jobs?| tasks?| work| things)?(?: from now on| always| please)*[.!]?$") { return Wish(kind: .coding(g[1])) }

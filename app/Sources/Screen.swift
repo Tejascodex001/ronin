@@ -284,11 +284,12 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if app.isEmpty {
             a = NSWorkspace.shared.frontmostApplication; if a?.bundleIdentifier == "com.apple.loginwindow" { return "The Mac is locked, so I can't use the screen." }
             if a == nil || a?.bundleIdentifier == Bundle.main.bundleIdentifier || refuses(a?.bundleIdentifier ?? "", a.map(called) ?? "") { return "The app in front is not one I look at. Name one of the others.\n" + (await list(b)) }
+        } else if ["ronin", "roninmenu", "roninpanel", "roninapp"].contains(Mac.key(app)) { return "That is your own panel, not an app you can use. Its chat is cleared when the user says \"clear the chat\"; everything about you is changed in your Settings, which the user opens from the menu bar."
         } else if let f = find(app) { a = f } else if let there = Mac.app(app) {
             // Not running yet: he opens it himself, behind the user's window.
-            b.ronin.step("Opening \(there.name)"); let r = await behind { await Mac.openApp(there.name, show: false) }
+            b.ronin.step("Opening \(there.name)"); _ = await behind { await Mac.openApp(there.name, show: false) }
             for _ in 0..<50 { a = find(app) ?? find(there.name); if let a, a.isFinishedLaunching, let w = get(AXUIElementCreateApplication(a.processIdentifier), "AXWindows") as? [AXUIElement], !w.isEmpty { break }; if Task.isCancelled { return "Stopped by the user." }; try? await Task.sleep(for: .milliseconds(100)) }
-            guard a != nil else { return r }
+            guard a != nil else { return "\(there.name) was started but shows no window, so there is nothing to look at. Looking again won't help: take another way, such as a direct tool or a command." }
         } else { return "There is no app called \(app) open or on this Mac.\n" + (await list(b)) }
         guard let a else { return "I can't tell which app that is." }; if let no = await may(a, b) { return no }
         b.ronin.step("Looking at \(called(a))", quiet: true); b.sawPrivate = true; b.sawOutside = true; let pid = a.processIdentifier, q = Mac.key(window)
