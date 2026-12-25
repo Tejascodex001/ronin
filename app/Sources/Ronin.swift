@@ -175,10 +175,14 @@ import SwiftUI
         guard hasBrain else { throw Schedules.Bad(text: "Both my brains are switched off in Settings.") }
         let b = Brain(self), start = Date(), old = latest, name = by; b.sawOutside = true   // the job may carry page text, so what it does is checked as after reading
         quietBrain = b; var out = "", wrong: Error?
-        let t = Task { await old?.value; do { try Task.checkCancellation(); try await b.answer(text, cfg) { out += $0 }; try Task.checkCancellation() } catch { wrong = error } }
+        let t = Task {
+            // Tidied up in here, before your next request can begin: it waits for this task.
+            defer { b.claude.quit(); quietBrain = nil; quietTask = nil; if !Task.isCancelled { by = name } }
+            await old?.value; do { try Task.checkCancellation(); try await b.answer(text, cfg) { out += $0 }; try Task.checkCancellation() } catch { wrong = error }
+        }
         quietTask = t; latest = t
         let dog = Task { try? await Task.sleep(for: .seconds(1200)); if !Task.isCancelled { t.cancel() } }
-        await t.value; dog.cancel(); b.claude.quit(); quietBrain = nil; quietTask = nil; by = name
+        await t.value; dog.cancel()
         if t.isCancelled { if Date().timeIntervalSince(start) >= 1200 { throw Schedules.Bad(text: "It took longer than 20 minutes.", acted: b.acted) }; throw Schedules.Cut(acted: b.acted) }
         if let wrong { throw b.acted ? Schedules.Bad(text: wrong.localizedDescription, acted: true) : wrong }
         return out
