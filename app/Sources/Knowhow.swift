@@ -23,6 +23,9 @@ import AppKit
     private static let builtin: Set<String> = ["zipfile", "xml", "csv", "sqlite3", "wave", "plistlib"]   // what Python itself has and is worth naming
     private static let options: Set<String> = ["--convert-to", "--pdf-engine", "--headless", "text/plain", "text/html", "application/pdf", "format"]
     private static let joiner = "/System/Library/Automator/Combine PDF Pages.action/Contents/MacOS/join"
+    /// One place for Python packages that the Mac itself doesn't have, so they are installed once and never into the user's folders.
+    private static let venv = "~/Library/Caches/Ronin/python"
+    private static func installed(_ module: String) -> Bool { let d = (venv as NSString).expandingTildeInPath + "/lib"; return ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []).contains { FileManager.default.fileExists(atPath: "\(d)/\($0)/site-packages/\(module)") } }
     /// Know-how he starts with: only what tests showed to save steps.
     private static let shipped: [String: Note] = ["pdf merge": Note(route: "\"\(joiner)\" -o FILE.pdf FILE.pdf FILE.pdf", worked: 0)]
 
@@ -47,11 +50,13 @@ import AppKit
         guard let folder, !kind.isEmpty else { return "" }; let acts = Set(actions.map(\.0))
         let l = Set(((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".txt") }.map { String($0.dropLast(4)) } + shipped.keys)
         let fit = l.filter { n in let k = Set(n.components(separatedBy: " ")); return !shown.contains(n) && file(k) == n && k.isSubset(of: kind) && k.intersection(acts) == kind.intersection(acts) }.sorted { ($0.count, $0) > ($1.count, $1) }
-        return fit.prefix(2).compactMap { n in shown.insert(n); return say(load(n)) }.joined(separator: "\n")
+        return fit.prefix(2).compactMap { n in shown.insert(n); return say(load(n), n.contains("pdf")) }.joined(separator: "\n")
     }
-    private static func say(_ all: [Note]) -> String? {
-        guard let n = all.first else { return nil }; let lacks = Set(all.flatMap(\.lacks)).filter { !here($0) }.sorted(), wrong = n.bad.prefix(4)
-        return "(The app's own record of earlier jobs like this on this Mac. Start with the way that worked: \(n.route)." + (n.failed > 0 ? " Last time it failed, so be ready to take another." : "") + (wrong.isEmpty ? "" : " Did not work: \(wrong.joined(separator: "; ")).") + (lacks.isEmpty ? "" : " Not on this Mac, so don't look for them: \(lacks.prefix(10).joined(separator: ", ")).") + ")"
+    private static func say(_ all: [Note], _ pdf: Bool) -> String? {
+        guard let n = all.first else { return nil }; var steps = n.route.components(separatedBy: ", then "), ready = ""
+        if steps.count > 2, steps[1].contains("/bin/pip install "), words(n.route).filter({ packages[$0] != nil && !here($0) }).allSatisfy(installed) { steps.removeFirst(2); ready = " Its packages are already installed there." }
+        let lacks = Set(all.flatMap(\.lacks)).filter { !here($0) }.sorted(), wrong = n.bad.prefix(4)
+        return "(The app's own record of earlier jobs like this on this Mac. Start with the way that worked: \(steps.joined(separator: ", then ")).\(ready)" + (n.failed > 0 ? " Last time it failed, so be ready to take another." : "") + (wrong.isEmpty ? "" : " Did not work: \(wrong.joined(separator: "; ")).") + (lacks.isEmpty ? "" : " Not on this Mac, so don't look for them: \(lacks.prefix(10).joined(separator: ", ")).") + (pdf ? " read_file shows what a PDF says." : "") + ")"
     }
 
     /// For an app it only says what to do instead when something changes nothing, so it never puts an action in the brain's head that the user did not ask for.
@@ -114,15 +119,17 @@ import AppKit
             if prog == "pip" { if args.first == "install" { for (i, n) in packages where args.contains(where: { $0.lowercased() == n || $0 == i }) { installs.insert(i) } }; continue }
             if first == joiner { steps.append("\"\(joiner)\" " + shape(args)); words.insert(joiner); continue }
             guard programs.contains(prog) else { continue }; words.insert(prog)
-            if prog == "python3" { let l = (uses.intersection(builtin).sorted() + uses.filter { packages[$0] != nil }.sorted()); steps.append("python3" + (l.isEmpty ? "" : " with " + l.joined(separator: ", "))) } else { steps.append((prog + " " + shape(args)).trimmed) }
+            if prog == "python3" { let l = (uses.intersection(builtin).sorted() + uses.filter { packages[$0] != nil }.sorted()); steps.append("python3" + (l.isEmpty ? "" : " with " + l.joined(separator: ", "))) } else if here(prog) { steps.append((prog + " " + shape(args)).trimmed) }
         }
         let need = uses.filter { packages[$0] != nil }; words.formUnion(need)
         let gone = (words.union(looked)).filter { $0 != joiner && !here($0) }; lacked.formUnion(gone)
-        let ok = code == "0" && r.groups("Traceback \\(most recent|command not found|No module named|No filter to convert|externally-managed") == nil && r.groups("\\bexit[ =:]+[1-9]") == nil
+        let clean = r.groups("Traceback \\(most recent|No module named|No filter to convert|externally-managed") == nil && r.groups("\\bexit[ =:]+[1-9]") == nil, none = r.groups("command not found") != nil
+        // A missing program that was only meant to check the new file doesn't make the file a failure.
+        let ok = clean && (code == "0" && !none || none && !gone.isEmpty && !made.isEmpty)
         if !ok, !installs.isEmpty, r.groups("externally-managed|break-system-packages") != nil { note(bad: "pip install outside a venv") }
         // A script with a mistake in it is no wrong way; a converter that refuses is.
         if !ok, gone.isEmpty, r.groups("No such file|does ?n.t exist|not found") == nil, let s = steps.last(where: { !$0.hasPrefix("python3") }) { note(bad: s) }
-        tries.append(Try(words: words, ok: ok, route: ok ? steps.reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }.joined(separator: ", then ") : "", files: files, made: ok ? made : [], installs: ok ? installs : []))
+        tries.append(Try(words: words, ok: ok, route: ok ? steps.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: ", then ") : "", files: files, made: ok ? made : [], installs: ok ? installs : []))
     }
     private static func note(bad s: String) { if !bad.contains(s) { bad.append(s) } }
     private static func place(_ s: String, _ base: URL?) -> URL {
@@ -158,8 +165,8 @@ import AppKit
         var out: [String] = []
         for (i, w) in l.enumerated() where out.count < 14 {
             let next = i + 1 < l.count ? l[i + 1] : nil
-            if w == "2", next == ">" { continue }
-            if w == ">" { if let next, known(URL(filePath: next)) { out.append(w) } } else if let k = kept(w) { out.append(k) } else if option(w), next.map({ kept($0) != nil || option($0) || $0 == ">" }) ?? true { out.append(w) }
+            if w == "2>" || i > 0 && l[i - 1] == "2>" { continue }   // where its complaints went
+            if w == ">" { if let next, known(URL(filePath: next)) { out.append(w) } } else if let k = kept(w) { out.append(k) } else if option(w), next.map({ kept($0) != nil || option($0) || $0.hasSuffix(">") }) ?? true { out.append(w) }
         }
         return out.joined(separator: " ")
     }
@@ -175,7 +182,7 @@ import AppKit
             case "\\": skip = true
             case " ", "\t": word()
             case "\n", ";", "|", "&", "(", ")", "`": word(); if out.last?.isEmpty == false { out.append([]) }
-            case ">": word(); out[out.count - 1].append(">")
+            case ">": if w == "2" { w = "2>"; word() } else { word(); out[out.count - 1].append(">") }
             case "<": word()
             default: w.append(c); open = true
             }
@@ -188,16 +195,18 @@ import AppKit
         guard !tries.isEmpty else { return }
         let want = kind.intersection(formats.map(\.0)), usable = tries.indices.filter { tries[$0].ok && !tries[$0].route.isEmpty }
         let maker = usable.last { i in tries[i].made.contains { want.isEmpty || !tags("." + $0.pathExtension).isDisjoint(with: want) } }
-        let wrong = tries.lastIndex { !$0.ok } ?? -1, best = maker ?? usable.last { $0 > wrong && !tries[$0].files.isEmpty }
+        let wrong = tries.lastIndex { !$0.ok } ?? -1
+        // A job that should have made a file and didn't teaches nothing.
+        let best = maker ?? (want.count < 2 && kind == want ? usable.last { $0 > wrong && !tries[$0].files.isEmpty } : nil)
         if kind.isEmpty, let best { kind = tags((tries[best].files + tries[best].made).map { "." + $0.pathExtension }.joined(separator: " ")) }
         let name = file(kind); guard !name.isEmpty else { return }; var notes = load(name), route = "", used: Set<String> = []
         if let best {
-            var steps = [tries[best].route], need = tries[best].files; used = tries[best].words
-            for i in (0..<best).reversed() where tries[i].ok && !tries[i].route.isEmpty && steps.count < 3 && tries[i].made.contains(where: need.contains) { if !steps.contains(tries[i].route) { steps.insert(tries[i].route, at: 0); used.formUnion(tries[i].words) }; need += tries[i].files }
-            // A package that is still not there now was put in a venv.
-            let got = tries.prefix(best + 1).reduce(into: Set<String>()) { $0.formUnion($1.installs) }, install = used.intersection(got).filter { !here($0) }.compactMap { packages[$0] }.sorted()
-            if !install.isEmpty { steps = ["python3 -m venv DIR", "DIR/bin/pip install \(install.joined(separator: " "))"] + steps.map { $0.hasPrefix("python3") ? "DIR/bin/" + $0 : $0 } }
-            route = steps.joined(separator: ", then ")
+            var steps = tries[best].route.components(separatedBy: ", then "), need = tries[best].files.filter { !tries[best].made.contains($0) }; used = tries[best].words
+            for i in (0..<best).reversed() where tries[i].ok && !tries[i].route.isEmpty && steps.count < 5 && tries[i].made.contains(where: need.contains) { if !steps.contains(tries[i].route) { steps.insert(tries[i].route, at: 0); used.formUnion(tries[i].words) }; need += tries[i].files }
+            let got = tries.prefix(best + 1).reduce(into: Set<String>()) { $0.formUnion($1.installs) }, away = used.filter { packages[$0] != nil && !here($0) }
+            if !away.isEmpty { steps = ["python3 -m venv \(venv)", "\(venv)/bin/pip install \(away.compactMap { packages[$0] }.sorted().joined(separator: " "))"] + steps.map { $0.hasPrefix("python3") ? "\(venv)/bin/" + $0 : $0 } }
+            // Nothing to tell when it was only some script, or when it is not clear where a package came from.
+            if steps != ["python3"], away.allSatisfy({ got.contains($0) || installed($0) }) { route = steps.joined(separator: ", then ") }
         }
         // A noted way that was tried and never worked in this job loses its place.
         for i in notes.indices.reversed() where !words(notes[i].route).isSubset(of: used) {
