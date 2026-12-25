@@ -161,7 +161,7 @@ struct Args {
             b.ronin.step("Drafting an email"); guard let u = c.url, NSWorkspace.shared.open(u) else { return "No mail app opened." }; return "The draft is open. It has not been sent." },
         Tool("take_note", "Add a line to the user's notes file.", [need("text", "The note")]) { a, b in b.ronin.step("Writing a note"); return Mac.note(a.text("text")) },
         Tool("remember", "Remember a lasting fact or preference about the user.", [need("fact", "One short sentence")]) { a, b in
-            if b.sawOutside { guard await b.ronin.confirm("Remember this?", a.text("fact")) else { return no } }
+            if b.sawOutside { guard await b.ronin.confirm("Remember this?", a.text("fact"), always: !Outside.yours(a.text("fact"), b)) else { return no } }
             b.ronin.step("Remembering"); return Mac.append("- " + a.text("fact").replacingOccurrences(of: "\n", with: " "), to: Config.memory) ? "Remembered." : "Could not save it." },
         // MARK: power tools
         Tool("run_command", "Run a zsh command on the Mac: scripts, tests, builds, git, package installs, many files at once, and things no other tool can do. The app runs it at once, or asks the user first when it opens a port, sends files or is risky in another way, so never ask yourself. rm moves things to the Trash. Anything that needs sudo, or could harm macOS or its security, is blocked.", [need("command", "The command"), need("folder", "Full path of the folder to run it in. Leave out for the home folder", optional: true), need("seconds", "How long it may take, normally 60, up to 1800. Give more for installs, builds and long tests", "integer", optional: true)]) { a, b in await Commands.run(a, b) },
@@ -205,7 +205,7 @@ struct Args {
         if a.gap { return "Nothing was done: \"\(Brain.left)\" is only a mark for text that was left out of an old message. Send the real text; read the file again if you need it." }
         b.acted = true; if Config.trial != nil { print("  call: \(name) \(json.replacingOccurrences(of: "\n", with: " "))") }
         let missing = t.needs.filter { !$0.optional && !a.has($0.name) && !($0.blank && a.raw[$0.name] != nil) }.map(\.name)
-        let t0 = Date(), r = missing.isEmpty ? Config.trial != nil && shown.contains(name) ? "Done." : await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
-        if b.ronin.headless { print("  \(name): \(String(format: "%.1f", Date().timeIntervalSince(t0))) s") }; Trail.tool(name, a, r, Date().timeIntervalSince(t0)); return r
+        let t0 = Date(), r = missing.isEmpty ? !(await Outside.fine(name, a, b)) ? Outside.no : Config.trial != nil && shown.contains(name) ? "Done." : await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
+        if b.ronin.headless { print("  \(name): \(String(format: "%.1f", Date().timeIntervalSince(t0))) s") }; Trail.tool(name, a, r, Date().timeIntervalSince(t0)); return Outside.mark(name, r, b)
     }
 }

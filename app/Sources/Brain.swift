@@ -8,7 +8,10 @@ import Foundation
     private var history: [[String: Any]] = [], last = Date.distantPast
     /// Once something private has been read, links the model makes up need your OK. Same for saving memories after reading outside text.
     var sawPrivate = false, sawOutside = false
-    private var known: Set<String> = [], said = ""
+    private var known: Set<String> = []
+    /// All the user's words in this talk, their last message, the outside text read so far, and the odd acts they said Yes to. See Outside.
+    private(set) var said = "", asked = ""; var outside = "", okayed: Set<String> = []
+    func hear(_ t: String) { asked = t.lowercased(); said += " " + asked }
     unowned let ronin: Ronin
     let claude = Claude()
     /// Who is answering now, as said on screen and in "this goes to…" questions.
@@ -29,7 +32,7 @@ import Foundation
     var deep = false
     private var probed = Date.distantPast, up = false, eyes = false
     init(_ r: Ronin) { ronin = r }
-    func forget() { warming?.cancel(); warming = nil; claude.quit(); Servers.stop(); Tester.shared.close(); history = []; known = []; said = ""; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    func forget() { warming?.cancel(); warming = nil; claude.quit(); Servers.stop(); Tester.shared.close(); history = []; known = []; said = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
@@ -54,7 +57,7 @@ import Foundation
     /// Answers `text`, calling `chunk` with words as they arrive.
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
         if last != .distantPast, Date().timeIntervalSince(last) > 600 { forget() }
-        last = Date(); said += " " + text.lowercased(); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
+        last = Date(); hear(text); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = ""; let out: (String) -> Void = { if !$0.trimmed.isEmpty { spoke = true }; full += $0; chunk($0) }
         if cfg.brainOn {
             if await reachable(cfg) {
@@ -239,7 +242,8 @@ import Foundation
     func mayOpen(_ u: URL) async -> Bool {
         if !sawPrivate || known.contains(u.absoluteString) || said.contains((u.host() ?? "?").replacingOccurrences(of: "www.", with: "")) && (u.query() ?? "").isEmpty { return true }
         // A long tail on an unknown address can carry private text out, so that one always asks.
-        return await ronin.confirm("Open this link?", u.absoluteString, serious: true, always: (u.query() ?? "").count > 120)
+        // So does something put into a link that only a text he read had named.
+        let odd = Outside.carries(u, self); return await ronin.confirm("Open this link?", (odd ? "The address comes from the text I read, with something added to it.\n\n" : "") + u.absoluteString, serious: true, always: odd || (u.query() ?? "").count > 120)
     }
     func trust(_ links: [String]) { known.formUnion(links) }
 }
