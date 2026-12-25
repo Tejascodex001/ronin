@@ -57,6 +57,8 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if title.groups(harmless) != nil || title.isEmpty && i?.role != "AXCheckBox" && i?.label.groups(harmless) != nil { return false }; guard let i else { return true }
         return i.role != "AXMenuBarItem" && i.label.groups("^(back|forward|go back|search)$") == nil && i.frame.maxX > s.frame.minX + 260   // the list on the left only turns pages
     }
+    /// The Calculator can't send, delete or change anything of the user's: its buttons, and keys without cmd, never ask.
+    private static func toy(_ s: Seen) -> Bool { s.id == "com.apple.calculator" }
     /// Buttons that send, spend, delete, publish or agree to something.
     static func serious(_ s: String) -> Bool {
         s.groups("\\b(send|post|publish|reply|submit|pay|payment|buy|order|book|checkout|purchase|subscribe|unsubscribe|donate|transfer|withdraw|confirm|delete|remove|erase|trash|bin|discard|empty|clear|reset|share|invite|call|dial|install|uninstall|update|upgrade|accept|agree|allow|approve|authori[sz]e|grant|merge|deploy|run|execute|log ?out|sign ?out|log ?in|sign ?in|sign ?up|register|block|report|archive|cancel (order|subscription|booking)|restart|shut ?down|quit|save|replace|overwrite|upload|follow|unfollow|like|comment|join|leave|connect|disconnect|move to|turn (on|off)|enable|disable|yes|ok|continue|proceed|place|bid|rent|tweet|retweet|repost)\\b") != nil
@@ -494,7 +496,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if item?.human == true || s.human.map({ h in (at ?? item.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }).map(h.contains) == true }) == true { return forUser }
         if let i = item, i.role == "AXPopUpButton", !i.value.isEmpty, webby(s), !right, !front { return "Nothing was clicked: this is a drop-down, now set to \"\(i.value)\". Set it with {\"do\":\"choose\",\"name\":\"\(i.label)\",\"text\":\"the option\"} in do_steps, or type_text with its number; a wrong name answers with the options." }
         let l = item?.label ?? "", what = l.isEmpty ? (item?.text == true ? "the text box" : "") : "\"\(l)\""; let kind = item.flatMap { useful[$0.role] }, code = s.id.groups(coder) != nil
-        let must = guarded(s, item) || code && serious(l), risky = must || serious(l) || what.isEmpty || (at != nil && kind == nil && item?.role != "word") || code || (double && s.id == "com.apple.finder")
+        let must = guarded(s, item) || code && serious(l), risky = must || !(toy(s) && item?.role == "AXButton") && (serious(l) || what.isEmpty || (at != nil && kind == nil && item?.role != "word") || code || (double && s.id == "com.apple.finder"))
         // Found outside what shows: it is brought into view first, or the click would land beside the window.
         if at == nil, let i = item, i.role != "AXMenuItem", i.role != "AXMenuBarItem", !s.frame.contains(CGPoint(x: i.frame.midX, y: i.frame.midY)) || !s.area.isEmpty && seenOutside(i, s) { AXUIElementPerformAction(i.el, "AXScrollToVisible" as CFString); try? await Task.sleep(for: .milliseconds(150)); if let f = read(i.el)?.item.frame { item!.frame = f } }
         let p = at ?? CGPoint(x: item!.frame.midX, y: item!.frame.midY)
@@ -698,6 +700,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if Overdrive.on, combo.groups("^(?=.*cmd)(?=.*shift).*\\+q$") != nil { return Overdrive.noTapWord }
         var ok = free.contains(combo), why = s.title; let inText = f?.text == true, plain = s.id.groups(editor) != nil && f?.role == "AXTextArea"
         if ["delete", "alt+delete", "space", "shift+left", "shift+right", "shift+up", "shift+down", "cmd+x", "cmd+b", "cmd+i", "cmd+u", "alt+left", "alt+right"].contains(combo) || (mods.isEmpty && last.count == 1) { ok = inText }
+        if toy(s), !mods.contains("cmd"), !mods.contains("ctrl"), !mods.contains("alt") { ok = true }
         if combo == "cmd+v" { ok = inText && NSPasteboard.general.changeCount == ownCopy; why = "This pastes what you last copied." }
         if combo == "return" || combo == "shift+return" {
             let v = f?.value ?? "", bar = isBrowser(s.id) && f?.text == true && f.map { $0.role == "AXTextField" && !inPage($0.el) } == true

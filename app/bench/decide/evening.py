@@ -16,6 +16,7 @@ check('stop with nothing going on says so', 'Nothing is being recorded' in ask('
 for t in ('stop the recording of the meeting notes in my app', 'start the server', 'record a macro in excel', 'finish the video for my client'): check('no recording: ' + t, 'ecording the' not in ask(t) and 'being recorded' not in ask(t))
 for t in ('Clear all the chat in this Ronin menu.', 'clear the chat', 'Okay, delete our conversation'): check('clears: ' + t, 'We start fresh' in ask(t))
 for t in ('clear the chat with ravi in slack', 'delete the messages from the team channel', 'clear my calendar'): check('does not clear: ' + t, 'We start fresh' not in ask(t))
+for s in ('open the website example dot com', 'open example.com', 'Open the site example dot com.'): check('opens at once: ' + s, 'https://example.com' in ask(s))
 heard = lambda t: ronin('--heard', t).strip().splitlines()[-1]
 for t, w in (('Can I change to Deep Seek?', 'TO DeepSeek'), ('Okay, stop, change the model to DeepSeek.', 'TO DeepSeek'), ('Wait, switch to Claude 2', 'Claude 2'), ('stop the server', 'NOTHING'), ('can i use this photo', 'NOTHING')): check('switch: ' + t, w in heard(t), heard(t))
 check('his own panel is no app to look at', 'your own panel' in ronin('--tool', 'look_at_screen', json.dumps({'app': 'Ronin'}), trial=False))

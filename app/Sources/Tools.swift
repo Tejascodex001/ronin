@@ -46,7 +46,7 @@ struct Args {
 }
 
 @MainActor enum Tools {
-    static let no = "The user said no. Do not try again."
+    static let no = "The user said no. Do not try again, and not in another way either: no other key, button, command or tool for the same thing. Say what you left out."
     static let locked = "That may hold passwords or keys, so it is off limits."
     static let settings = "That is outside the user's own files, or a hidden or settings file, so I don't change it."
     static func need(_ n: String, _ a: String, _ t: String = "string", optional: Bool = false, blank: Bool = false) -> Tool.Need { .init(name: n, type: t, about: a, optional: optional, blank: blank) }

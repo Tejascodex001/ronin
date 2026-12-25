@@ -80,7 +80,7 @@ enum Mac {
     static let sites = ["youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "github": "https://github.com", "google": "https://www.google.com", "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai", "instagram": "https://www.instagram.com", "reddit": "https://www.reddit.com", "linkedin": "https://www.linkedin.com", "netflix": "https://www.netflix.com", "twitter": "https://x.com", "x": "https://x.com", "whatsapp": "https://web.whatsapp.com", "spotify": "https://open.spotify.com", "googlecalendar": "https://calendar.google.com", "googledrive": "https://drive.google.com", "amazon": "https://www.amazon.in", "wikipedia": "https://en.wikipedia.org"]
     static func site(_ s: String) -> URL? {
         if let u = sites[key(s)] { return URL(string: u) }
-        let t = s.lowercased().replacingOccurrences(of: " dot ", with: ".").trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
+        let t = s.lowercased().replacing(regex: "^(?:the |a )?(?:web ?site|web ?page|site|page) ", with: "").replacingOccurrences(of: " dot ", with: ".").trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
         guard t.groups("^(https?://)?([a-z0-9-]+\\.)+[a-z]{2,}(:\\d+)?(/\\S*)?$") != nil else { return nil }
         return URL(string: t.hasPrefix("http") ? t : "https://" + t)
     }
