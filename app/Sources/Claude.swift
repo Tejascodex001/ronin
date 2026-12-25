@@ -86,10 +86,12 @@ import Foundation
         guard FileManager.default.isExecutableFile(atPath: Claude.exe) else { throw Trouble(text: "Claude Code isn't installed on this Mac. Get it from Anthropic, sign in there once, and try again.") }
         let room = Config.dir.appending(path: "empty"); try? FileManager.default.createDirectory(at: room, withIntermediateDirectories: true)
         let q = Process(), i = Pipe(), o = Pipe(), e = Pipe(), errs = Buffer(); errors = errs
+        // What he knows about you is in there, so it goes by way of a file only you can read, gone again once Claude has it. A command line can be seen by every program.
+        let words = Config.dir.appending(path: "words-for-claude-\(UUID().uuidString)"); guard FileManager.default.createFile(atPath: words.path, contents: Data(system.utf8), attributes: [.posixPermissions: 0o600]) else { throw Trouble(text: "I could not write to my own folder.") }
         q.executableURL = URL(filePath: Claude.exe); q.currentDirectoryURL = room
         q.arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--tools", "", "--strict-mcp-config",
                        "--mcp-config", #"{"mcpServers":{"ronin":{"type":"sdk","name":"ronin"}}}"#, "--allowedTools", "mcp__ronin", "--setting-sources", "", "--no-session-persistence", "--disable-slash-commands",
-                       "--effort", "low", "--model", model, "--system-prompt", system]
+                       "--effort", "low", "--model", model, "--system-prompt-file", words.path]
         var env = cleanEnvironment(); env["ENABLE_TOOL_SEARCH"] = "false"; env["MCP_TOOL_TIMEOUT"] = "3600000"   // you may take a while to answer a Yes/No card
         if let h = a.home { env["CLAUDE_CONFIG_DIR"] = h }   // the first account must have this unset
         q.environment = env; q.standardInput = i; q.standardOutput = o; q.standardError = e
@@ -97,10 +99,11 @@ import Foundation
         o.fileHandleForReading.readabilityHandler = { h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil; c.finish() } else { for l in cut.add(d) { c.yield(l) } } }
         e.fileHandleForReading.readabilityHandler = { h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil } else { errs.add(d, cap: 4000) } }
         _ = fcntl(i.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        try q.run(); p = q; input = i.fileHandleForWriting; heard = Date(); name = a.name
+        do { try q.run() } catch { try? FileManager.default.removeItem(at: words); throw error }; p = q; input = i.fileHandleForWriting; heard = Date(); name = a.name
         // Reads what Claude sends, in order, for as long as the session lives.
         reader = Task { [weak self] in
-            for await d in s { guard let self, !Task.isCancelled else { return }; if let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] { self.take(j) } }
+            defer { try? FileManager.default.removeItem(at: words) }
+            for await d in s { try? FileManager.default.removeItem(at: words); guard let self, !Task.isCancelled else { return }; if let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] { self.take(j) } }
             try? await Task.sleep(for: .milliseconds(100)); guard let self, !Task.isCancelled else { return }
             let t = self.turn; self.turn = nil; self.quit(); t?.tools.forEach { $0.cancel() }; t?.out.finish(throwing: Claude.explain(errs.text.trimmed, a.name))
         }

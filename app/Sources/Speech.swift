@@ -45,15 +45,11 @@ enum Speech {
         if c.path.isEmpty { c.path = "/v1" }; c.query = nil; c.fragment = nil; return c.url
     }
     /// This Mac, the same house or office network, and Tailscale. Only these may be used without https.
-    static func isNear(_ host: String) -> Bool {
-        let h = host.lowercased().trimmingCharacters(in: ["[", "]"]); if h == "localhost" || h == "::1" || h.hasSuffix(".local") || h.hasSuffix(".ts.net") { return true }
-        let p = h.split(separator: ".", omittingEmptySubsequences: false).map { UInt8($0) }; guard p.count == 4, !p.contains(nil) else { return false }
-        let a = p[0]!, b = p[1]!; return a == 127 || a == 10 || a == 192 && b == 168 || a == 172 && (16...31).contains(b) || a == 100 && (64...127).contains(b)
-    }
+    static func isNear(_ host: String) -> Bool { host.lowercased().hasSuffix(".local") || [.mac, .lan, .tailscale].contains(Address.place("http://" + host)) }
     private static func ask(_ u: URL, _ seconds: Double) throws -> URLRequest {
         guard u.scheme == "https" || u.scheme == "http" && isNear(u.host() ?? "") else { throw Problem(text: "Use an https address. Plain http is only for this Mac, your own network and Tailscale.") }
         var q = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: seconds)
-        if let k = VoiceKey.get(u), !k.isEmpty { q.setValue("Bearer " + k, forHTTPHeaderField: "Authorization") }; return q
+        if Address.mayCarryKey(u.absoluteString), let k = VoiceKey.get(u), !k.isEmpty { q.setValue("Bearer " + k, forHTTPHeaderField: "Authorization") }; return q
     }
     /// A server that sends us on to another host would get the text and the key there, so that is refused.
     private final class Stay: NSObject, URLSessionTaskDelegate {
@@ -104,12 +100,13 @@ enum Speech {
     }
 }
 
-/// The key of a voice server, kept in the Keychain of the Mac under the server's address, never in a file.
+/// The key of a voice server. It is kept like the keys of the brains, under the server's own address.
 enum VoiceKey {
-    private static func find(_ u: URL) -> [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: "Ronin voice server", kSecAttrAccount: "\(u.scheme ?? "")://\(u.host() ?? ""):\(u.port ?? 0)"] }
-    static func get(_ u: URL) -> String? { var q = find(u), r: CFTypeRef?; q[kSecReturnData] = true; return SecItemCopyMatching(q as CFDictionary, &r) == errSecSuccess ? (r as? Data).map { String(decoding: $0, as: UTF8.self) } : nil }
-    @discardableResult static func set(_ k: String, _ u: URL) -> Bool {
-        SecItemDelete(find(u) as CFDictionary); guard !k.trimmed.isEmpty else { return true }
-        var q = find(u); q[kSecValueData] = Data(k.trimmed.utf8); q[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly; return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    private static func mind(_ u: URL) -> Mind { var m = Mind.deepseek(u.absoluteString); m.id = "voice:\(u.port ?? 0)"; m.name = "voice server"; return m }
+    static func get(_ u: URL) -> String? { Keys.read(mind(u)) }
+    /// What is wrong with the key, or nil when it was saved. An empty one takes the old key away.
+    @discardableResult static func set(_ k: String, _ u: URL) -> String? {
+        if k.trimmed.isEmpty { Keys.forget(mind(u)); return nil }
+        return Address.mayCarryKey(u.absoluteString) ? Keys.save(k, mind(u)) : Address.refused
     }
 }

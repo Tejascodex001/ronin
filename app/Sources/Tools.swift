@@ -162,11 +162,11 @@ struct Args {
             b.ronin.step("Drafting an email"); guard let u = c.url, NSWorkspace.shared.open(u) else { return "No mail app opened." }; return "The draft is open. It has not been sent." },
         Tool("take_note", "Add a line to the user's notes file.", [need("text", "The note")]) { a, b in b.ronin.step("Writing a note"); return Mac.note(a.text("text")) },
         Tool("remember", "Remember a lasting fact or preference about the user.", [need("fact", "One short sentence")]) { a, b in
-            if b.sawOutside { guard await b.ronin.confirm("Remember this?", a.text("fact")) else { return no } }
+            if b.sawOutside, !b.owns(a.text("fact")) { return Brain.notYours }
             b.ronin.step("Remembering"); return Mac.append("- " + a.text("fact").replacingOccurrences(of: "\n", with: " "), to: Config.memory) ? "Remembered." : "Could not save it." },
         Tool("teach_word", "Teach how a name or term is spelled, when the user says you keep mishearing or misspelling it.", [need("write", "The right spelling"), need("heard", "How it was misheard, separated by commas", optional: true)]) { a, b in
             let w = a.text("write"), h = a.text("heard").components(separatedBy: ",").map(\.trimmed).filter { !$0.isEmpty }
-            if b.sawOutside { guard await b.ronin.confirm("Add this word?", ([w] + h).joined(separator: ", ")) else { return no } }
+            if b.sawOutside, !b.owns(w) { return Brain.notYours }
             b.ronin.step("Learning a word"); return Words.add(w, heard: h) ?? "Learned. From now on it is written \"\(w)\"." },
         // MARK: power tools
         Tool("run_command", "Run a zsh command on the Mac: scripts, tests, builds, git, package installs, many files at once, and things no other tool can do. The app runs it at once, or asks the user first when it opens a port, sends files or is risky in another way, so never ask yourself. rm moves things to the Trash. Anything that needs sudo, or could harm macOS or its security, is blocked.", [need("command", "The command"), need("folder", "Full path of the folder to run it in. Leave out for the home folder", optional: true), need("seconds", "How long it may take, normally 60, up to 1800. Give more for installs, builds and long tests", "integer", optional: true)]) { a, b in await Commands.run(a, b) },
@@ -199,7 +199,7 @@ struct Args {
             return "Saved and opened: \(u.path)" + (h.gone > 0 ? "\n\(h.gone) link\(h.gone == 1 ? "" : "s") to pages you never read \(h.gone == 1 ? "was" : "were") taken out." : "") + (h.kept == 0 ? "\nThe report links to no page that was read, so tell the user it is not backed by sources." : "") },
     ]
     /// `Tool` has its own `run`, so the program starter is reached by this name here.
-    static func Ronin_run(_ e: String, _ a: [String], _ d: URL, _ t: Double, tidy: Bool = false) async -> Ran { await run(e, a, cwd: d, timeout: t, cap: 4000, tail: 7500, tidy: tidy, env: Guard.surroundings()) }
+    static func Ronin_run(_ e: String, _ a: [String], _ d: URL, _ t: Double, tidy: Bool = false, env: [String: String] = [:]) async -> Ran { await run(e, a, cwd: d, timeout: t, cap: 4000, tail: 7500, tidy: tidy, env: Guard.surroundings().merging(env) { $1 }) }
 
     static func call(_ name: String, _ json: String, _ b: Brain) async -> String {
         guard let t = all.first(where: { $0.name == name }) else { return "There is no tool called \(name)." }

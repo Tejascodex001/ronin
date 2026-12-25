@@ -68,6 +68,7 @@ struct Card: View {
         let l = matching(c)
         return VStack(alignment: .leading, spacing: 8) {
             Text(c.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+            if !c.detail.isEmpty { Text(c.detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.7)).lineLimit(5) }
             if c.options.count > 6 { TextField("", text: $r.filter, prompt: Text("Type to narrow down").foregroundStyle(.white.opacity(0.45))).textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(.white).focused($find)
                 .padding(.horizontal, 9).padding(.vertical, 6).background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 7)).onSubmit { if let f = l.first { r.pick(f.o.id) } }.onChange(of: r.typing) { if r.typing { find = true } } }
             ScrollView { VStack(alignment: .leading, spacing: 1) { ForEach(l, id: \.o.id) { x in

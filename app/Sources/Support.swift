@@ -20,6 +20,8 @@ struct Config: Codable {
     static let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Ronin")
     static let file = dir.appending(path: "config.json")
     static let memory = dir.appending(path: "memory.md")
+    /// Settings, memory and words are nobody else's business: other accounts on this Mac can't look into the folder.
+    static func lock() { let m = FileManager.default; try? m.createDirectory(at: dir, withIntermediateDirectories: true); try? m.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path) }
     init() {}
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self), z = Config()
@@ -110,10 +112,10 @@ func run(_ exe: String, _ args: [String], cwd: URL? = nil, timeout: Double = 20,
     return await withTaskCancellationHandler { await withCheckedContinuation { c in
         let pipe = Pipe(), buf = Buffer(), once = Once(), errPipe = Pipe(), errs = Buffer(), feed = Pipe()
         p.executableURL = URL(filePath: exe); p.arguments = args; p.currentDirectoryURL = cwd
-        var env = ProcessInfo.processInfo.environment
-        env["PATH"] = searchPath; env.merge(more) { $1 }
+        // Never the whole environment: whatever started Ronin may have keys in it.
+        var env = cleanEnvironment(); env.merge(more) { $1 }
         // A clean run keeps what the program prints as its answer apart from its warnings.
-        p.environment = clean ? cleanEnvironment() : env; p.standardOutput = pipe; p.standardError = clean ? errPipe : pipe; p.standardInput = input == nil ? FileHandle.nullDevice : feed
+        p.environment = env; p.standardOutput = pipe; p.standardError = clean ? errPipe : pipe; p.standardInput = input == nil ? FileHandle.nullDevice : feed
         if clean { errPipe.fileHandleForReading.readabilityHandler = { h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil } else { errs.add(d, cap: 8000) } } }
         pipe.fileHandleForReading.readabilityHandler = { h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil } else { buf.add(d, cap: cap, tail: tail) } }
         p.terminationHandler = { q in

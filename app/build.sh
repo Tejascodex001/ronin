@@ -4,7 +4,8 @@ set -e; OUT=${1:-build}
 cd "${0:A:h}"; A=$OUT/Ronin.app/Contents
 mkdir -p $A/MacOS $A/Frameworks $A/Resources/voice
 # FAST=1 gives a quick build for testing.
-[ -n "$FAST" ] && O=(-Onone) || O=(-O)
+# TEST=1 also puts the test modes in (--ask, --tool, --yes and so on). FAST has them too. The app you use must not have them.
+[ -n "$FAST" ] && O=(-Onone) || O=(-O); [ -n "$FAST$TEST" ] && O+=(-D RONIN_TEST)
 swiftc $O -swift-version 5 -parse-as-library -target arm64-apple-macosx26.0 -I vendor/include -L vendor/lib -lsherpa-onnx-c-api -Xlinker -rpath -Xlinker @executable_path/../Frameworks -F/System/Library/PrivateFrameworks -framework SkyLight Sources/*.swift -o $A/MacOS/Ronin
 cp vendor/lib/*.dylib $A/Frameworks/; cp vendor/voice/* $A/Resources/voice/; [ -f Ronin.icns ] && cp Ronin.icns $A/Resources/
 cat > $A/Info.plist <<'P'

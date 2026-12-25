@@ -16,7 +16,7 @@ import WebKit
         if busy { await withCheckedContinuation { waiting.append($0) } } else { busy = true }
         defer { if waiting.isEmpty { busy = false; rest() } else { waiting.removeFirst().resume() } }
         drop?.cancel()
-        let w = web ?? make(); web = w
+        let w = web ?? make(); web = w; await Web.wall(w, up: true)
         // the page from before stays until the new one arrives: marked, so its text is never taken for the new page's
         _ = try? await w.evaluateJavaScript("window.__old=true"); w.load(URLRequest(url: u, timeoutInterval: seconds))
         let end = Date() + seconds

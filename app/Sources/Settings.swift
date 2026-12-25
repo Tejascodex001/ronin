@@ -84,7 +84,7 @@ struct SettingsView: View {
     }
     private func keepKey() {
         guard let u = Speech.base(r.cfg.voiceURL) else { hasKey = false; return }
-        if !key.trimmed.isEmpty { if VoiceKey.set(key, u) { key = "" } else { voiceNote = "The key could not be saved in your Keychain." } }; hasKey = VoiceKey.get(u) != nil
+        if !key.trimmed.isEmpty { if let no = VoiceKey.set(key, u) { voiceNote = no } else { key = "" } }; hasKey = VoiceKey.get(u) != nil
     }
     private func findVoices() async {
         voiceNote = "Checking…"; r.voice.retry()

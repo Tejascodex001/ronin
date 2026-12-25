@@ -21,7 +21,7 @@ import WebKit
             guard let u = address(a.text("url")) else { return "That is not a web address or a page file." }
             if let no = await refuse(u, b) { return no }
             b.ronin.step("Testing \(u.isFileURL ? u.lastPathComponent : u.host().map { $0 + (u.port.map { ":\($0)" } ?? "") } ?? "the page")\(small ? ", phone size" : "")")
-            let w = view(); shape(w); notes = []; failed = ""; status = 0; open = 0
+            let w = view(); shape(w); await Web.wall(w, up: !local(u)); notes = []; failed = ""; status = 0; open = 0
             if u.isFileURL { root = Mac.project(u) ?? u.deletingLastPathComponent(); w.loadFileURL(u, allowingReadAccessTo: root!) } else { root = nil; w.load(URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)) }
             await settle(30)
             if failed.isEmpty, w.url == nil || w.url?.scheme == "about" { failed = "no answer from that address." }
@@ -32,8 +32,8 @@ import WebKit
         }
         guard let w = web else { return "Stopped." }
         b.sawOutside = true; let home = local(w.url); if home { b.sawPrivate = true }
-        if !home, b.sawPrivate, steps.contains(where: { $0.text("do").hasPrefix("type") }) {
-            guard await b.ronin.confirm("Fill in this page?", "On \(w.url?.host() ?? "the page"):\n" + steps.filter { !$0.body("text").isEmpty }.map { "\($0.text("name")): \($0.body("text").prefix(200))" }.joined(separator: "\n"), always: true) else { return Tools.no }
+        if !home, b.sawPrivate, steps.contains(where: { s in let d = s.text("do").lowercased(); return d == "type" || d == "select" || d == "press" && (s.text("keys") + s.text("text")).count == 1 }) {
+            guard await b.ronin.confirm("Fill in this page?", "On \(w.url?.host() ?? "the page"):\n" + steps.filter { !$0.body("text").isEmpty }.map { "\($0.text("name").isEmpty ? $0.text("number") : $0.text("name")): \($0.body("text").prefix(200))" }.joined(separator: "\n"), always: true) else { return Tools.no }
         }
         if steps.count > 25 { steps = Array(steps.prefix(25)); said += "(Only the first 25 steps.)\n" }
         for (i, s) in steps.enumerated() {
@@ -91,7 +91,7 @@ import WebKit
 
     // MARK: which pages
     private func address(_ s: String) -> URL? {
-        if s.hasPrefix("/") || s.hasPrefix("~") { return Mac.path(s) }; if s.hasPrefix("file:") { return URL(string: s) }
+        if s.hasPrefix("/") || s.hasPrefix("~") { return Mac.path(s) }; if s.lowercased().hasPrefix("file:") { return URL(string: s).map { Mac.path($0.path(percentEncoded: false)) } }
         if s.groups("^https?://") != nil { return URL(string: s) }
         if s.groups("^(localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d+)?(/|$)") != nil { return URL(string: "http://" + s) }
         return s.contains(".") && !s.contains(" ") ? URL(string: "https://" + s) : nil
@@ -112,7 +112,7 @@ import WebKit
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let u = a.request.url else { return .cancel }; let s = u.scheme ?? ""
         if ["about", "blob", "data"].contains(s) { return .allow }
-        if u.isFileURL { return root.map { u.path.hasPrefix($0.path) } == true && !Mac.hiddenFromModel(u.path) ? .allow : .cancel }
+        if u.isFileURL { return root.map { Mac.path(u.path(percentEncoded: false)).path.hasPrefix($0.path + "/") } == true && !Mac.hiddenFromModel(Mac.path(u.path(percentEncoded: false)).path) ? .allow : .cancel }
         guard Web.allowed(u) else { note("A link opens another app (\(u.absoluteString.prefix(80))). Not followed here."); return .cancel }
         if local(u) { return .allow }; if await inside(u) { note("The page wanted to go to \(u.absoluteString.prefix(120)), inside the network. Not followed."); return .cancel }
         return .allow

@@ -21,9 +21,16 @@ import SwiftUI
     func value(_ f: String) -> String? { args.firstIndex(of: f).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        ronin = Ronin(resources: res); Ring.on = ronin.cfg.showRing
+        Config.lock(); ronin = Ronin(resources: res); Ring.on = ronin.cfg.showRing
+        #if RONIN_TEST
         if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url"].contains($0) }) { Task { await headless() }; return }
-        if !args.contains("--demo"), NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").count > 1 { NSApp.terminate(nil); return }
+        #endif
+        #if RONIN_TEST
+        let shown = args.contains("--demo")
+        #else
+        let shown = false
+        #endif
+        if !shown, NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").count > 1 { NSApp.terminate(nil); return }
         ronin.voice.silent = args.contains("--quiet")
         menus()
         icon = IconPanel(ronin, menu: item.menu!); icon.onClick = { [weak self] in self?.toggle() }; icon.onMove = { [weak self] in self?.placeCard() }
@@ -42,7 +49,9 @@ import SwiftUI
         place(); icon.orderFrontRegardless(); hotkey()
         Screen.prepare(); ronin.brain.wake(ronin.cfg)
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.place() } }
-        if args.contains("--demo") { Task { await demo() } }
+        #if RONIN_TEST
+        if shown { Task { await demo() } }
+        #endif
     }
     /// Opening the app again, from Spotlight or the Dock, brings him back and opens the panel.
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if card != nil { type() }; return false }
@@ -119,13 +128,15 @@ import SwiftUI
     @objc func folder() { ronin.cfg.save(); NSWorkspace.shared.open(Config.dir) }
 
     // MARK: test modes
+    // They can say yes to everything, so they are only in test builds (TEST=1 or FAST=1). In the real app, whatever starts him can't make him do things.
+    #if RONIN_TEST
     func headless() async {
         setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; Trail.off = true; await brains()
         if let t = value("--t3") { T3.cli = t }
         ronin.picks = value("--pick")?.components(separatedBy: "|") ?? []
         if args.contains("--lists") { for a in T3.accounts() { print("account", a.id, "|", a.name) }; for p in T3.projects().prefix(5) { print("project", p.title, "|", p.path) } }
         if let f = value("--words") { Words.file = URL(filePath: f) }
-        if let u = value("--voice-url") { ronin.cfg.voiceFrom = "server"; ronin.cfg.voiceURL = u; ronin.cfg.voiceName = value("--voice") ?? ""; let k = ProcessInfo.processInfo.environment["RONIN_TEST_KEY"]; if let k, let b = Speech.base(u) { print("key kept:", VoiceKey.set(k, b), VoiceKey.get(b) == k) }; defer { if k != nil, let b = Speech.base(u) { VoiceKey.set("", b); print("key gone:", VoiceKey.get(b) == nil) } }; print("address", Speech.base(u)?.absoluteString ?? "not valid"); do { print("voices", try await Speech.voices(ronin.cfg).prefix(5)) } catch { print("voices:", error.localizedDescription) } }
+        if let u = value("--voice-url") { ronin.cfg.voiceFrom = "server"; ronin.cfg.voiceURL = u; ronin.cfg.voiceName = value("--voice") ?? ""; let k = ProcessInfo.processInfo.environment["RONIN_TEST_KEY"]; if let k, let b = Speech.base(u) { print("key kept:", VoiceKey.set(k, b) ?? "true", VoiceKey.get(b) == k) }; defer { if k != nil, let b = Speech.base(u) { VoiceKey.set("", b); print("key gone:", VoiceKey.get(b) == nil) } }; print("address", Speech.base(u)?.absoluteString ?? "not valid"); do { print("voices", try await Speech.voices(ronin.cfg).prefix(5)) } catch { print("voices:", error.localizedDescription) } }
         if args.contains("--mac-voice") { ronin.cfg.voiceFrom = "mac" }
         if let t = value("--say"), let o = value("--out") { let v = ronin.voice, c = ronin.cfg, took = await Task.detached(operation: { v.render(t, c, to: URL(filePath: o)) }).value; print("made in", took ?? -1, ronin.voice.trouble) }
         if let f = value("--hear") { do { let h = try await ronin.ear.hear(file: URL(filePath: f), hints: ["Ronin"] + Words.hints + Mac.apps().map(\.name)); print("heard:", h); if Words.fix(h) != h { print("fixed:", Words.fix(h)) } } catch { print("hearing failed:", error) } }
@@ -135,7 +146,7 @@ import SwiftUI
             let u = FileManager.default.temporaryDirectory.appending(path: "ronin-mem.wav"); print("start", memoryMB())
             for _ in 0..<2 { _ = ronin.voice.render("The voice model is loaded, and I am speaking one full sentence.", ronin.cfg, to: u); print("voice loaded", memoryMB(), "+ helper", ronin.voice.hostMB); ronin.voice.dropNow(); print("voice dropped", memoryMB(), "+ helper", ronin.voice.hostMB) }
         }
-        ronin.agree = args.contains("--yes")
+        ronin.agree = args.contains("--yes"); ronin.never = value("--no") ?? ""
         // Pictures of the settings pages and the panel, drawn without showing a window.
         if let d = value("--pages") {
             func draw<V: View>(_ v: V, _ w: CGFloat, _ h: CGFloat, _ n: String) async { let x = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled], backing: .buffered, defer: false), c = NSHostingView(rootView: v); x.appearance = NSAppearance(named: args.contains("--light") ? .aqua : .darkAqua); x.isReleasedWhenClosed = false; x.contentView = c; c.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(400)); if let p = c.bitmapImageRepForCachingDisplay(in: c.bounds) { c.cacheDisplay(in: c.bounds, to: p); try? p.representation(using: .png, properties: [:])?.write(to: URL(filePath: "\(d)/\(n).png")) } }
@@ -213,4 +224,5 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         }
         if let t = img.tiffRepresentation, let b = NSBitmapImageRep(data: t), let p = b.representation(using: .png, properties: [:]) { try? p.write(to: URL(filePath: path)) }
     }
+    #endif
 }

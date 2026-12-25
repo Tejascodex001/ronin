@@ -65,7 +65,7 @@ enum T3 {
         let ago = RelativeDateTimeFormatter(), names = Dictionary(accounts().map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         func note(_ t: Thread) -> String { [t.waiting ? "waiting for your answer" : t.status == "running" ? "working now" : t.settled ? "settled" : t.status, names[t.account] ?? t.account, ago.localizedString(for: t.when, relativeTo: Date())].filter { !$0.isEmpty }.joined(separator: " · ") }
         let coder = account(r.cfg.coder) ?? accounts()[0], model = Claude.modelName(r.cfg.coderModel)
-        guard let tid = await r.choose("Which thread in \(p.title)?", [.init(id: "new", title: "New thread", note: "\(coder.name) · \(model)")] + ts.map { .init(id: $0.id, title: $0.title, note: note($0)) }) else { return Tools.no }
+        guard let tid = await r.choose("Which thread in \(p.title)?", [.init(id: "new", title: "New thread", note: "\(coder.name) · \(model)")] + ts.map { .init(id: $0.id, title: $0.title, note: note($0)) }, detail: "The task: " + task.prefix(400) + (task.count > 400 ? "…" : "")) else { return Tools.no }
         let old = ts.first { $0.id == tid }; guard tid == "new" || old != nil else { return Tools.no }
         let how = old.map { "Thread: \($0.title)\nClaude: \(names[$0.account] ?? $0.account)" + ($0.waiting ? "\nThis thread is waiting for an answer, so your text becomes that answer." : $0.status == "running" ? "\nIt is busy, so this runs next." : "") } ?? "New thread\nClaude: \(coder.name), \(model)"
         guard await r.confirm("Send this to T3 Code?", "Project: \(p.title)\n\(how)\n\n\(task)") else { return Tools.no }

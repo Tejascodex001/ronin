@@ -1,3 +1,4 @@
+import WebKit
 import Foundation
 import PDFKit
 
@@ -66,13 +67,13 @@ enum Web {
     static func plain(_ s: String) -> String { s.replacing(regex: "<!\\[CDATA\\[|\\]\\]>", with: "").replacing(regex: "<[^>]+>", with: "").entities.replacing(regex: "\\s+", with: " ").trimmed }
 
     enum Blocked: LocalizedError { case link, inside, status(Int); var errorDescription: String? {
-        switch self { case .link: "I only open http and https links."; case .inside: "That address is inside a private network, so I won't fetch it."; case .status(let n): "The site answered with an error (\(n))." } } }
+        switch self { case .link: "I only open http and https links."; case .inside: "That address doesn't exist or is inside a private network, so I won't fetch it."; case .status(let n): "The site answered with an error (\(n))." } } }
 
     static func allowed(_ u: URL) -> Bool { ["http", "https"].contains(u.scheme?.lowercased() ?? "") && !(u.host() ?? "").isEmpty }
-    /// True when a name points at this Mac, the local network or Tailscale.
+    /// True when a name points at this Mac, the local network or Tailscale, and also when it can't be looked up: then nobody knows where it leads.
     static func isPrivate(_ host: String) -> Bool {
         var hints = addrinfo(); hints.ai_socktype = SOCK_STREAM; var res: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(host.trimmingCharacters(in: ["[", "]"]), nil, &hints, &res) == 0 else { return false }
+        guard getaddrinfo(host.trimmingCharacters(in: ["[", "]"]), nil, &hints, &res) == 0 else { return true }
         defer { freeaddrinfo(res) }
         var p = res
         while let a = p?.pointee {
@@ -93,7 +94,24 @@ enum Web {
         return a == 0 || a == 10 || a == 127 || a >= 224 || (a == 172 && (16...31).contains(b)) || (a == 192 && b == 168) || (a == 169 && b == 254) || (a == 100 && (64...127).contains(b))
     }
 
-    private final class Guard: NSObject, URLSessionTaskDelegate, Sendable {
+    /// A page in a hidden browser can call addresses by itself. With the wall up, none of them may be on this Mac or in the user's own network.
+    @MainActor static func wall(_ w: WKWebView, up: Bool) async {
+        let c = w.configuration.userContentController; guard up else { c.removeAllContentRuleLists(); return }
+        if rules == nil {
+            let n = "[0-9]+", ends = ["127\\.\(n)\\.\(n)\\.\(n)", "0\\.\(n)\\.\(n)\\.\(n)", "10\\.\(n)\\.\(n)\\.\(n)", "192\\.168\\.\(n)\\.\(n)", "169\\.254\\.\(n)\\.\(n)", "172\\.1[6-9]\\.\(n)\\.\(n)", "172\\.2[0-9]\\.\(n)\\.\(n)", "172\\.3[01]\\.\(n)\\.\(n)",
+                "100\\.6[4-9]\\.\(n)\\.\(n)", "100\\.[7-9][0-9]\\.\(n)\\.\(n)", "100\\.1[01][0-9]\\.\(n)\\.\(n)", "100\\.12[0-7]\\.\(n)\\.\(n)", "localhost", "[^/:]*\\.localhost", "[^/:]*\\.local", "[^/:]*\\.ts\\.net", "\\[[^/]*\\]"]
+            let l = ends.map { ["trigger": ["url-filter": "^[a-z]+://\($0)[:/]"], "action": ["type": "block"]] }
+            rules = try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "ronin-wall-1", encodedContentRuleList: String(decoding: JSONSerialization.data(withJSONObject: l), as: UTF8.self))
+        }
+        if let rules { c.add(rules) }
+    }
+    @MainActor private static var rules: WKContentRuleList?
+
+    private final class Guard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        private let lock = NSLock(); private var met: [String]?
+        /// The addresses that really answered. A name can point somewhere else on the second look than it did on the first.
+        var addresses: [String]? { lock.withLock { met } }
+        func urlSession(_ s: URLSession, task: URLSessionTask, didFinishCollecting m: URLSessionTaskMetrics) { let l = m.transactionMetrics.filter { !$0.isProxyConnection }.compactMap(\.remoteAddress); lock.withLock { met = l } }
         func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest q: URLRequest) async -> URLRequest? {
             guard let u = q.url, Web.allowed(u), !Web.isPrivate(u.host() ?? "") else { return nil }; return q
         }
@@ -105,12 +123,14 @@ enum Web {
         let host = url.host() ?? ""
         if await Task.detached(operation: { isPrivate(host) }).value { throw Blocked.inside }
         var q = URLRequest(url: url, timeoutInterval: seconds); q.setValue(agent, forHTTPHeaderField: "User-Agent"); q.setValue("en-IN,en;q=0.8", forHTTPHeaderField: "Accept-Language")
-        let s = URLSession(configuration: .ephemeral); defer { s.finishTasksAndInvalidate() }
-        let (bytes, resp) = try await s.bytes(for: q, delegate: Guard())
+        let door = Guard(), s = URLSession(configuration: .ephemeral); defer { s.finishTasksAndInvalidate() }
+        let (bytes, resp) = try await s.bytes(for: q, delegate: door)
         let h = resp as? HTTPURLResponse; if let c = h?.statusCode, !(200..<300).contains(c) { throw Blocked.status(c) }
         let paper = h?.mimeType == "application/pdf", limit = paper ? 25_000_000 : limit, end = Date() + (paper ? seconds * 2 : seconds)
         var d = Data(), whole = true; d.reserveCapacity(200_000)
         for try await b in bytes { d.append(b); if d.count >= limit || (d.count & 0xffff == 0 && Date() > end) { whole = false; break } }
+        bytes.task.cancel(); for _ in 0..<50 where door.addresses == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        if let l = door.addresses, await Task.detached(operation: { l.contains { isPrivate($0) } }).value { throw Blocked.inside }
         return (d, h?.mimeType ?? "text/html", whole)
     }
 }

@@ -12,7 +12,7 @@ import Foundation
         case .ask(let why): guard await b.ronin.confirm("Run this command?", "\(why)\n\n\(c)", always: true) else { return Tools.no }; agreed = true
         case .run: guard await b.ronin.confirm("Run this command?", c, serious: !Tools.plain(c)) else { return Tools.no }
         }
-        b.ronin.step("Running a command"); b.sawPrivate = true; b.sawOutside = true
+        b.ronin.step("Running a command"); b.sawPrivate = true; b.sawOutside = true; Gate.begin(b); defer { Gate.end() }
         let t = Double(max(5, min(1800, a.int("seconds") ?? 60))), key = dir.path + "\n" + c, home = dir.path == NSHomeDirectory()
         var r = await Guard.run(c, agreed: agreed, folder: dir, seconds: t, project: Servers.agreed.contains(key) ? dir : nil)
         if !home, !Servers.agreed.contains(key), !Task.isCancelled, r.code != 0, let why = Guard.stopped(r.out) {
@@ -77,7 +77,7 @@ import Foundation
         }
         b.ronin.step("Starting a server"); b.sawPrivate = true; b.sawOutside = true
         let s = One(c, dir, network: network, job: job), pipe = Pipe(), log = s.log
-        s.p.executableURL = URL(filePath: "/usr/bin/sandbox-exec"); s.p.arguments = ["-p", Guard.profile(agreed: false, project: dir), "/bin/zsh", "-c", Guard.start + c]; s.p.currentDirectoryURL = dir
+        s.p.executableURL = URL(filePath: "/usr/bin/sandbox-exec"); s.p.arguments = ["-p", Guard.profile(agreed: false, project: dir, online: true), "/bin/zsh", "-c", Guard.start + c]; s.p.currentDirectoryURL = dir
         var env = cleanEnvironment(); env.merge(Guard.surroundings()) { $1 }; env.merge(["BROWSER": "none", "FORCE_COLOR": "0", "NO_COLOR": "1"]) { $1 }; if let port { env["PORT"] = String(port) }
         if !network { env.merge(home()) { $1 } }
         s.p.environment = env; s.p.standardInput = FileHandle.nullDevice; s.p.standardOutput = pipe; s.p.standardError = pipe

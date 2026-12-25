@@ -6,7 +6,7 @@ import SwiftUI
     enum Mood: String { case idle, listening, thinking, working, speaking, asking }   // listening: the microphone is live and he is waiting for you
     struct Ask { var title: String, detail: String }
     struct Option: Identifiable, Sendable { var id: String, title: String, note = "" }
-    struct Choice { var title: String, options: [Option] }
+    struct Choice { var title: String, options: [Option], detail = "" }
 
     @Published var you = ""
     @Published var reply = ""
@@ -185,24 +185,29 @@ import SwiftUI
     /// `quiet` is for hands-on work (clicks, typing, scrolling): it happens on your screen, so the panel says nothing.
     func step(_ s: String, quiet: Bool = false) { if Task.isCancelled { return }; if !quiet { steps.append(s) }; log.append(s); set(.working); if headless { print(quiet ? "  silent:" : "  step:", s) } }
     /// `serious` is for what can't easily be undone. Whether he asks at all is set in Settings, for each brain.
+    /// Test mode: say no to questions with these words in them.
+    var never = ""
+    private func refuses(_ t: String) -> Bool { !never.isEmpty && t.localizedCaseInsensitiveContains(never) }
     func confirm(_ title: String, _ detail: String, serious: Bool = false, always: Bool = false) async -> Bool {
         let level = brain.mind.map { m in cfg.minds.first { $0.id == m.id }?.ask ?? m.ask } ?? "serious"
-        if !always, level == "never" || (level == "serious" && !serious) { if headless { print("  no need to ask:", title) }; return !Task.isCancelled }
-        if headless { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree ? "-> yes" : "-> refused in test mode"); return agree }
+        // Set to never ask? Then he still asks before something serious that you didn't speak of yourself, once he has read text from elsewhere: that text may have put him up to it.
+        let planted = serious && level == "never" && brain.sawOutside && !brain.told
+        if !always, !planted, level == "never" || (level == "serious" && !serious) { if headless { print("  no need to ask:", title) }; return !Task.isCancelled }
+        if headless { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree && !refuses(title) ? "-> yes" : "-> refused in test mode"); return agree && !refuses(title) }
         if Task.isCancelled { return false }
         ask = Ask(title: title, detail: detail); show(true); set(.asking); if aloud { voice.say(title, cfg) }
         let ok = await withCheckedContinuation { answer = $0 }
         if Task.isCancelled { return false }; set(job == nil ? .idle : .thinking); return ok
     }
     /// Shows a list and waits for a click or a spoken choice. Nil means cancelled.
-    func choose(_ title: String, _ options: [Option]) async -> String? {
+    func choose(_ title: String, _ options: [Option], detail: String = "") async -> String? {
         if headless {
-            print("  choose:", title); for (i, o) in options.prefix(8).enumerated() { print("    \(i + 1). \(o.title) | \(o.note)") }
+            print("  choose:", title, detail); for (i, o) in options.prefix(8).enumerated() { print("    \(i + 1). \(o.title) | \(o.note)") }
             guard !picks.isEmpty else { print("    -> cancelled in test mode"); return nil }
             let s = picks.removeFirst(), o = Ronin.match(s, options); print("    said \(s) -> \(o?.title ?? "no match")"); return o?.id
         }
         if Task.isCancelled { return nil }
-        filter = ""; choice = Choice(title: title, options: options); show(true); set(.asking); if aloud { voice.say(title, cfg) }
+        filter = ""; choice = Choice(title: title, options: options, detail: detail); show(true); set(.asking); if aloud { voice.say(title, cfg) }
         let id = await withCheckedContinuation { picked = $0 }
         if Task.isCancelled { return nil }; set(job == nil ? .idle : .thinking); return id
     }
