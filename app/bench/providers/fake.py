@@ -62,7 +62,7 @@ class H(BaseHTTPRequestHandler):
         if len(ms) > u + 1 and 'plain text' in str(ms[-1]['content']): return s.call('list_folder', args)
         dsml = f'{D}function_calls>\n{D}invoke name="list_folder">\n{D}parameter name="path" string="true">{folder}{E}parameter>\n{E}invoke>\n{E}function_calls>'
         if k == 'think': return s.text('<think>secret thoughts</think>Hello there.')
-        if k in ('reasons', 'ignores'): return s.call('list_folder', args, why=WHY)
+        if k in ('reasons', 'ignores', 'deepseek-x'): return s.call('list_folder', args, why=WHY)
         if k == 'gemini': return s.call('list_folder', args, extra_content={'google': {'thought_signature': 'SIG123'}})
         if k == 'dsml': return s.text('Let me look. ' + dsml)
         if k == 'hermes': return s.text('<tool_call>\n' + json.dumps({'name': 'list_folder', 'arguments': args}) + '\n</tool_call>')

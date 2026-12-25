@@ -86,7 +86,7 @@ def _():
 @test('thoughts stay home when the server has no use for them')
 def _(): has(ronin([mind('ignores')], job), found); assert all('reasoning_content' not in json.dumps(b['messages']) for b in posts() if b.get('stream'))
 @test("DeepSeek's thoughts need no trying out")
-def _(): ronin([mind('reasons', id='x') | {'model': 'reasons'}], job); n = len(posts()); assert n >= 4; ronin([mind('deepseek-x')], job); assert len(posts()) == 2, len(posts())
+def _(): ronin([mind('reasons', id='x') | {'model': 'reasons'}], job); n = len(posts()); assert n >= 4; ronin([mind('deepseek-x')], job); b = posts(); assert len(b) == 2, len(b); assert [m for m in b[1]['messages'] if m.get('tool_calls')][0]['reasoning_content'].startswith('I should list')
 @test("Gemini's signature goes back")
 def _(): has(ronin([mind('gemini')], job), found); assert [m for m in posts()[1]['messages'] if m.get('tool_calls')][0]['tool_calls'][0]['extra_content']['google']['thought_signature'] == 'SIG123'
 for k in ('dsml', 'hermes', 'qwen', 'glm'):
