@@ -309,7 +309,7 @@ import SwiftUI
 
     // MARK: quick commands: instant, and they work with no brain at all
     private func quick(_ raw: String) async -> String? {
-        let t = Words.tidy(raw).replacing(regex: "^(?:(?:hey|hi|ok|okay|so|um|uh|well|now|alright|all right|like|hmm|yeah|then|ronin|just|please|can you|could you|will you|would you|i want you to|go ahead and)[,.]* +)+", with: "").replacing(regex: "[.!?]+$", with: "").replacing(regex: "(?:,? (?:please|for me|right now|now))+$", with: "").trimmed
+        let t = Words.tidy(raw).replacing(regex: "^(?:(?:hey|hi|ok|okay|so|um|uh|well|now|alright|all right|like|hmm|yeah|then|ron[iae]n|ronnie|just|please|can you|could you|will you|would you|i want you to|go ahead and)[,.]* +)+", with: "").replacing(regex: "[.!?]+$", with: "").replacing(regex: "(?:,? (?:please|for me|right now|now))+$", with: "").trimmed
         // "open Hum and set the volume to 30": every part must be a quick command, otherwise the brain takes all of it.
         var parts = t.replacing(regex: ",? (?:and then|then|and) ", with: "\u{1}").split(separator: "\u{1}").map(String.init)
         // "open WhatsApp and Notes": the second name is an app too.

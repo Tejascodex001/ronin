@@ -85,6 +85,14 @@ def _():
         a, o = play('All three are done.', how, **fast); has(a, 'All three are done.', "couldn't double-check"); assert a.count('All three') == 1, a
         a, o = play('All three are done.', ['run_command', {'command': 'echo again'}], how, **fast); has(a, 'All three are done.'); assert 'please check it' in a or "couldn't double-check" in a, a
         a, o = play(how, **fast); hasnt(a, 'double-check')
+@test('thinking without end is cut short, and many steps for a short request get a word')
+def _():
+    t = time.time(); a, o = play('THINK', env={'RONIN_HASTE': '.04'}); has(a, 'Decided.'); assert time.time() - t < 12, o
+    # Once is enough: the rest of that answer goes without.
+    a, o = play(['THINK', ['list_folder', {'path': box}]], 'Seen.', env={'RONIN_HASTE': '.04'}); has(a, 'Seen.'); e = [p.get('reasoning_effort') for p in posts() if p.get('stream')]; assert e == ['low'] * 4 + ['none'] * 3, e
+    # Counted in words, so the pretend orders are written without spaces.
+    o = ronin([mind('script')], 'SCRIPT ' + json.dumps([['run_command', {'command': f'date;pwd;:{i}'}] for i in range(9)] + ['Done.'], separators=(',', ':'))); has(o, 'many steps: told to finish or ask', 'Done.')
+    a, o = play('Short.'); hasnt(o, 'many steps')
 @test('his last look: the real answer is given, not the OK')
 def _():
     a, o = play('It is 42.', 'OK'); assert a == 'It is 42.', o; a, o = play('It is 42.', ['run_command', {'command': 'echo 42'}], 'OK'); assert a == 'It is 42.', o; assert o.count('Checking that') == 1, o

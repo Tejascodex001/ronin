@@ -72,6 +72,12 @@ class H(BaseHTTPRequestHandler):
             return s.text('Sure, I am ready!') if k == 'lazy' else s.call('ready', {})
         if k == 'script':   # the question itself says what to answer, turn by turn: words, or a tool with its arguments
             l = json.JSONDecoder().raw_decode(str(ms[u]['content']).split('SCRIPT ')[1])[0]; x = l[min(len(l) - 1, sum(m['role'] == 'assistant' for m in ms[u:]))]
+            if x == 'THINK' or isinstance(x, list) and x[0] == 'THINK':   # thinks for a long time, unless asked not to think
+                if b.get('reasoning_effort') == 'none': return s.text('Decided.') if x == 'THINK' else s.call(*x[1])
+                try:
+                    for _ in range(300): s.d({'reasoning_content': 'hm '}); time.sleep(.1)
+                except OSError: return
+                return s.text('Too late.')
             if x == 'ERR': s.wfile.write(b'data: {"error": {"message": "boom", "code": 500}}\n\n'); return
             if x == 'DIE': s.close_connection = True; return s.connection.shutdown(2)
             return s.text(x) if isinstance(x, str) else s.call(*x)

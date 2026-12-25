@@ -23,6 +23,12 @@ for s in ('go to settings', 'go to the settings on this repo', 'go to collaborat
 heard = lambda t: ronin('--heard', t).strip().splitlines()[-1]
 for t, w in (('Can I change to Deep Seek?', 'TO DeepSeek'), ('Okay, stop, change the model to DeepSeek.', 'TO DeepSeek'), ('Wait, switch to Claude 2', 'Claude 2'), ('stop the server', 'NOTHING'), ('can i use this photo', 'NOTHING')): check('switch: ' + t, w in heard(t), heard(t))
 check('his own panel is no app to look at', 'your own panel' in ronin('--tool', 'look_at_screen', json.dumps({'app': 'Ronin'}), trial=False))
+check('his name heard wrong', 'Opening' in ask('Ronan, go to my RDR browser') and 'Finding' not in ask('Ronan, go to my RDR browser'), ask('Ronan, go to my RDR browser'))
+# The night: twins are found by what is in them, also big ones; work is counted, not dug up; Gmail is not the Mail app.
+d = tmp + '/twins'; os.makedirs(d + '/in')
+for f, x in (('a.bin', b'A' * 9_000_000), ('in/b.bin', b'A' * 9_000_000), ('c.bin', b'A' * 8_999_999 + b'B'), ('e.txt', b'x'), ('f.txt', b'y'), ('g.txt', b'x'), ('empty', b''), ('empty2', b'')): open(d + '/' + f, 'wb').write(x)
+o = ronin('--cut', '3000', '--tool', 'list_folder', json.dumps({'path': d, 'twice': True})); check('twins in a folder', '2 files are there more than once' in o and 'a.bin | in/b.bin' in o and 'e.txt | g.txt' in o and 'c.bin' not in o and 'empty' not in o, o)
+o = ronin('--cut', '3000', '--tool', 'agents', '{"action": "week"}', trial=False); check('work of the week', 'last seven days' in o, o)
 # "I'm looking" and then the answer: only the answer stays.
 p = subprocess.Popen([sys.executable, here + '/../providers/fake.py', tmp + '/b.log', '47931', '47932']); time.sleep(.6)
 try:
@@ -33,5 +39,11 @@ try:
     check('the brain hears of quick commands', 'done at once, without you' in l and 'open calculator' in l, l[-600:])
     o = ronin('--brain', 'http://127.0.0.1:47931/v1', '--model', 'script', '--yes', '--talk', 'open https://github.com/a/b|end|please SCRIPT ' + json.dumps([['list_folder', {'path': here}], ['open_url', {'url': 'https://github.com/a/b/settings'}], 'there']) + '|end')
     check('the settings of a page he has need no question', 'a/b/settings' in o and 'Open this link?' not in o, o)
+    o = ronin('--brain', 'http://127.0.0.1:47931/v1', '--model', 'script', '--yes', '--talk', 'who wrote to me in my gmail SCRIPT ' + json.dumps([['look_at_screen', {'app': 'Mail'}], 'done']) + '|end', trial=False); l = open(tmp + '/b.log').read()
+    check('Gmail is not the Mail app', 'The user means Gmail' in l and 'Opening Mail' not in o, o)
+    # "Don't open any" holds for the next questions too; "I don't know" rules out nothing.
+    def told(*say): open(tmp + '/b.log', 'w').close(); ronin('--brain', 'http://127.0.0.1:47931/v1', '--model', 'script', '--yes', '--talk', '|end|'.join(x + ' SCRIPT ["ok"]' for x in say) + '|end'); return open(tmp + '/b.log').read()
+    l = told('dont open any, just look at the list', 'anything urgent in there'); check('a "don\'t" holds for the next question', 'earlier in this talk the user said' in l and 'dont open any' in l.split('earlier in this talk')[-1][:80], l[-500:])
+    l = told("I don't know, look at the list", 'no I dont want google', 'anything urgent in there'); check('"I don\'t know" rules out nothing', 'earlier in this talk' not in l, l[-500:])
 finally: p.kill(); shutil.rmtree(tmp, ignore_errors=True)
 print(f'{n - bad} of {n} good'); sys.exit(bad > 0)

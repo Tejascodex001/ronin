@@ -196,7 +196,7 @@ enum Trail {
     static let file = Config.dir.appending(path: "activity.log"); nonisolated(unsafe) static var off = false
     private static let q = DispatchQueue(label: "ronin.trail"), plain: Set<String> = ["app", "window", "number", "x", "y", "double", "right", "front", "keys", "direction", "amount", "name", "path", "from", "query", "searches", "command", "percent", "change", "action", "project", "question", "picture", "show", "replace", "url", "folder", "files", "words", "port", "size", "seconds", "lines", "add", "all"]
     static func add(_ s: String) {
-        let now = Date(); if off { return }
+        let now = Date(); if off { if ProcessInfo.processInfo.environment["RONIN_TRAIL"] != nil { print("  log:", s.trimmed) }; return }
         q.async {
             let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"; let l = Data("\(f.string(from: now)) \(s.replacingOccurrences(of: "\n", with: " ").replacing(regex: "((?:pass(?:word|wd)?|token|secret|key)\\S*\\s*[=:]\\s*)\\S+", with: "$1…").prefix(400))\n".utf8), m = FileManager.default
             if !m.fileExists(atPath: file.path) { try? m.createDirectory(at: Config.dir, withIntermediateDirectories: true); m.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) }

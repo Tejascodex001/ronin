@@ -15,6 +15,15 @@ import Foundation
     var outside = "", okayed: Set<String> = []
     /// Outside has compared the act that is being done now with the user's words, so the rougher rule in `confirm` isn't needed.
     var weighed = false
+    /// What the user ruled out in this talk: "don't open any". It holds for the questions after it too.
+    private var ruled: [String] = []
+    static func rule(_ t: String) -> String? {
+        t.split(whereSeparator: { ".!?;\n".contains($0) }).map { String($0).trimmed }.last { $0.lowercased().groups("(?:^|[,:] ?|\\b(?:and|but|so|just|please|okay|ok|no) )(?:don.?t|do not|never) (?:you )?(?:ever )?(?!want|know|think|mind|care|like|need|have|see|understand|remember|worry|get it|believe|hear)[a-z]{2,}") != nil }.map { String($0.prefix(200)) }
+    }
+    private func rules(_ now: String) -> String {
+        let old = ruled; if let r = Brain.rule(Brain.own(now)) { ruled = (ruled.filter { $0 != r } + [r]).suffix(3) }; guard !old.isEmpty else { return "" }
+        return "\n(The app: earlier in this talk the user said " + old.map { "\"\($0)\"" }.joined(separator: " and ") + ". That still holds for this one, unless they say otherwise now. If it can't be done that way, ask first.)"
+    }
     func hear(_ t: String) { asked = Brain.own(t); said += " " + t.lowercased(); wish += " " + asked }
     unowned let ronin: Ronin
     /// Programs that are signed in already. Only the one that answers is kept running.
@@ -63,7 +72,7 @@ import Foundation
         let l = meanwhile.filter { Date().timeIntervalSince($0.at) < 600 }; meanwhile = []; guard !l.isEmpty else { return "" }; for x in l { said += " " + x.said.lowercased() }
         return "\n(The app: since your last answer these were done at once, without you. " + l.map { "The user said \"\($0.said)\" and was told \"\($0.did)\"" }.joined(separator: "; ") + ". Words like \"it\" may mean that.)"
     }
-    func forget() { meanwhile = []; warming?.cancel(); warming = nil; chosen = nil; before = nil; coder = nil; mine = false; quitLogins(); Servers.stop(); Tester.shared.close(); Phone.shared.rest(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    func forget() { meanwhile = []; ruled = []; warming?.cancel(); warming = nil; chosen = nil; before = nil; coder = nil; mine = false; quitLogins(); Servers.stop(); Tester.shared.close(); Phone.shared.rest(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
@@ -96,13 +105,13 @@ import Foundation
     /// Answers `text`, calling `chunk` with words as they arrive.
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
         if last != .distantPast, Date().timeIntervalSince(last) > 600 { let l = meanwhile; forget(); meanwhile = l }
-        last = Date(); hear(text); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
+        last = Date(); hear(text); acted = false; deep = false; adrift = false; turned = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = "", missed: String?; let out: (String) -> Void = { c in
             // The one you picked is not there: you hear that first, and never get another one without a word.
             if !c.trimmed.isEmpty, !spoke { spoke = true; if let m = missed { chunk("I can't reach \(m) right now, so \(self.mind?.name ?? "another brain") answers this one.\n\n") } }
             full += c; chunk(c)
         }
-        let news = catchUp()
+        let news = catchUp() + rules(text)
         var all = cfg.minds.filter(\.on), why: [String] = [], text = text, i = -1; mind = nil; next = nil; handed = false; let plain = text
         let pick = once ?? chosen; if let f = pick { all = [f] + all.filter { !Switch.same($0, f) } }; once = nil
         while i + 1 < all.count {
@@ -282,6 +291,11 @@ import Foundation
                 if n >= 6 { stuck = true } else if n >= 3 { r += "\n(The app: you have now done exactly this \(n) times with the same result. Do something different.)" }
                 now.append(["role": "tool", "tool_call_id": c.id, "content": r]); if next != nil { throw Switch.Handed() }
             }
+            // A short request that takes many steps and has changed nothing yet is often a word heard wrong, or a search for something that isn't there.
+            if !deep, !mine, !did.contains(where: { $0.name == "coding_brain" }), turn == 8 || turn == 16, text.split(separator: " ").count <= 25, !did.contains(where: Check.changed), let l = now.last, l["role"] as? String == "tool" {
+                now[now.count - 1]["content"] = (l["content"] as? String ?? "") + "\n(The app: \(turn) steps for a short request, and the user is waiting. If a word may have been heard wrong, take the likeliest meaning. Finish now with what you know, or ask the user one short question. Go on only if you are nearly there.)"
+                if ronin.headless { print("  many steps: told to finish or ask") }
+            }
             // Pictures are for this answer only: the next message leaves them out again.
             if let p = picture, sees { now.append(["role": "user", "content": [["type": "text", "text": "The picture you asked for:"], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + p.base64EncodedString()]]] as [[String: Any]]]); Brain.dropPictures(&now, keep: 12) }; picture = nil
         }
@@ -339,10 +353,15 @@ import Foundation
         for i in old.dropLast(keep) { talk[i]["content"] = String((talk[i]["content"] as? String ?? "").prefix(200)) + "\n[The rest of this old list is left out. Look again if you need it.]" }
     }
 
+    /// He lost himself in thought once in this answer. The rest of it is done without, or every step would cost the same wait again.
+    private var adrift = false
+    /// He was told once in this answer that a page is read, not scrolled through.
+    var turned = false
     /// One round: the whole talk goes out, words and tool calls come back.
     private func stream(_ m: Mind, _ talk: [[String: Any]], tools: Bool, chunk: (String) -> Void) async throws -> Wire.Reply {
         let t0 = Date(); var t1: Date?; defer { if ronin.headless { print(String(format: "  brain: %.1f s to first word, %.1f s in all", (t1 ?? Date()).timeIntervalSince(t0), Date().timeIntervalSince(t0))) } }
-        let a = try await Wire.say(m, system: system(clock: false), talk: talk, tools: Tools.all, use: tools, effort: deep ? "medium" : Brain.think, patience: acted || alone ? 8 : picked ? 2 : 0, dump: { self.dump($0, talk.count) }, stumbled: { [ronin] in ronin.step("The line to \(m.name) is bad, trying again", quiet: true) }) { if t1 == nil { t1 = Date() }; chunk($0) }
+        let a = try await Wire.say(m, system: system(clock: false), talk: talk, tools: Tools.all, use: tools, effort: deep ? "medium" : adrift ? "none" : Brain.think, patience: acted || alone ? 8 : picked ? 2 : 0, ponder: deep || mine ? 120 : adrift ? 0 : 20, dump: { self.dump($0, talk.count) }, stumbled: { [ronin] in ronin.step("The line to \(m.name) is bad, trying again", quiet: true) }) { if t1 == nil { t1 = Date() }; chunk($0) }
+        if a.lost { adrift = true }
         // One line for each step, so it can be seen later where the time went: in the queue, in thinking or in writing.
         if m.kind != .anthropic { Trail.add(String(format: "  %@: %.1f s, first %.1f s of it waiting, %d letters, %d of them thoughts", m.name, Date().timeIntervalSince(t0), a.wait, a.letters, a.why.count)) }; return a
     }

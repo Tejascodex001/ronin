@@ -35,9 +35,10 @@ enum Agents {
         b.ronin.step(doing == "reply" ? "Looking up who gets that" : doing == "read" ? "Reading what that one did" : "Looking at your agents"); b.sawPrivate = true; b.sawOutside = true
         switch doing {
         case "list", "": return await list(which)
+        case "week": return T3.week()
         case "read": return which.isEmpty ? await handed() : await read(which)
         case "reply": return await reply(which, a.body("text"), b)
-        default: return "The action is list, read or reply."
+        default: return "The action is list, week, read or reply."
         }
     }
 

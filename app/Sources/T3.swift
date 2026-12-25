@@ -52,6 +52,18 @@ enum T3 {
         while sqlite3_step(q) == SQLITE_ROW { out.append(Project(id: s(0), title: s(1), path: s(2))) }
         return out
     }
+    /// How much work each project had in the last seven days, the most first. Helpers that agents started are not counted.
+    static func week() -> String {
+        var db: OpaquePointer?, q: OpaquePointer?, out: [String] = []
+        guard sqlite3_open_v2(data + "statev2.sqlite", &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { sqlite3_close(db); return "I could not read the list of work from T3 Code." }
+        defer { sqlite3_finalize(q); sqlite3_close(db) }; sqlite3_busy_timeout(db, 2000)
+        let sql = "select coalesce(p.title,'No project'),count(*),count(distinct t.thread_id),max(r.requested_at) from orchestration_v2_projection_runs r join orchestration_v2_projection_threads t on t.thread_id=r.thread_id left join projection_projects p on p.project_id=t.project_id where r.requested_at>=? and t.deleted_at is null and case when json_valid(t.payload_json) then json_extract(t.payload_json,'$.lineage.parentThreadId') end is null group by t.project_id order by 2 desc"
+        guard sqlite3_prepare_v2(db, sql, -1, &q, nil) == SQLITE_OK else { return "This version of T3 Code keeps its list in another way, so I can't count the work." }
+        let from = (Date() - 7 * 86_400).formatted(.iso8601); sqlite3_bind_text(q, 1, from, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        func s(_ i: Int32) -> String { sqlite3_column_text(q, i).map { String(cString: $0) } ?? "" }
+        while sqlite3_step(q) == SQLITE_ROW { out.append("\(s(0)): \(s(1)) requests in \(s(2)) thread\(s(2) == "1" ? "" : "s"), the last on \(s(3).prefix(10))") }
+        return out.isEmpty ? "No work in T3 Code in the last seven days." : "Work in T3 Code in the last seven days, the most first. This is the whole count, so answer from it:\n" + out.prefix(15).joined(separator: "\n")
+    }
     /// Open threads, newest first, then the last few that were settled. Helper threads that agents started are left out.
     static func threads(_ p: Project) async throws -> [Thread] {
         let r = await run(cli, ["thread", "list", "--project", p.id, "--json"], timeout: 20, cap: 8_000_000, clean: true)

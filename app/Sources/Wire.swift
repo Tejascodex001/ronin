@@ -8,7 +8,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
 
 /// The line to a server: asks, listens while the answer comes in, and learns what this server does not like.
 @MainActor enum Wire {
-    struct Reply { var text = "", calls: [Brain.Call] = [], long = false, whole = false, why = "", blocks: [[String: Any]] = [], garbled = false, markup = "", spent = 0, wait = 0.0, letters = 0 }
+    struct Reply { var text = "", calls: [Brain.Call] = [], long = false, whole = false, why = "", blocks: [[String: Any]] = [], garbled = false, lost = false, markup = "", spent = 0, wait = 0.0, letters = 0 }
     enum Trouble: LocalizedError {
         case status(Int, String, Mind), noTools(Mind), noKey(Mind), badAddress(Mind), small(Mind), declined(Mind)
         /// Plain words, and never the server's own text where that could hold a key.
@@ -105,8 +105,8 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
 
     // MARK: listening
     /// Asks and listens. A refusal that says what was wrong is answered by asking again without that; nothing has happened yet at that point.
-    static func say(_ m: Mind, system: String, talk: [[String: Any]], tools: [Tool], use: Bool, words: Int = 16_000, effort: String, patience: Int = 0, key: String? = nil, dump: ((Data) -> Void)? = nil, stumbled: (() -> Void)? = nil, _ chunk: (String) -> Void) async throws -> Reply {
-        var q = Quirks.of(m), tries = 0, waits = 0
+    static func say(_ m: Mind, system: String, talk: [[String: Any]], tools: [Tool], use: Bool, words: Int = 16_000, effort: String, patience: Int = 0, ponder: Double = 0, key: String? = nil, dump: ((Data) -> Void)? = nil, stumbled: (() -> Void)? = nil, _ chunk: (String) -> Void) async throws -> Reply {
+        var q = Quirks.of(m), tries = 0, waits = 0, effort = effort, ponder = ponder, lost = false
         // In the middle of a job, or when there is no other brain, nobody else can take over from here, and an hour of work may hang on it. So a line that breaks, or a server that stumbles or starts again, gets about three minutes.
         // Not when part of the answer was already shown: it would come twice.
         var shown = false; let chunk: (String) -> Void = { shown = true; chunk($0) }
@@ -115,7 +115,9 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
         }
         while true {
             let r = try ask(m, q, system: system, talk: talk, tools: tools, use: use, words: words, effort: effort, stream: true, key: key); if let b = r.httpBody { dump?(b) }
-            do { let a = try await listen(r, m, tools, use, chunk); if tries > 0 { q.why = q.why ?? Quirks.of(m).why; Quirks.set(q, m) }; return a }
+            do { var a = try await listen(r, m, tools, use, q.effort == "omit" ? 0 : ponder * haste, chunk); if tries > 0 { q.why = q.why ?? Quirks.of(m).why; Quirks.set(q, m) }; a.lost = lost; return a }
+            // It only thinks and thinks: asked again without thinking, it acts. Nothing was said or done yet.
+            catch is Lost { Trail.add("  \(m.name) thought for \(Int(ponder)) s without a word, asked again without thinking"); effort = "none"; ponder = 0; lost = true }
             catch let e as URLError where e.code != .cancelled { try Task.checkCancellation(); guard try await hold("line \(e.code.rawValue)", most: e.code == .timedOut ? 2 : 8) else { throw e } }
             catch Trouble.status(let c, let t, _) where [400, 404, 413, 422].contains(c) {
                 let l = t.lowercased()
@@ -131,7 +133,8 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
             }
         }
     }
-    private static func listen(_ r: URLRequest, _ m: Mind, _ tools: [Tool], _ use: Bool, _ chunk: (String) -> Void) async throws -> Reply {
+    private struct Lost: Error {}
+    private static func listen(_ r: URLRequest, _ m: Mind, _ tools: [Tool], _ use: Bool, _ ponder: Double, _ chunk: (String) -> Void) async throws -> Reply {
         let sent = r.value(forHTTPHeaderField: "x-api-key") ?? r.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "")
         let (bytes, h) = try await URLSession.shared.bytes(for: r, delegate: NoDetour.one)
         if let h = h as? HTTPURLResponse, h.statusCode != 200 {
@@ -139,7 +142,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
             if let j = (try? JSONSerialization.jsonObject(with: Data(t.utf8))) { t = said(j) ?? t }
             throw Trouble.status(h.statusCode, (h.value(forHTTPHeaderField: "retry-after").flatMap(Int.init).map { "[wait \($0)] " } ?? "") + Keys.scrub(t, sent), m)
         }
-        let t0 = Date(); var a = Reply(), calls: [Int: Brain.Call] = [:], sieve = Sieve(), blocks: [Int: [String: Any]] = [:]
+        let t0 = Date(); var since: Date?, a = Reply(), calls: [Int: Brain.Call] = [:], sieve = Sieve(), blocks: [Int: [String: Any]] = [:]
         func words(_ s: String) { let w = sieve.add(s); if !w.isEmpty { a.text += w; chunk(w) } }
         do { for try await line in bytes.lines {
             guard line.hasPrefix("data:") else { continue }
@@ -151,7 +154,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
             if m.kind == .anthropic { let w = try piece(j, &a, &blocks, m); if !w.isEmpty { words(w) }; continue }
             guard let one = (j["choices"] as? [[String: Any]])?.first else { continue }
             if let f = one["finish_reason"] as? String { a.whole = true; if f == "length" { a.long = true } }; guard let delta = one["delta"] as? [String: Any] else { continue }
-            if let w = delta["reasoning_content"] as? String ?? delta["reasoning"] as? String { a.why += w }
+            if let w = delta["reasoning_content"] as? String ?? delta["reasoning"] as? String { a.why += w; if since == nil, !w.isEmpty { since = Date() }; if ponder > 0, a.text.isEmpty, calls.isEmpty, let s = since, Date().timeIntervalSince(s) > ponder { throw Lost() } }
             if let c = delta["content"] as? String, !c.isEmpty { words(c) }
             for t in delta["tool_calls"] as? [[String: Any]] ?? [] {
                 let i = t["index"] as? Int ?? calls.count; var c = calls[i] ?? Brain.Call()

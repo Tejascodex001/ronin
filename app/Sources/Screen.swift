@@ -318,8 +318,11 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             + (s.cut ? "\n(The list is cut here: this window holds more. For something that is not in it, use look_at_screen with find.)" : "")
     }
 
+    static let pageHint = "(This is the user's browser. To know what the page says, call browser_page: it gives all of it with its links at once, also what is out of sight. Use this list only to click and type.)"
     static func look(_ b: Brain, app: String, window: String, picture: Bool, find sought: String = "") async -> String {
         if let no = trusted(b) { return no }; var a: NSRunningApplication?
+        // "Gmail" is a page in the browser. Apple's Mail is another thing, and is not opened for it.
+        if ["mail", "gmail"].contains(Mac.key(app)), b.said.groups("\\bg ?mail\\b") != nil, b.asked.lowercased().groups("(?<!g )\\bmail app\\b|apple mail|\\b(?:open|to) (?:the |my )?mail$") == nil { return "The user means Gmail, which is a web page in their browser, not the Mail app. go_to_tab with \"mail.google.com\", or open_url if there is no such tab, then browser_page to read the list." }
         if app.isEmpty {
             a = NSWorkspace.shared.frontmostApplication; if a?.bundleIdentifier == "com.apple.loginwindow" { return "The Mac is locked, so I can't use the screen." }
             if a == nil || a?.bundleIdentifier == Bundle.main.bundleIdentifier || refuses(a?.bundleIdentifier ?? "", a.map(called) ?? "") { return "The app in front is not one I look at. Name one of the others.\n" + (await list(b)) }
@@ -342,6 +345,8 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             let h = await off { hunt(s, sought) }; seen!.items += h.items
             return "App: \(s.app)\nWindow: \"\(s.title)\"\n" + (h.lines.isEmpty ? "Nothing with \"\(sought)\" in \(h.full ? "what this window has loaded" : "the part I could read in time"). Some apps load more only while you scroll or search: use the app's own search box, or cmd+f." : "Found, also outside what shows now:\n" + h.lines.joined(separator: "\n") + (h.full ? "" : "\n(There may be more: I stopped looking here.)"))
         }
+        // A web page is read whole in one go; scrolling through it here takes minutes.
+        if let m = Mac.browser(mine: true), s.id == m { t = pageHint + "\n" + t }
         // Slack, Obsidian and the like name nothing while they are out of sight: then the picture is all there is.
         let thin = s.win != nil && s.items.filter { !["AXMenuBarItem", "AXMenuItem"].contains($0.role) && !$0.sub.hasSuffix("Button") }.count < 3
         if picture || thin && CGPreflightScreenCaptureAccess() { if let p = await shot() { if b.sees { b.picture = p.0 }; let w = await words(p.3); if !w.isEmpty { t += "\nWords found in the picture, which click takes by number too:\n" + w }; if b.aims { t += "\nThe picture of this window is \(p.1) by \(p.2). click also takes x and y in that picture." } }
@@ -778,6 +783,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
 
     static func scroll(_ b: Brain, _ way: String, _ amount: Int, number: Int?, front: Bool) async -> String {
         if let n = await ready(b) { return n }; guard let s = seen else { return moved }; let d = way.lowercased(); guard ["up", "down", "left", "right"].contains(d) else { return "Scroll up, down, left or right." }
+        if !b.turned, let m = Mac.browser(mine: true), s.id == m { b.turned = true; return "Not scrolled yet. " + pageHint + " If you must scroll all the same, call scroll again." }
         let side = ["left", "right"].contains(d), back = ["up", "left"].contains(d), px = Double(max(1, min(20, amount)) * 100); var pane = s.pane, area = s.area.isEmpty ? s.frame : s.area
         if let number, number > 0, number <= s.items.count { area = s.items[number - 1].frame; var x: AXUIElement? = s.items[number - 1].el; for _ in 0..<40 { guard let y = x else { break }; if get(y, "AXRole") as? String == "AXScrollArea" { pane = y; break }; x = el(get(y, "AXParent")) } }
         let p = CGPoint(x: area.midX, y: area.midY); b.ronin.step("Scrolling \(d)", quiet: true); watch(b.ronin)
