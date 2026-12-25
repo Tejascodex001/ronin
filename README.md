@@ -71,6 +71,7 @@ What you ask, and what is in the windows and files he works with, goes to the br
 | `Ear.swift`, `Voice.swift` | Hearing and speaking |
 | `Web.swift`, `Research.swift`, `Report.swift` | Search, reading pages, research reports |
 | `T3.swift` | Handing coding jobs to T3 Code |
+| `Agents.swift` | What all your agents and terminals are doing, what went wrong in one, answering one. Tests: `app/bench/agents/run.py app/build-01` |
 | `Knowhow.swift` | What worked in earlier jobs, and how-tos you teach him |
 | `Connect.swift`, `ConnectWire.swift`, `ConnectSign.swift`, `ConnectView.swift` | Services you connect, such as Notion or Gmail (MCP): the two tools for the brain, the talk with a service, signing in, the page in Settings. Tests: `app/bench/connect/run.py app/build-01` |
 
