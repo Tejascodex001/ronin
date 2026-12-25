@@ -2,10 +2,29 @@
 
 A small helper for the Mac. Press **Control+Option+Space**, say or type what you want, and he does it: opens apps and pages, searches and reads the web, sorts files, fills in forms, changes settings, and clicks and types in any open app while you keep working in yours.
 
-- **Brain:** DeepSeek on your own server first, Claude as the backup. Pick which one in Settings.
+- **Brain:** the AI you pick: a login you already have, a key from an AI company, or a model on your own computer. Add more as backups.
 - **Coding jobs** go to T3 Code. He asks which project, and whether to use an old thread or a new one.
 - **Stop him:** Esc twice from any app, or say "stop".
 - **Safety:** passwords, terminals and privacy settings are off limits or always ask first. Commands run inside a macOS sandbox, and deleting means moving to the Trash.
+
+## Pick your brain
+
+Open Settings, Brain, and click "Add a brain…". The first one in the list answers. If it can't be reached, the next one takes over, but only when nothing was done yet.
+
+| What you have | What to do |
+| --- | --- |
+| Claude login | Install [Claude Code](https://code.claude.com) and sign in there once. For your own use only: Anthropic [doesn't allow](https://code.claude.com/docs/en/legal-and-compliance) an app to pass a Claude login on to other people. |
+| ChatGPT login | Install [Codex](https://developers.openai.com/codex) and sign in there once. It counts towards the limits of your plan. |
+| Gemini | Get a key from [Google AI Studio](https://aistudio.google.com/apikey). It has a free level, where Google may use what you send. |
+| A key from OpenAI, Anthropic, OpenRouter, DeepSeek, Mistral, xAI, Groq or Together | Choose the company and paste the key. |
+| Ollama, LM Studio, llama.cpp, vLLM | Start it and click "Look for models near me". It looks on this Mac and on your own computers in Tailscale. |
+| Any other server that speaks the OpenAI way | Type its address. |
+
+- **The model must be able to use tools.** "Check" tries that out. Small local models often can't, or do it badly. In Ollama, set the context length to 32,000 or more.
+- **Gemini and Antigravity logins are not offered.** Google's terms [don't allow](https://geminicli.com/docs/resources/tos-privacy) other apps to use the Gemini CLI login, and [Antigravity's terms](https://antigravity.google/terms) don't allow it as the engine of another app's agent.
+- **Only Ronin's own tools.** With a Claude or ChatGPT login the program's own tools for files and commands are off, so all of Ronin's safety rules stay the same. A Codex that is too old for that is refused.
+- **Keys** are kept in the macOS Keychain, and only sent over https, or to your own Mac, home network or Tailscale. After an update of Ronin, macOS asks once for each key whether he may still use it. Click "Allow".
+- **Ask me before he acts** can be set for each brain.
 
 ## Build
 
@@ -14,7 +33,7 @@ Needs macOS 26 on Apple silicon and Xcode's command line tools.
 1. Put the big files, which are not in this repo, into `app/vendor`:
    - `lib/`: `libsherpa-onnx-c-api.dylib` and `libonnxruntime.1.dylib` from [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
    - `voice/`: the Supertonic 3 voice files for sherpa-onnx (from its `tts-models` releases)
-2. Put the address of the DeepSeek server in `app/brain.local`, one line, such as `http://my-server:8888/v1`.
+2. If you have your own DeepSeek server, put its address in `app/brain.local`, one line, such as `http://my-server:8888/v1`. Without that file, Ronin starts with no brain and you pick one in Settings.
 3. Run `app/build.sh build-01`. `FAST=1 app/build.sh build-01` is quicker, for testing.
 
 `app/sign.sh` signs with a key that lives only in the keychain of the Mac it was made on. It keeps the app's permissions after an update. On another Mac, replace it with your own signing.
@@ -24,12 +43,17 @@ Needs macOS 26 on Apple silicon and Xcode's command line tools.
 | File | What it does |
 | --- | --- |
 | `Ronin.swift` | The panel's logic, instant commands, questions to you |
-| `Brain.swift`, `Claude.swift` | Talking to DeepSeek and Claude |
+| `Brain.swift` | A job from question to answer, and who takes over |
+| `Providers.swift`, `BrainPage.swift` | The list of brains, and its page in Settings |
+| `Wire.swift`, `Claude.swift`, `Codex.swift` | Talking to servers, Claude Code and Codex |
+| `Repair.swift`, `Keychain.swift` | Mending tool calls, keeping keys |
 | `Tools.swift` | Everything he can do |
 | `Screen.swift`, `Windows.swift` | Seeing and using apps, also in the background |
 | `Guard.swift` | What commands may do |
 | `Ear.swift`, `Voice.swift` | Hearing and speaking |
 | `Web.swift`, `Research.swift`, `Report.swift` | Search, reading pages, research reports |
 | `T3.swift` | Handing coding jobs to T3 Code |
+
+`app/bench/providers/run.py app/build-01` tests the brains against a pretend server. It needs no key or login.
 
 `web/` and the `.mjs` files are early tries at a 3D face, no longer used.
