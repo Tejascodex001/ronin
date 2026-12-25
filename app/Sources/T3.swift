@@ -8,7 +8,7 @@ enum T3 {
     struct Thread: Sendable { var id: String, title: String, status: String, account: String, model: String, waiting: Bool, settled: Bool, when: Date }
     struct Trouble: LocalizedError { let text: String; var errorDescription: String? { text } }
     nonisolated(unsafe) static var cli = NSHomeDirectory() + "/.local/bin/t3"   // the test mode puts a stand-in here
-    private static let data = NSHomeDirectory() + "/.t3/userdata/"
+    private static let data = Agents.home + "/.t3/userdata/"
 
     /// The Claudes set up in T3 Code. The first one has no name of its own there.
     static func accounts() -> [Account] { accounts("claudeAgent", "Claude 1") }
@@ -75,30 +75,12 @@ enum T3 {
         guard done.code == 0 else { return problem(done) + (done.timedOut ? " It may still have arrived, so check T3 Code before sending again." : "") }
         if let id = old?.id ?? (((try? JSONSerialization.jsonObject(with: Data(done.out.utf8))) as? [String: Any])?["threadId"] as? String) { remember(id, p.title) }
         r.found([Hit(title: "Open \(p.title) in T3 Code", target: "t3app:" + p.path, note: old?.title ?? "New thread")])
-        return "Sent to \(old.map { "the thread \"\($0.title)\"" } ?? "a new thread") in \(p.title). The work has only started. code_status shows how it is going, when the user asks."
+        return "Sent to \(old.map { "the thread \"\($0.title)\"" } ?? "a new thread") in \(p.title). The work has only started. agents shows how it is going, when the user asks."
     }
 
-    // MARK: how it is going
-    private static var note: URL { Config.memory.deletingLastPathComponent().appending(path: "t3-jobs.json") }
-    private static func jobs() -> [[String]] { (try? JSONDecoder().decode([[String]].self, from: Data(contentsOf: note))) ?? [] }
+    // MARK: what Ronin handed over
+    private static var note: URL { Agents.notes.appending(path: "t3-jobs.json") }
+    static func jobs() -> [[String]] { (try? JSONDecoder().decode([[String]].self, from: Data(contentsOf: note))) ?? [] }
     /// The last ten threads Ronin sent work to, newest first.
-    private static func remember(_ id: String, _ project: String) { try? JSONEncoder().encode(Array(([[id, project]] + jobs().filter { $0.first != id }).prefix(10))).write(to: note, options: .atomic) }
-    @MainActor static func status(_ project: String, _ b: Brain) async -> String {
-        b.ronin.step("Looking at T3 Code"); var ids = jobs().filter { $0.count == 2 }.prefix(3).map { ($0[0], $0[1]) }
-        let g = Mac.key(project)
-        if !g.isEmpty {
-            guard let p = projects().first(where: { Mac.key($0.title) == g }) ?? projects().first(where: { Mac.key($0.title).contains(g) || Mac.key(($0.path as NSString).lastPathComponent).contains(g) }) else { return "There is no project called \(project) in T3 Code." }
-            do { ids = try await threads(p).prefix(1).map { ($0.id, p.title) } } catch { return error.localizedDescription }
-        }
-        guard !ids.isEmpty else { return g.isEmpty ? "You have not handed over any coding work yet. Give a project name to look at its newest thread." : "That project has no threads." }
-        b.sawPrivate = true; var out: [String] = []
-        for (id, name) in ids {
-            let r = await run(cli, ["thread", "show", "--json", "--messages", "6", id], timeout: 20, cap: 4_000_000, clean: true)
-            guard r.code == 0, let j = (try? JSONSerialization.jsonObject(with: Data(r.out.utf8))) as? [String: Any], let t = j["thread"] as? [String: Any] else { out.append("\(name): \(problem(r))"); continue }
-            let s = t["status"] as? String ?? "", asks = (t["pendingRequestCount"] as? Int ?? 0) > 0
-            let last = (j["messages"] as? [[String: Any]])?.last { $0["role"] as? String == "assistant" }?["text"] as? String ?? ""
-            out.append("\(name), thread \"\(t["title"] as? String ?? "Untitled")\": " + (asks ? "waiting for the user's answer in T3 Code" : s == "running" ? "still working" : s == "completed" ? "finished its last turn" : s) + "." + (last.trimmed.isEmpty ? "" : "\nIt said last: " + last.trimmed.suffix(1500)))
-        }
-        return out.joined(separator: "\n\n")
-    }
+    static func remember(_ id: String, _ project: String) { try? JSONEncoder().encode(Array(([[id, project]] + jobs().filter { $0.first != id }).prefix(10))).write(to: note, options: .atomic) }
 }
