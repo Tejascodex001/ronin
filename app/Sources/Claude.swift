@@ -32,7 +32,7 @@ import Foundation
         // The answer before this one was cut off: Claude needs a moment to put it down.
         let since = Date(); while winding, pid != nil, Date().timeIntervalSince(since) < 4 { try await Task.sleep(for: .milliseconds(15)) }
         try Task.checkCancellation()
-        let k = account.id + "|" + model, fresh = k != key || pid == nil || winding; if fresh { quit(); try start(account, model, system); key = k }
+        let k = account.id + "|" + model + "|" + Connect.mark, fresh = k != key || pid == nil || winding; if fresh { quit(); try start(account, model, system); key = k }
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         let t = Turn(brain, "[Now: \(f.string(from: Date()))]\n" + (fresh && !earlier.isEmpty ? "[Earlier in this conversation]\n\(earlier)\n[New message]\n" : "") + text)
         turn = t; heard = Date()

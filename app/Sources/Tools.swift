@@ -1,7 +1,7 @@
 import AppKit
 import EventKit
 
-/// Everything the brain (DeepSeek or Claude) can call. To add a tool, add one entry to `Tools.all`: its name, what it does, what it needs, and the code.
+/// Everything the brain (DeepSeek or Claude) can call. To add a tool, add one entry to `Tools.own`: its name, what it does, what it needs, and the code.
 @MainActor struct Tool {
     struct Need { var name: String, type: String, about: String, optional = false, blank = false, items: [Need] = [] }
     var name: String, about: String, needs: [Need], run: (Args, Brain) async -> String
@@ -59,7 +59,9 @@ struct Args {
     /// How much of a tool's answer the brain gets to see.
     static func room(_ name: String) -> Int { ["gather": 30_000, "read_file": 24_000, "search_files": 22_000, "run_command": 14_000][name] ?? 12_000 }
 
-    static let all: [Tool] = [
+    /// His own tools, and two more when the user connected a service.
+    static var all: [Tool] { own + Connect.tools }
+    static let own: [Tool] = [
         // MARK: apps
         Tool("open_app", "Open an app on the Mac, or bring it to the front.", [need("name", "App name"), need("show", "false when it is only a step in a job you do yourself: then it opens behind the user's window. Leave out when the user wants to see it", "boolean", optional: true)]) { a, b in
             b.ronin.step("Opening \(a.text("name"))"); return a.hides ? await Screen.behind { await Mac.openApp(a.text("name"), show: false) } : await Mac.openApp(a.text("name")) },
