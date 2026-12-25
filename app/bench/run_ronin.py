@@ -8,7 +8,7 @@ from threading import Lock
 HERE = Path(__file__).resolve().parent
 WORK = Path.home() / "Documents/Ronin Bench"
 # These are jobs about files. Lines like these mean Ronin turned to an app or the screen, so the job is stopped.
-STRAYED = re.compile(r"^  (?:step: Opening .*|silent: .*|(?:open_app|look_at_screen|click|type_text): .*)$", re.M)
+STRAYED = re.compile(r"^  (?:step: Opening .*|silent: (?!Checking that it's all done).*|(?:open_app|look_at_screen|click|type_text): .*)$", re.M)
 
 
 def options():

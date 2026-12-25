@@ -70,7 +70,7 @@ import Foundation
             do {
                 if m.isLogin { try await login(m, text, out); history += [["role": "user", "content": text], ["role": "assistant", "content": full.trimmed]]; trim() }
                 else {
-                    guard try await reachable(m) else { why.append("I can't reach \(m.name) right now."); continue }
+                    guard try await reachable(m, last: i == all.count - 1) else { why.append("I can't reach \(m.name) right now."); continue }
                     sees = m.eyes ?? doors[m]?.eyes ?? Quirks.of(m).eyes ?? false; aims = m.aims; try await work(m, text, out)
                 }
                 quitLogins(but: m.kind); return
@@ -117,11 +117,13 @@ import Foundation
     }
     static func down(_ e: Error) -> Bool { if let u = e as? URLError { return u.code != .cancelled }; return (e as? Wire.Trouble)?.passOn ?? false }
     /// A quick knock on the door, so a server that is off costs three seconds once and not a minute each time.
-    private func reachable(_ m: Mind) async throws -> Bool {
-        if let d = doors[m], Date().timeIntervalSince(d.at) < (d.up ? 60 : 120) { return d.up }
+    private func reachable(_ m: Mind, last: Bool = false) async throws -> Bool {
+        if let d = doors[m], d.up || !last, Date().timeIntervalSince(d.at) < (d.up ? 60 : 120) { return d.up }
         var up = true, l: [Wire.Model] = []
         // Any answer means that somebody is there. A server without a list of models is fine too.
-        do { l = try await Wire.models(m, wait: 3) } catch let e as Wire.Trouble { switch e { case .noKey, .badAddress: throw e; case .status(401, _, _), .status(403, _, _): throw e; default: break } } catch { up = false }
+        // With nobody to take over, a short hiccup of the network is no reason to give up: he waits longer and knocks twice.
+        func knock() async throws { do { l = try await Wire.models(m, wait: last ? 8 : 3) } catch let e as URLError where last { try Task.checkCancellation(); try await Task.sleep(for: .seconds(1)); Trail.add("  knocking again: \(e.code.rawValue)"); l = try await Wire.models(m, wait: 8) } }
+        do { try await knock() } catch let e as Wire.Trouble { switch e { case .noKey, .badAddress: throw e; case .status(401, _, _), .status(403, _, _): throw e; default: break } } catch { up = false }
         doors[m] = (Date(), up, (l.first { $0.id == m.model } ?? (l.count == 1 ? l[0] : nil))?.eyes); return up
     }
     /// Dropping the oldest question changes the start of the talk, and the server then reads all of it again (7 seconds and more).

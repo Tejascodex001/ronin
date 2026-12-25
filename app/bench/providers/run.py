@@ -47,7 +47,7 @@ def _(): o = ronin([mind(id='a', url=f'http://127.0.0.1:{dead}/v1', name='Gone')
 @test('three brains, only the last works')
 def _(): has(ronin([mind('m500', name='A'), mind('m429', name='B'), mind(name='C')], job), 'RONIN (C)', found)
 @test('none can be reached')
-def _(): has(ronin([mind(url=f'http://127.0.0.1:{dead}/v1', name='Gone')], 'hello'), "I can't reach Gone right now.")
+def _(): has(ronin([mind(url=f'http://127.0.0.1:{dead}/v1', name='Gone')], 'hello'), "I can't reach Gone right now."); assert took < 8, took
 @test('a wrong key: plain words, no key, next one takes over')
 def _():
     o = ronin([mind('m401', locked=True, name='Paid')], 'hello', keys={'m401': KEY}); has(o, "Paid didn't accept the key"); hasnt(o, 'Incorrect')
