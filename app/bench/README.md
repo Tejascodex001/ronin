@@ -8,9 +8,9 @@
 
 Options: `--parallel n` (default 1, because the server takes 4 requests in all), `--stretch 2` (doubles the time limits on a busy server), `--run name`, `--clean` (removes the work folders). Needs macOS and Python 3.9; the server address is read from `app/brain.local` and never written down.
 
-The work happens in `~/Documents/Ronin Bench/<run>/<id>` (`<run>/<n>/<id>` with `--repeat`). `runs/<run>/` gets the full output, the answer of each job and `results.json`. Ronin runs without a window and with every question answered yes. He puts old versions of files he changes into the Trash, as always.
+The work happens in `~/Documents/Ronin Bench/<run>/<id>` (`<run>/<n>/<id>` with `--repeat`). `runs/<run>/` gets the full output, the answer of each job and `results.json`. Ronin runs without a window. When he asks for permission the answer is no, unless you pass `--yes`; none of these jobs needs it. He puts old versions of files he changes into the Trash, as always.
 
-A job ends as **pass**, **fail**, **timeout** (too slow, no verdict) or **error** (no answer from the model, no verdict). Only pass and fail count in the score.
+A job ends as **pass**, **fail**, **strayed** (Ronin opened an app or looked at the screen, and was stopped), **timeout** (too slow) or **error** (no answer from the model). Only pass and fail count in the score.
 
 ## A job
 

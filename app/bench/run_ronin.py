@@ -7,6 +7,8 @@ from threading import Lock
 
 HERE = Path(__file__).resolve().parent
 WORK = Path.home() / "Documents/Ronin Bench"
+# These are jobs about files. Lines like these mean Ronin turned to an app or the screen, so the job is stopped.
+STRAYED = re.compile(r"^  (?:step: Opening .*|silent: .*|(?:open_app|look_at_screen|click|type_text): .*)$", re.M)
 
 
 def options():
@@ -17,6 +19,7 @@ def options():
     p.add_argument("--parallel", type=int, default=1, help="jobs at the same time (the DeepSeek server takes 4 requests in all)")
     p.add_argument("--stretch", type=float, default=1, help="multiply every time limit, for a busy server")
     p.add_argument("--run", default=time.strftime("%Y-%m-%d-%H%M%S"), help="name of this run")
+    p.add_argument("--yes", action="store_true", help="answer Ronin's questions with yes; without it they are refused")
     p.add_argument("--clean", action="store_true", help="remove the work folders at the end")
     return p.parse_args()
 
@@ -57,19 +60,18 @@ def job(o, address, task, n, logs):
     work = WORK / o.run / (str(n) if o.repeat > 1 else "") / id
     work.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(HERE / "tasks" / id / "files", work)
-    cmd = [str(o.app), "--quiet", "--yes", "--brain", address, "--ask", task["prompt"].replace("{DIR}", str(work))]
-    logfile, start, late = logs / f"{id}-{n}.log", time.time(), False
+    cmd = [str(o.app), "--quiet", *(["--yes"] if o.yes else []), "--brain", address, "--ask", task["prompt"].replace("{DIR}", str(work))]
+    logfile, start, late, strayed = logs / f"{id}-{n}.log", time.time(), False, None
     with open(logfile, "wb") as out:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, cwd=work.parent, start_new_session=True)
         try:
-            p.wait(limit)
-        except subprocess.TimeoutExpired:
-            late = True
-        except BaseException:
-            stop(p)
-            raise
-        if late:
-            stop(p)
+            while p.poll() is None and not (late or strayed):
+                time.sleep(0.3)
+                late = time.time() - start > limit
+                strayed = STRAYED.search(logfile.read_text(errors="replace"))
+        finally:
+            if p.poll() is None:
+                stop(p)
     seconds = time.time() - start
     log = logfile.read_text(errors="replace").replace(address, "<server>")
     logfile.write_text(log)
@@ -77,7 +79,9 @@ def job(o, address, task, n, logs):
     (logs / f"{id}-{n}.answer.txt").write_text(answer)
     r = {"id": id, "run": n, "outcome": "", "pass": None, "seconds": round(seconds, 1),
          "tools": len(re.findall(r"^  \w+: \d+\.\d s$", log, re.M)), "asks": len(re.findall(r"^  asks:", log, re.M)), "why": ""}
-    if late:
+    if strayed:
+        r.update(outcome="strayed", why=f"stopped, it left the files: {strayed[0].strip()}")
+    elif late:
         r.update(outcome="timeout", why=f"not finished after {limit:.0f} s")
     elif by is None or "DeepSeek" not in by:
         r.update(outcome="error", why=f"no answer from the brain: {(answer or log.strip()[-200:])!r}")
@@ -97,12 +101,12 @@ def table(results):
     for id in dict.fromkeys(r["id"] for r in results):
         rs = [r for r in results if r["id"] == id]
         judged = [r for r in rs if r["pass"] is not None]
-        text = f"{sum(r['pass'] for r in judged)}/{len(judged)}" + "".join(f" +{k} {w}" for w in ("timeout", "error") if (k := sum(r["outcome"] == w for r in rs)))
+        text = f"{sum(r['pass'] for r in judged)}/{len(judged)}" + "".join(f" +{k} {w}" for w in ("strayed", "timeout", "error") if (k := sum(r["outcome"] == w for r in rs)))
         mean = lambda k: sum(r[k] for r in rs) / len(rs)
         why = [r["why"] for r in rs if not r["pass"]]
         print(f"{id:<18}{text:<16}{mean('seconds'):>8.0f}{mean('tools'):>7.1f}{mean('asks'):>6.1f}  {(why or [''])[-1][:110]}")
     judged = [r for r in results if r["pass"] is not None]
-    print(f"\n{sum(r['pass'] for r in judged)} of {len(judged)} right; {len(results) - len(judged)} without a verdict (timeouts, errors)")
+    print(f"\n{sum(r['pass'] for r in judged)} of {len(judged)} right; {len(results) - len(judged)} without a verdict (strayed, timeouts, errors)")
 
 
 def main():
