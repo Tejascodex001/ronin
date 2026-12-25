@@ -23,7 +23,7 @@ import Foundation
     static func same(_ a: Mind, _ b: Mind) -> Bool { a.id == b.id || a.kind == .claude && b.kind == .claude && a.account == b.account }
 
     // MARK: what was said
-    private static let claude = "(?:claude|clause|claud|clawed|clod|clot|cloth|plot(?= ?(?:\\d|one|two|three|four)\\b)|cloud(?= ?(?:\\d|one|two|three|four)\\b|$|[.!,]))(?: code)?(?: ?(?:number |c ?)?(\\d|one|two|three|four|(?:to|too|for|won|tree|free)(?=[.!?, ]*$))\\b)?", deepseek = "deep ?-?(?:seek|sea|sick|seak|sik|see|seeks)\\b", models = "(?:claude )?(opus|sonnet|haiku|fable)(?: \\d(?:[. ]\\d)?)?"
+    private static let claude = "(?:claude|clause|claud|clawed|clod|clot|cloth|plot(?= ?(?:\\d|one|two|three|four)\\b)|cloud(?= ?(?:\\d|one|two|three|four)\\b|$|[.!,]))(?: code)?(?: ?(?:number |c ?)?(\\d|one|two|three|four|(?:to|too|for|won|tree|free)(?=[.!?, ]*$))\\b)?", deepseek = "(?:deep|dip|deap) ?-?(?:seek|sea|sick+|seak|si[kc]|see|seeks|seat|sync)\\b", models = "(?:claude )?(opus|sonnet|haiku|fable)(?: \\d(?:[. ]\\d)?)?"
     static func hear(_ text: String, names: [String]) -> Wish? {
         guard var w = wish(text, names) else {
             // "No, I mean the default model. I want to change to Claude 2.": the last sentence says it all.
@@ -39,7 +39,7 @@ import Foundation
     private static func wish(_ text: String, _ names: [String]) -> Wish? {
         let t = Words.tidy(text).replacing(regex: "\\s+", with: " ")
         let name = "((?:the )?(?:" + ([models, claude, deepseek, "chat ?gpt|codex|gemini|ollama|mistral|open ?router|lm studio"] + names.filter { $0.count > 2 }.map(NSRegularExpression.escapedPattern)).joined(separator: "|") + "))"
-        let pre = "^(?:(?:ok|okay|hey|hi|please|now|ronin|so|then|and|no|or|like|i mean|can(?=,)|can you|could you|will you|let['’]?s|i want(?:ed)?(?: you)? to|you can|you should|just)[, ]+)*", post = "(?: (?:model|brain|again|now|please|instead|then|from now on|for now|always|by default|as (?:the |my )?default|for good|permanently))*"
+        let pre = "^(?:(?:ok|okay|hey|hi|please|now|ronin|so|then|and|no|or|like|i mean|(?:can|could|will|would),? you|can(?=,)|let['’]?s|i want(?:ed)?(?: you)? to|you can|you should|just|to|i (?:told|asked) you(?: to)?|i said)[,. ]+)*", post = "(?: (?:model|brain|again|now|please|instead|then|from now on|for now|always|by default|as (?:the |my )?default|for good|permanently))*(?:,? (?:right|okay|ok|man|bro|already)(?=[.!?]*$))*"
         func last(_ g: [String]) -> String { (g.last ?? "").trimmed }
         // "use Claude 3 for coding": a setting, not a job.
         if let g = t.groups(pre + "(?:use|take|switch to|set) " + name + " (?:model )?(?:for|to do) (?:all |any |my |the )*(?:coding|code|programming)(?: jobs?| tasks?| work| things)?(?: from now on| always| please)*[.!]?$") { return Wish(kind: .coding(g[1])) }
@@ -80,7 +80,7 @@ extension Brain {
         case .back: chosen = nil; ronin.by = cfg.minds.first(where: \.on)?.by ?? ""; return ("Back to \(cfg.minds.first(where: \.on)?.name ?? "the usual brain").", "")
         case .any:
             guard all.count > 1 else { return ("\(now) is the only brain I have. You can add more in Settings, Brain.", "") }
-            guard let d = await one(all, "Which brain?") else { return ("I stay with \(now).", "") }; chosen = d.mind; ronin.by = d.mind.by; return (Brain.now(d), "")
+            guard let d = await one(all, "Which brain?") else { return ("I stay with \(now).", "") }; chosen = d.mind; ronin.by = d.mind.by; return (await arrive(d), "")
         case .coding(let n):
             let (l, _) = Switch.find(n, all); guard !l.isEmpty else { return (Brain.none(n), "") }
             guard let d = await one(l, "Which Claude for coding?") else { return ("Nothing changed.", "") }
@@ -91,7 +91,7 @@ extension Brain {
             guard let d = await one(l, "Which Claude?") else { return ("I stay with \(now).", "") }
             // "The default model", "from now on", "always": this one is asked first from now on, also tomorrow.
             if !w.once, text.groups("\\b(?:default|always|from now on|permanently|for good)\\b") != nil { return (first(d), w.job) }
-            if w.once { once = d.mind } else { chosen = d.mind }; ronin.by = d.mind.by; return w.job.isEmpty ? (Brain.now(d), "") : (nil, w.job)
+            if w.once { once = d.mind } else { chosen = d.mind }; ronin.by = d.mind.by; return w.job.isEmpty ? (await arrive(d), "") : (nil, w.job)
         }
     }
     /// Puts a brain at the top of the list in Settings.
@@ -105,8 +105,10 @@ extension Brain {
         guard asked.groups("\\b(?:switch|change|use|using|model|brain|claude|clot|deep ?seek|gemini|gpt|codex)\\b") != nil, ronin.quietBrain == nil else { return "The user did not ask for another brain, so nothing changed." }
         let all = Switch.doors(ronin.cfg), l = Switch.find(name, all).doors; guard !l.isEmpty else { return "There is no brain called \(name). There are: \(all.map(\.title).joined(separator: ", "))." }
         var d = l[0]; if l.count > 1 { guard let id = await ronin.choose("Which one?", l.map { .init(id: $0.mind.id, title: $0.title, note: $0.note) }), let x = l.first(where: { $0.mind.id == id }) else { return "The user picked none, so nothing changed." }; d = x }
-        if always { return first(d) }; chosen = d.mind; return "Done: from the next message on \(d.title) answers, until this talk ends."
+        if always { return first(d) }; chosen = d.mind; return await greet(d.mind) ? "Done: from the next message on \(d.title) answers, until this talk ends." : "\(d.title) is picked for this talk, but it can't be reached at this moment. It is tried again with every message, and until it answers another brain does. Tell the user."
     }
+    /// Says that a brain is there only after it has been seen there.
+    private func arrive(_ d: Switch.Door) async -> String { await greet(d.mind) ? Brain.now(d) : "I can't reach \(d.title) right now. I try it again with everything you ask, and until it is back another brain answers. Say \"switch back\" to stop that." }
     private static func now(_ d: Switch.Door) -> String { "\(d.title) is answering now" + (d.mind.kind == .claude ? ", with \(Claude.modelName(d.mind.model))" : "") + ". It stays like this until this talk ends or you switch again." }
     private static func none(_ n: String) -> String { "I have no brain called \(n). You can add one in Settings, Brain." }
 

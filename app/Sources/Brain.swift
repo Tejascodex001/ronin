@@ -29,6 +29,10 @@ import Foundation
     var acted = false
     /// No other brain comes after this one, so giving up on it means no answer at all.
     private var alone = false
+    /// You picked this one yourself, so it gets more time before another one steps in.
+    private var picked = false
+    /// Who answered last. A brain that comes new into a talk is told so, or it reads "I'm Claude" above and believes it.
+    private var before: Mind?
     /// How many rounds of tools one answer may take.
     private static let limit = 120
     /// The talk with the server while an answer is being made, and the words of the round that is still coming in.
@@ -49,7 +53,7 @@ import Foundation
     /// The brain this job goes to now, and what the one before it found out.
     var next: Mind?, handing = "", handed = false
     init(_ r: Ronin) { ronin = r }
-    func forget() { warming?.cancel(); warming = nil; chosen = nil; coder = nil; mine = false; quitLogins(); Servers.stop(); Tester.shared.close(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    func forget() { warming?.cancel(); warming = nil; chosen = nil; before = nil; coder = nil; mine = false; quitLogins(); Servers.stop(); Tester.shared.close(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
@@ -77,17 +81,24 @@ import Foundation
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
         if last != .distantPast, Date().timeIntervalSince(last) > 600 { forget() }
         last = Date(); hear(text); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
-        var spoke = false, full = ""; let out: (String) -> Void = { if !$0.trimmed.isEmpty { spoke = true }; full += $0; chunk($0) }
+        var spoke = false, full = "", missed: String?; let out: (String) -> Void = { c in
+            // The one you picked is not there: you hear that first, and never get another one without a word.
+            if !c.trimmed.isEmpty, !spoke { spoke = true; if let m = missed { chunk("I can't reach \(m) right now, so \(self.mind?.name ?? "another brain") answers this one.\n\n") } }
+            full += c; chunk(c)
+        }
         var all = cfg.minds.filter(\.on), why: [String] = [], text = text, i = -1; mind = nil; next = nil; handed = false; let plain = text
-        if let f = once ?? chosen { all = [f] + all.filter { !Switch.same($0, f) } }; once = nil
+        let pick = once ?? chosen; if let f = pick { all = [f] + all.filter { !Switch.same($0, f) } }; once = nil
         while i + 1 < all.count {
             i += 1; let m = all[i]
-            mind = m; who = m.who; ronin.by = m.by; alone = i == all.count - 1
+            mind = m; who = m.who; ronin.by = m.by; alone = i == all.count - 1; picked = pick.map { Switch.same($0, m) } ?? false
+            if let p = pick, !picked, !handed, i > 0, missed == nil { missed = p.name }
+            if i > 0, let w = why.last { Trail.add("  \(m.name) steps in: \(w)"); ronin.step("\(m.name) steps in", quiet: true) }
+            var ask = text; if missed != nil { ask += "\n(The app: the user picked \(missed!), but it can't be reached at this moment, so you, \(m.name), answer this one. The user is told so already.)" } else if let b = before, !Switch.same(b, m), !history.isEmpty, !handed { ask += "\n(The app: the user switched to you. You are \(m.name) now; the answers before this came from \(b.name).)" }
             do {
-                if m.isLogin { try await login(m, text, out); history += [["role": "user", "content": text], ["role": "assistant", "content": full.trimmed]]; trim() }
+                if m.isLogin { try await login(m, ask, out); before = m; history += [["role": "user", "content": text], ["role": "assistant", "content": full.trimmed]]; trim() }
                 else {
-                    guard try await reachable(m, last: i == all.count - 1) else { why.append("I can't reach \(m.name) right now."); continue }
-                    sees = m.eyes ?? doors[m]?.eyes ?? Quirks.of(m).eyes ?? false; aims = m.aims; try await work(m, text, out)
+                    guard try await reachable(m, last: alone || picked) else { why.append("I can't reach \(m.name) right now."); continue }
+                    sees = m.eyes ?? doors[m]?.eyes ?? Quirks.of(m).eyes ?? false; aims = m.aims; try await work(m, ask, out); before = m
                 }
                 quitLogins(but: m.kind); return
             } catch is Switch.Handed where next != nil {
@@ -142,6 +153,13 @@ import Foundation
         Brain.squeeze(&t, over: 40_000, to: 20_000); history = t; trim()
     }
     static func down(_ e: Error) -> Bool { if let u = e as? URLError { return u.code != .cancelled }; return (e as? Wire.Trouble)?.passOn ?? false }
+    /// You switched to this one: is it there? A line that has slept (a VPN, a phone's hotspot) wakes up while you are still being told.
+    func greet(_ m: Mind) async -> Bool {
+        guard !m.isLogin else { return true }; doors[m] = nil
+        let slow = Task { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { ronin.step("Reaching \(m.name)", quiet: true) } }; defer { slow.cancel() }
+        // A wrong key or address is a different trouble, and the first question tells it in full.
+        guard (try? await reachable(m, last: true)) ?? true else { return false }; warm(m); return true
+    }
     /// A quick knock on the door, so a server that is off costs three seconds once and not a minute each time.
     private func reachable(_ m: Mind, last: Bool = false) async throws -> Bool {
         if let d = doors[m], d.up || !last, Date().timeIntervalSince(d.at) < (d.up ? 60 : 120) { return d.up }
@@ -150,6 +168,7 @@ import Foundation
         // With nobody to take over, a short hiccup of the network is no reason to give up: he waits longer and knocks twice.
         func knock() async throws { do { l = try await Wire.models(m, wait: last ? 8 : 3) } catch let e as URLError where last { try Task.checkCancellation(); try await Task.sleep(for: .seconds(1)); Trail.add("  knocking again: \(e.code.rawValue)"); l = try await Wire.models(m, wait: 8) } }
         do { try await knock() } catch let e as Wire.Trouble { switch e { case .noKey, .badAddress: throw e; case .status(401, _, _), .status(403, _, _): throw e; default: break } } catch { up = false }
+        if !up { Trail.add("  no answer from \(m.name) in \(last ? "two knocks" : "3 s")") }
         doors[m] = (Date(), up, (l.first { $0.id == m.model } ?? (l.count == 1 ? l[0] : nil))?.eyes); return up
     }
     /// Dropping the oldest question changes the start of the talk, and the server then reads all of it again (7 seconds and more).
@@ -171,7 +190,7 @@ import Foundation
     }
     /// The panel opened: check that your server is there and let it read its instructions while you are still talking.
     func wake(_ cfg: Config) {
-        guard let m = cfg.minds.first(where: \.on), m.mine else { return }; if Date().timeIntervalSince(last) > 600, last != .distantPast { forget(); last = .distantPast }
+        guard let m = chosen ?? cfg.minds.first(where: \.on), m.mine else { return }; if Date().timeIntervalSince(last) > 600, last != .distantPast { forget(); last = .distantPast }
         guard Date().timeIntervalSince(max(warmed, last)) > 240 else { return }; warmed = Date()
         Task { if (try? await reachable(m)) == true { warm(m) } }
     }
@@ -300,7 +319,7 @@ import Foundation
     /// One round: the whole talk goes out, words and tool calls come back.
     private func stream(_ m: Mind, _ talk: [[String: Any]], tools: Bool, chunk: (String) -> Void) async throws -> Wire.Reply {
         let t0 = Date(); var t1: Date?; defer { if ronin.headless { print(String(format: "  brain: %.1f s to first word, %.1f s in all", (t1 ?? Date()).timeIntervalSince(t0), Date().timeIntervalSince(t0))) } }
-        return try await Wire.say(m, system: system(clock: false), talk: talk, tools: Tools.all, use: tools, effort: deep ? "medium" : Brain.think, patient: acted || alone, dump: { self.dump($0, talk.count) }, stumbled: { [ronin] in ronin.step("The line to \(m.name) is bad, trying again", quiet: true) }) { if t1 == nil { t1 = Date() }; chunk($0) }
+        return try await Wire.say(m, system: system(clock: false), talk: talk, tools: Tools.all, use: tools, effort: deep ? "medium" : Brain.think, patience: acted || alone ? 8 : picked ? 2 : 0, dump: { self.dump($0, talk.count) }, stumbled: { [ronin] in ronin.step("The line to \(m.name) is bad, trying again", quiet: true) }) { if t1 == nil { t1 = Date() }; chunk($0) }
     }
     /// For looking into what was sent. Keys travel in the head of a request, so they are never in here.
     private func dump(_ d: Data?, _ n: Int) { if ronin.headless, let p = ProcessInfo.processInfo.environment["RONIN_DUMP"] { try? d?.write(to: URL(filePath: p + "/\(n).json")) } }

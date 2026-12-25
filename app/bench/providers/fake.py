@@ -20,6 +20,7 @@ class H(BaseHTTPRequestHandler):
         s.end_headers(); s.wfile.write(b)
     def do_GET(s):
         s.note()
+        if s.path.startswith('/sleepy/') and sum(json.loads(l)['path'] == s.path for l in open(LOG)) == 1: time.sleep(4.5)   # a line that has to wake up first: only the first knock takes long
         if s.path.startswith('/redirect/'): return s.full(302, {}, {'Location': f'http://127.0.0.1:{OTHER}/v1/models'})
         if s.path.startswith('/locked/') and s.headers.get('Authorization') != 'Bearer made-up-key-abcdef': return s.full(401, {'error': {'message': f"Incorrect API key provided: {s.headers.get('Authorization')}"}})
         s.full(200, {'object': 'list', 'data': [{'id': 'good'}, {'id': 'sees', 'vision': True}, {'id': 'claude-x', 'display_name': 'Claude X', 'capabilities': {'image_input': {'supported': True}}}]})

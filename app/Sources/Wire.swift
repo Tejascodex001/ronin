@@ -105,13 +105,13 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
 
     // MARK: listening
     /// Asks and listens. A refusal that says what was wrong is answered by asking again without that; nothing has happened yet at that point.
-    static func say(_ m: Mind, system: String, talk: [[String: Any]], tools: [Tool], use: Bool, words: Int = 16_000, effort: String, patient: Bool = false, key: String? = nil, dump: ((Data) -> Void)? = nil, stumbled: (() -> Void)? = nil, _ chunk: (String) -> Void) async throws -> Reply {
+    static func say(_ m: Mind, system: String, talk: [[String: Any]], tools: [Tool], use: Bool, words: Int = 16_000, effort: String, patience: Int = 0, key: String? = nil, dump: ((Data) -> Void)? = nil, stumbled: (() -> Void)? = nil, _ chunk: (String) -> Void) async throws -> Reply {
         var q = Quirks.of(m), tries = 0, waits = 0
         // In the middle of a job, or when there is no other brain, nobody else can take over from here, and an hour of work may hang on it. So a line that breaks, or a server that stumbles or starts again, gets about three minutes.
         // Not when part of the answer was already shown: it would come twice.
         var shown = false; let chunk: (String) -> Void = { shown = true; chunk($0) }
         func hold(_ why: String, _ s: Double? = nil, most: Int = 8) async throws -> Bool {
-            guard patient, !shown, waits < most else { return false }; waits += 1; stumbled?(); Trail.add("  \(m.name) stumbled, trying again (\(waits)): \(why.prefix(120))"); try await Task.sleep(for: .seconds(min(30, s ?? 1.5 * pow(2, Double(waits))) * haste)); return true
+            guard !shown, waits < min(most, patience) else { return false }; waits += 1; stumbled?(); Trail.add("  \(m.name) stumbled, trying again (\(waits)): \(why.prefix(120))"); try await Task.sleep(for: .seconds(min(30, s ?? 1.5 * pow(2, Double(waits))) * haste)); return true
         }
         while true {
             let r = try ask(m, q, system: system, talk: talk, tools: tools, use: use, words: words, effort: effort, stream: true, key: key); if let b = r.httpBody { dump?(b) }
@@ -121,7 +121,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
                 let l = t.lowercased()
                 // The question itself did not arrive whole. That is the line's fault, so the same question goes out again, also the first one of a job.
                 if c == 400, l.groups("incomplete|truncated|unexpected (?:end|eof)|premature|connection (?:reset|closed)|(?:reading|read) (?:the )?(?:request )?body") != nil {
-                    if try await hold(l) { continue }; if !patient, !shown, waits == 0 { waits = 1; try await Task.sleep(for: .milliseconds(500)); continue }; throw Trouble.status(502, t, m)
+                    if try await hold(l) { continue }; if patience == 0, !shown, waits == 0 { waits = 1; try await Task.sleep(for: .milliseconds(500)); continue }; throw Trouble.status(502, t, m)
                 }
                 if l.groups("tool|function.?call") != nil, l.groups("(?:does ?n[o']t|not|no endpoints? found that|unable to|requires?).{0,40}(?:support|enable|--enable|tool use)") != nil, l.groups("effort") == nil { q.tools = false; Quirks.set(q, m); throw Trouble.noTools(m) }
                 tries += 1; let sent = min(words, q.words ?? .max)
@@ -246,7 +246,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
         guard !m.model.trimmed.isEmpty else { c.text = there ? "Connected. Now pick a model." : "Connected, but it has no list of models. Type the name of one."; return c }
         let about = c.models.first { $0.id == m.model }; if about?.tools == false { c.text = Trouble.noTools(m).localizedDescription; return c }
         do {
-            var a = Reply(); for _ in 0..<2 where a.calls.isEmpty { a = try await say(m, system: "You are a helper that works with tools.", talk: [["role": "user", "content": "Call the tool \"ready\" now. Say nothing else."]], tools: [ready], use: true, words: 2000, effort: "low", patient: true, key: key) { _ in } }
+            var a = Reply(); for _ in 0..<2 where a.calls.isEmpty { a = try await say(m, system: "You are a helper that works with tools.", talk: [["role": "user", "content": "Call the tool \"ready\" now. Say nothing else."]], tools: [ready], use: true, words: 2000, effort: "low", patience: 8, key: key) { _ in } }
             var q = Quirks.of(m); guard a.calls.first?.name == "ready" else { c.text = "It answers, but it didn't use the tool I gave it, so it can't be Ronin's brain. Pick another model."; q.tools = false; Quirks.set(q, m); return c }
             q.tools = true; if let e = about?.eyes { q.eyes = e } else if m.eyes == nil {
                 let red = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAS0lEQVR42u3PQQkAAAgAsetfWiP4FgYrsKZeS0BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEDgsqnc8OJg6Ln3AAAAAElFTkSuQmCC"

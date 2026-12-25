@@ -66,7 +66,9 @@ final class Gate: @unchecked Sendable {
                     guard once.first() else { return }
                     if tunnel { c.send(content: Data("HTTP/1.1 200 Connection established\r\n\r\n".utf8), completion: .contentProcessed { _ in }); if !rest.isEmpty { s.send(content: rest, completion: .contentProcessed { _ in }) } } else { s.send(content: first, completion: .contentProcessed { _ in }) }
                     self.pump(c, s); self.pump(s, c)
-                case .waiting, .failed: if once.first() { self.no(c, "502 Bad Gateway", "\(h) can't be reached.") }; s.cancel()
+                // On a phone's hotspot the first way to a site is often closed and the next one opens a moment later.
+                case .waiting: self.q.asyncAfter(deadline: .now() + 6) { if once.first() { self.no(c, "502 Bad Gateway", "\(h) can't be reached."); s.cancel() } }
+                case .failed: if once.first() { self.no(c, "502 Bad Gateway", "\(h) can't be reached.") }; s.cancel()
                 case .cancelled: s.stateUpdateHandler = nil
                 default: break
                 }

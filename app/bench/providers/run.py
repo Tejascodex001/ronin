@@ -98,15 +98,15 @@ def heard(*l):
 @test('switching brains: what counts as a wish to switch, and what does not')
 def _():
     c = 'Claude 1/Claude 2/Claude 3'
-    want = {'switch to Claude 2': 'TO Claude 2', 'Switch the model to Claude three.': 'TO Claude 3', 'ok ronin, switch to clause 3 please': 'TO Claude 3', 'switch to cloud two': 'TO Claude 2', 'switch to deep seek': 'TO DeepSeek', 'go back to DeepSeek': 'TO DeepSeek', 'use deep sick': 'TO DeepSeek',
+    want = {'switch to Claude 2': 'TO Claude 2', 'Switch the model to Claude three.': 'TO Claude 3', 'ok ronin, switch to clause 3 please': 'TO Claude 3', 'switch to cloud two': 'TO Claude 2', 'switch to deep seek': 'TO DeepSeek', 'go back to DeepSeek': 'TO DeepSeek', 'use deep sick': 'TO DeepSeek', 'switch to Dipsik': 'TO DeepSeek', 'Can, you switch to Deep Seek?': 'TO DeepSeek', 'Can you change the model to deep sickk?': 'TO DeepSeek', 'to... Hey, I told you to switch to Deep Seek model, right?': 'TO DeepSeek',
         'switch model to something else': 'ANY', 'switch model': 'ANY', 'change the model please': 'ANY', 'switch to another model': 'ANY', 'can you switch the brain?': 'ANY', 'switch to Claude': 'TO ' + c, 'use opus': 'TO ' + c + ' claude-opus-5-6', 'switch to Claude Sonnet 5.6': 'TO ' + c + ' claude-sonnet-5-6', 'switch back': 'BACK',
         'use Claude 2 to fix the login bug': 'TO Claude 2 ONCE | fix the login bug', 'Switch to Claude 1 and fix the tests in ~/x': 'TO Claude 1 | fix the tests in ~/x', 'fix the tests in ~/x, use Claude 2': 'TO Claude 2 ONCE | fix the tests in ~/x', 'read my mail using deepseek for this': 'TO DeepSeek ONCE | read my mail', 'ask Claude 3 to review my code': 'TO Claude 3 ONCE | to review my code',
         'use Claude 3 for coding': 'CODING Claude 3', 'use deepseek for all coding jobs from now on': 'CODING DeepSeek',
         **{x: 'NOTHING' for x in ['compare Claude and DeepSeek', 'write a bot using Claude', 'use the DeepSeek API in my app', 'switch to Chrome', 'switch to the cloud tab', 'use Claude API to build a chat', 'switch the model to opus in config.json', 'open Claude', 'what is Claude 2?', 'how do I switch the model in Cursor', 'integrate my app with Claude', 'use cloud storage for the backup', 'switch off the lights', 'change the model of the car in my essay', 'go to claude.ai', 'which model are you?', 'did Claude finish?', 'ask Claude code for the status of the thread', 'use Claude in T3 to fix it']}}
     o = subprocess.run([app, '--quiet', '--heard', 'Use Claude 2 for this: run\n  def f():\n    return  1', '--heard', 'run\n  def f():\n    return  1\nuse DeepSeek for this'], capture_output=True, text=True, timeout=60).stdout; assert o.count('run\n  def f():\n    return  1') == 2, o
     got = heard(*want); assert len(got) == len(want), got; bad = [(q, w, g) for (q, w), g in zip(want.items(), got) if w != g]; assert not bad, '\n'.join(map(str, bad))
-def two(*ask, mode='ok', picks=(), more=(), first='script', **k):
-    p = f'{tmp}/claude-{mode}'; shutil.copy(here + '/fake_claude.py', p); os.chmod(p, 0o755); m = [mind(first, name='DeepSeek')] + [{'id': 'claude', 'kind': 'claude', 'name': 'Claude', 'account': 'Claude 1', 'model': 'claude-sonnet-5-6', 'ask': 'never'}]
+def two(*ask, mode='ok', picks=(), more=(), first='script', url=None, order=1, **k):
+    p = f'{tmp}/claude-{mode}'; shutil.copy(here + '/fake_claude.py', p); os.chmod(p, 0o755); m = [mind(first, name='DeepSeek', url=url)] + [{'id': 'claude', 'kind': 'claude', 'name': 'Claude', 'account': 'Claude 1', 'model': 'claude-sonnet-5-6', 'ask': 'never'}][::order]
     return ronin(m, *ask, more=['--claude-exe', p, '--accounts', 'Claude 1,Claude 2,Claude 3', *[x for y in picks for x in ('--pick', y)], *more], **k)
 hand = 'Fix the bug SCRIPT ' + json.dumps([['coding_brain', {'found': 'it is in a.py'}], 'I did it myself.'])
 @test('programming goes to the Claude you pick, and you are asked once')
@@ -120,6 +120,14 @@ def _():
 def _():
     o = two('switch to Claude 2', 'hello there', 'use DeepSeek for this: say hi SCRIPT ["Hi from DeepSeek."]', 'hello again', 'switch back', 'say hi SCRIPT ["Hi again."]'); has(o, 'Claude 2 is answering now', 'Hi from DeepSeek.', 'Hi again.'); has(o, 'RONIN (DeepSeek): Back to DeepSeek.'); assert o.count('RONIN (Claude 2') == 3, o
     o = two('switch model', 'who are you', picks=['Claude 1']); has(o, 'Which brain?', 'Claude 1 is answering now', 'RONIN (Claude 1'); o = two('switch to Claude', 'say hi SCRIPT ["Hi."]'); has(o, 'Which Claude?', 'I stay with DeepSeek', 'RONIN (DeepSeek): Hi.')
+@test('you switch to a server that is slow to wake up: it answers, and not another one')
+def _():
+    o = two('who are you', 'switch to DeepSeek', 'say hi SCRIPT ["Hi from DeepSeek."]', url=base + '/sleepy/v1', order=-1); has(o, 'DeepSeek is answering now', 'RONIN (DeepSeek): Hi from DeepSeek.'); assert o.count('RONIN (Claude 1') == 1, o
+    assert any('switched to you' in str(m['content']) for m in posts()[-1]['messages']), 'it was not told who it is now'
+    o = two('use DeepSeek for this: say hi SCRIPT ["Hi from DeepSeek."]', url=base + '/sleepy/v1', order=-1); has(o, 'RONIN (DeepSeek): Hi from DeepSeek.')
+@test('you switch to a server that is off: you are told, and it is tried again each time')
+def _():
+    o = two('switch to DeepSeek', 'who are you', url=f'http://127.0.0.1:{dead}/v1', order=-1); has(o, "I can't reach DeepSeek", 'RONIN (Claude 1'); hasnt(o, 'DeepSeek is answering now'); assert "can't reach DeepSeek" in o.split('RONIN (Claude 1')[-1], o
 @test('Claude is at its limit or signed out: DeepSeek goes on')
 def _():
     o = two(hand, mode='limit', picks=['Claude 2']); has(o, 'RONIN (DeepSeek): I did it myself.'); o = two(hand, mode='halfway', picks=['Claude 2']); has(o, 'has reached its limit, so DeepSeek goes on'); assert 'I did it myself.' in o.split('goes on.')[1], o; assert any('stopped by its limit' in str(b['messages'][-1]['content']) or 'stopped by its limit' in json.dumps(b['messages']) for b in posts()), 'not told'
