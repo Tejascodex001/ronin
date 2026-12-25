@@ -80,6 +80,19 @@ What you ask, and what is in the windows and files he works with, goes to the br
 
 `app/share.sh` makes a copy for other people, without your server's address or the test modes, and stops if it finds either. It only makes the file; it sends nothing.
 
+## Commands from your phone
+
+There is no server in between: the phone talks straight to Ronin on your Mac, over your own [Tailscale](https://tailscale.com) network.
+
+1. Have Tailscale on the Mac and the phone, signed in to the same network.
+2. On the Mac: Settings, Phone, switch it on. If macOS asks whether Ronin may accept incoming connections, allow it.
+3. Press "Connect a phone…" and point the phone's camera at the code. Any phone with a browser works, an iPhone too.
+4. On Android you can take the app from that page. It adds speaking, and notifications with Yes, No and Stop. Android asks once whether the browser may install apps.
+
+Ronin listens only on the Mac's Tailscale address, never on the Wi-Fi or the internet. Being in the network is not enough: every phone needs a code that works once, for five minutes, and then has a key of its own. You can remove a phone at any time. The Mac has to be awake, with Ronin open.
+
+To build the Android app: `cd android && ./gradlew assembleRelease`, copy the result to `android/ronin.apk`, and the next `app/build.sh` puts it into Ronin. Without a signing key named in `android/local.properties` it is signed with your debug key.
+
 ## What is where
 
 | File | What it does |
@@ -102,6 +115,7 @@ What you ask, and what is in the windows and files he works with, goes to the br
 | `T3.swift` | Handing coding jobs to T3 Code |
 | `Agents.swift` | What all your agents and terminals are doing, what went wrong in one, answering one. Tests: `app/bench/agents/run.py app/build-01` |
 | `Phone.swift` | Trying out phone apps on an Android emulator or the iPhone simulator, without a window. Tests: `app/bench/phone/run.py app/build-01` |
+| `Remote.swift`, `RemotePage.swift`, `app/remote/phone.html`, `android/` | Your phone as a remote control: the small server inside Ronin, its page in Settings, the page the phone shows, and the Android app around it. Tests: `app/bench/remote/run.py app/build-01` |
 | `Knowhow.swift` | What worked in earlier jobs, and how-tos you teach him |
 | `Connect.swift`, `ConnectWire.swift`, `ConnectSign.swift`, `ConnectView.swift` | Services you connect, such as Notion or Gmail (MCP): the two tools for the brain, the talk with a service, signing in, the page in Settings. Tests: `app/bench/connect/run.py app/build-01` |
 

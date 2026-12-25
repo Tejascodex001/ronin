@@ -53,6 +53,9 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | The same on the iPhone simulator: 6 built-in faults | once | same test, iOS 27: all 6 found, on a quiet Mac |
 | "Test my phone app", the whole job with the model | bad | 25 December, 3 runs, no answer: one tried on for 24 minutes and was stopped, two ended when the busy server failed. In one of them the answer was written already and got lost in the last check; that is mended |
 | Phone apps made with Flutter, React Native or Compose; a real phone | no | the question before using a real phone was tried with a pretend one |
+| Give a job from the phone: connect with the code, follow it, Yes, No, Stop, pick from a list, a removed phone, the Mac gone and back | ok | `bench/remote/run.py`, 14 tests; `browser-tests`, 11 checks at two sizes; pretend brain |
+| The Android app: connect, voice button, questions, Yes and Stop from the notification, "done" when it is closed | once | Android 16 emulator, pretend brain |
+| The same from a real phone over Tailscale, on mobile data, and on an iPhone | no | |
 | Jobs at a set time, also after sleep | once | 52 checks with a pretend clock; no real sleep yet |
 | How-to notes from one job help the next | once | with commands; not yet in real apps |
 

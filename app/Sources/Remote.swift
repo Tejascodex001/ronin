@@ -165,6 +165,7 @@ import Network
         // Until the new job has begun, the old answer is still on the panel.
         let begun = r.begun == r.turn || !r.busy
         now.you = r.you; now.by = r.by; now.reply = begun ? String(r.reply.prefix(20_000)) : ""; now.steps = begun ? r.steps.suffix(30).map { String($0.prefix(200)) } : []; now.hits = begun ? r.hits.prefix(8).map(\.title) : []
+        if !r.busy, !now.you.isEmpty, now.reply.isEmpty, now.hits.isEmpty { now.reply = "Stopped." }
         for l in lines.values where l.streaming { send(l) }
     }
     private func state(whole: Bool) -> Data {

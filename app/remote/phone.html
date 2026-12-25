@@ -21,10 +21,10 @@ main{flex:1;overflow-y:auto;padding:16px;overscroll-behavior:contain}
 #ask,#pick{background:var(--card);border-top:1px solid var(--line);padding:14px 16px;max-height:55dvh;overflow-y:auto}#ask h2,#pick h2{font-size:17px;line-height:1.35;margin:0 0 6px}
 #ask pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.45 ui-monospace,monospace;color:var(--soft);margin:0 0 12px;max-height:26dvh;overflow-y:auto}.two{display:flex;gap:10px}.two button{flex:1}
 .main{background:var(--red);color:var(--redText);font-weight:600}.plain{border:1px solid var(--line)}
-#list button{display:block;width:100%;text-align:left;border-bottom:1px solid var(--line);border-radius:0;padding:9px 4px}#list small{display:block;color:var(--soft)}
+#list button{display:block;width:100%;text-align:left;border-bottom:1px solid var(--line);border-radius:0;padding:9px 4px}#none{margin-top:12px}#setup .plain{color:inherit}#list small{display:block;color:var(--soft)}
 #note{margin:0;padding:8px 16px;font-size:14px;text-align:center;background:var(--card);border-top:1px solid var(--line)}
 #say{display:flex;gap:8px;align-items:flex-end;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
-textarea,input{font:inherit;font-size:16px;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:11px 14px;width:100%;min-width:0}textarea{resize:none;max-height:32dvh;min-height:48px}::placeholder{color:var(--soft);opacity:1}
+textarea,input{font:inherit;font-size:16px;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:11px 14px;width:100%;min-width:0}textarea{resize:none;max-height:32dvh;min-height:48px}textarea:focus-visible,input:focus-visible{outline:0;border-color:var(--red);box-shadow:0 0 0 1px var(--red)}::placeholder{color:var(--soft);opacity:1}
 .round{width:48px;padding:0;flex:none;border-radius:50%;display:grid;place-items:center}.round svg{width:22px;height:22px;fill:currentColor}
 #setup{flex:1;overflow-y:auto;padding:28px 20px}#setup h1{font-size:24px;line-height:1.25;margin:0 0 10px}#setup p{color:var(--soft);margin:0 0 18px}#setup label{display:block;margin-bottom:16px;font-weight:600}#setup label input{margin-top:6px;font-weight:400}#setup button,#setup .go{display:grid;place-items:center;width:100%;margin-bottom:12px;min-height:50px;border-radius:14px;text-decoration:none}#wrong{color:var(--red)!important}
 @media(prefers-reduced-motion:no-preference){.busy .eye{animation:look 1.6s ease-in-out infinite}@keyframes look{50%{opacity:.35}}}
@@ -33,7 +33,7 @@ textarea,input{font:inherit;font-size:16px;color:inherit;background:var(--card);
 <header><svg viewBox="0 0 100 100" aria-hidden="true"><path class="hat" d="M8,55 C28,47 41,31 50,21 C59,31 72,47 92,55 C76,63 24,63 8,55 Z"/><path class="eye" d="M26,69 L45,74 C42,83 29,83 26,69 Z M74,69 L55,74 C58,83 71,83 74,69 Z"/></svg><div><b id="mac">Ronin</b><div id="state" role="status">Connecting…</div></div></header>
 <section id="setup" hidden><h1>Connect this phone</h1><p id="how">On the Mac, open Ronin's Settings, Phone, and press “Connect a phone”. Then type the code you see there.</p>
 <a class="go main" id="inapp" hidden>Open in the Ronin app</a><a class="go plain" id="getapp" href="/ronin.apk" hidden>Get the Android app first</a>
-<form id="pair"><label>Code<input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" required></label><label>Name of this phone<input id="name" autocomplete="off" maxlength="40" required></label><p id="wrong" role="alert" hidden></p><button class="main">Connect</button></form></section>
+<form id="pair"><label>Code<input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" required></label><label>Name of this phone<input id="name" autocomplete="off" maxlength="40" required></label><p id="wrong" role="alert" hidden></p><button class="main" id="go">Connect</button></form></section>
 <main id="talk" hidden aria-live="polite"></main>
 <section id="ask" hidden aria-label="Ronin asks"><h2 id="askTitle"></h2><pre id="askDetail"></pre><div class="two"><button class="plain" id="no">No</button><button class="main" id="yes">Yes</button></div></section>
 <section id="pick" hidden aria-label="Choose one"><h2 id="pickTitle"></h2><div id="list"></div><button class="plain" id="none">Cancel</button></section>
@@ -60,7 +60,7 @@ function setup(why) {
   const droid = /Android/.test(navigator.userAgent), kind = droid ? 'Android phone' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : 'Browser'
   $('name').value ||= kind
   if (c) { $('code').value = c; $('how').textContent = 'The code is filled in. Press Connect.' }
-  if (droid && c) { $('inapp').href = 'ronin://pair?a=' + encodeURIComponent(location.host) + '&c=' + c; show('inapp', true); $('how').textContent = 'With the Ronin app you also get voice and notifications. Or press Connect to use this browser.' }
+  if (droid && c) { $('inapp').href = 'ronin://pair?a=' + encodeURIComponent(location.host) + '&c=' + c; show('inapp', true); $('go').className = 'plain'; $('how').textContent = 'With the Ronin app you also get voice and notifications. Or press Connect to use this browser.' }
   show('getapp', droid && hasApp); wrong(why)
 }
 const wrong = t => { $('wrong').textContent = t || ''; show('wrong', !!t) }

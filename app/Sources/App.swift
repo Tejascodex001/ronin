@@ -201,10 +201,15 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         for (i, x) in args.enumerated() where x == "--tool" && i + 2 < args.count { print("\(args[i + 1]) ->", (await Tools.call(args[i + 1], args[i + 2], ronin.brain)).prefix(Int(value("--cut") ?? "") ?? 400)) }
         if args.contains("--job") { Knowhow.end() }
         // The remote control for the phone, on this Mac alone: "--remote PORT --remote-folder DIR". Lines on stdin steer it, see Remote.say.
+        if let l = value("--apps") { Mac.pretend = l.components(separatedBy: "|") }
         if let p = value("--remote").flatMap({ UInt16($0) }), let d = value("--remote-folder") {
             ronin.waits = true; Remote.shared.trial(ronin, p, URL(filePath: d)); try? await Task.sleep(for: .milliseconds(300)); print("REMOTE", Remote.shared.place ?? "-", Remote.shared.trouble); print("READY")
             let (said, c) = AsyncStream.makeStream(of: String.self); Thread.detachNewThread { while let l = readLine() { c.yield(l) }; c.finish() }
-            for await l in said { if l.hasPrefix("no-brain") { ronin.cfg.minds = [] } else { Remote.shared.say(l) } }
+            for await l in said { if l.hasPrefix("no-brain") { ronin.cfg.minds = [] }
+                else if l.hasPrefix("picture ") {   // the Phone page as it is now, drawn without showing a window
+                    let x = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 760), styleMask: [.titled], backing: .buffered, defer: false), v = NSHostingView(rootView: SettingsView(r: ronin, page: .phone).background(Color(nsColor: .windowBackgroundColor))); x.contentView = v
+                    try? await Task.sleep(for: .seconds(1)); v.layoutSubtreeIfNeeded(); if let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: b); try? b.representation(using: .png, properties: [:])?.write(to: URL(filePath: String(l.dropFirst(8)))) }; print("PICTURE")
+                } else { Remote.shared.say(l) } }
         }
         for (i, x) in args.enumerated() where x == "--ask" && i + 1 < args.count {
             print("YOU:", args[i + 1]); let t = Date(); ronin.hits = []; ronin.reply = ""; await ronin.work(args[i + 1])
@@ -241,7 +246,6 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
             print("login:", got.map { "\($0.name) added" } ?? "none", Logins.shared.signing?.trouble ?? "")
         }
         // What each said name would open, among these apps: "--apps A|B --names x|y".
-        if let l = value("--apps") { Mac.pretend = l.components(separatedBy: "|") }
         if let l = value("--names") { for n in l.components(separatedBy: "|") { let t = Date(); let r = switch Mac.named(n) { case .one(let a, _): a; case .several(let l): "ask: " + l.map(\.name).joined(separator: ", "); case .none: "none" }; print("name\t\(n)\t\(r)\t\(String(format: "%.1f", Date().timeIntervalSince(t) * 1000))") } }
         if args.contains("--accounts-list") { for k in [Mind.Kind.claude, .codex] { for a in Logins.accounts(k) { print("account", k.rawValue, "|", a.name, "|", await Logins.signedIn(k, a.home).ok ? "in" : "out") } }; print("brains:", ronin.cfg.minds.map(\.name).joined(separator: ", ")) }
         if let n = value("--drop") { if let l = Logins.shared.own.first(where: { $0.name == n }) { await Logins.shared.remove(l); print("dropped", n) } }
