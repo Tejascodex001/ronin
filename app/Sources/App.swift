@@ -58,7 +58,7 @@ import SwiftUI
     }
     /// Opening the app again, from Spotlight or the Dock, brings him back and opens the panel.
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if card != nil { type() }; return false }
-    func applicationWillTerminate(_ n: Notification) { Sense.shared.quit(); Servers.quit(); Connect.shared.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
+    func applicationWillTerminate(_ n: Notification) { Sense.shared.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
     /// The icon sits where you left it, or in the bottom right corner. The panel opens towards the free side.
     func place() {
         let z = CGFloat(44), main = NSScreen.main?.visibleFrame ?? .zero; var p = NSPoint(x: main.maxX - z - 16, y: main.minY + 16)
@@ -212,7 +212,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
             await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(600))
         }
         if let f = value("--live") { let t0 = Date(); ronin.beginLive(file: URL(filePath: f)); while ronin.live, Date().timeIntervalSince(t0) < (Double(value("--for") ?? "") ?? 40) { try? await Task.sleep(for: .milliseconds(100)) }; await ronin.finished(); print("RONIN (\(ronin.by)):", ronin.reply.prefix(600)) }
-        await Knowhow.saved(); Screen.rest(); Servers.quit(); Connect.shared.quit(); ronin.brain.quitLogins(); exit(0)
+        await Knowhow.saved(); Screen.rest(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin.brain.quitLogins(); exit(0)
     }
     /// Which brains a test uses: only the ones it names, in this order. `--config` reads another settings file, `--minds` a list of brains, `--keys` made-up keys for them.
     func brains() async {

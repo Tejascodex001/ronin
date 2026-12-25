@@ -73,7 +73,7 @@ def open_road(): has(run('http://example.com/v1'), 'small: no', 'unprotected'); 
 @test
 def wrong_file(): p = tmp + '/x.gguf'; open(p, 'w').write('hello'); has(run(p), 'small: no', 'not a GGUF'); has(run(tmp + '/none.gguf'), "can't open that file")
 @test
-def broken_file(): p = tmp + '/y.gguf'; open(p, 'wb').write(b'GGUF' + b'\1' * 5000); has(run(p), 'small: no', "can't open this model")
+def broken_file(): p = tmp + '/y.gguf'; open(p, 'wb').write(b'GGUF' + b'\1' * 5000); t = time.time(); has(run(p), 'small: no', "can't open this model"); assert time.time() - t < 15, 'took too long to say so'
 def one(f):
     try: f(); return f.__name__, None
     except Exception as e: return f.__name__, str(e) or repr(e)

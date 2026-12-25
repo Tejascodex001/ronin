@@ -53,7 +53,7 @@ import Foundation
     /// The brain this job goes to now, and what the one before it found out.
     var next: Mind?, handing = "", handed = false
     init(_ r: Ronin) { ronin = r }
-    func forget() { warming?.cancel(); warming = nil; chosen = nil; before = nil; coder = nil; mine = false; quitLogins(); Servers.stop(); Tester.shared.close(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    func forget() { warming?.cancel(); warming = nil; chosen = nil; before = nil; coder = nil; mine = false; quitLogins(); Servers.stop(); Tester.shared.close(); Phone.shared.rest(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"

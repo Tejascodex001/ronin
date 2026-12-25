@@ -49,6 +49,10 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | "Test my project end to end and say where in the code it goes wrong" | once | DeepSeek, the same shop with a README: 5 min 40 s, all six faults with the right line, and three more real ones |
 | A hard bug in a big project (sqlglot, wrong SQL answers) | once | 1,500 random queries: 229 wrong before, 9 after his fix, 26 after the official one; the 254 tests pass. But it took an hour, and a broken line ended it before his report |
 | What are all my agents doing, what went wrong in one, tell it to go on | once | `bench/agents`, made-up sessions; list and read also on the real ones of this Mac. No real tmux yet |
+| Try out a phone app on an Android emulator: 8 built-in faults | ok | `bench/phone/run.py`, Android 9 and 16, without a model |
+| The same on the iPhone simulator: 6 built-in faults | once | same test, iOS 27: all 6 found, on a quiet Mac |
+| "Test my phone app", the whole job with the model | bad | 25 December, 3 runs, no answer: one tried on for 24 minutes and was stopped, two ended when the busy server failed. In one of them the answer was written already and got lost in the last check; that is mended |
+| Phone apps made with Flutter, React Native or Compose; a real phone | no | the question before using a real phone was tried with a pretend one |
 | Jobs at a set time, also after sleep | once | 52 checks with a pretend clock; no real sleep yet |
 | How-to notes from one job help the next | once | with commands; not yet in real apps |
 
@@ -96,5 +100,5 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 
 | Scenario | State | How it was tried |
 | --- | --- | --- |
-| Same 18 jobs, same model: NVIDIA NOCA | no | being set up in a container |
+| Same 18 jobs, same model: NVIDIA NOCA | once | `bench/noca`: 15 of 18 jobs run, 6 right, 9 out of time on an overloaded server. Not a fair result yet; to be repeated on a free server |
 | Same jobs: Skydive and other closed agents | no | |

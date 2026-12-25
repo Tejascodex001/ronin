@@ -7,10 +7,10 @@ enum Check {
     /// Only the tests switch it off, to measure what it is worth.
     static let on = ProcessInfo.processInfo.environment["RONIN_CHECK"] != "off"
     /// Tools that change something, or work something out.
-    private static let acts: Set<String> = ["run_command", "write_file", "edit_file", "move_file", "trash_file", "notes_done", "click", "type_text", "press_key", "do_steps", "drag", "add_event", "add_reminder", "draft_email", "local_server", "test_page", "test_site"]
+    private static let acts: Set<String> = ["run_command", "write_file", "edit_file", "move_file", "trash_file", "notes_done", "click", "type_text", "press_key", "do_steps", "drag", "add_event", "add_reminder", "draft_email", "local_server", "test_page", "test_app", "test_site"]
     static func acted(_ d: Did) -> Bool { acts.contains(d.name) }
     /// It made or changed something itself. A command counts as looking: it is what he proves things with.
-    static func changed(_ d: Did) -> Bool { acts.contains(d.name) && !["run_command", "test_page", "test_site"].contains(d.name) }
+    static func changed(_ d: Did) -> Bool { acts.contains(d.name) && !["run_command", "test_page", "test_app", "test_site"].contains(d.name) }
     /// Worth a look: it did something, and either took a few steps or was asked for several things.
     static func due(_ did: [Did], _ asked: String) -> Bool {
         guard on else { return false }; let n = did.filter(acted).count

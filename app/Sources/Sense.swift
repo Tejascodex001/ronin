@@ -38,9 +38,9 @@ struct SmallModel: Codable, Equatable, Sendable {
         let p = Process(), i = Pipe(); func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
         // It needs neither the internet nor your files, so it gets neither.
         let wall = "(version 1)(allow default)(deny network-outbound)(deny file-write*)(allow file-write* (subpath \"/private/var/folders\") (subpath \"/dev\"))(deny file-read-data (subpath \"/Users\") (subpath \"/Volumes\"))(allow file-read-data (subpath \(q(Bundle.main.bundleURL.resolvingSymlinksInPath().path))) (literal \(q(file.path))))"
-        // `cat` ends when Ronin does, however he ends, and takes the helper with it.
+        // `cat` ends when Ronin does, however he ends, and takes the helper with it. When the helper ends by itself, so does the rest, and he sees that at once.
         p.executableURL = URL(filePath: "/usr/bin/sandbox-exec")
-        p.arguments = ["-p", wall, "/bin/sh", "-c", "\"$0\" \"$@\" </dev/null & c=$!; trap 'kill $c' TERM; cat >/dev/null; kill $c; wait $c", Sense.exe.path, "-m", file.path, "--host", "127.0.0.1", "--port", String(port), "-ngl", "99", "-c", "4096", "-b", "2048", "-ub", "2048", "-np", "1", "--offline", "--no-ui", "--no-slots"]
+        p.arguments = ["-p", wall, "/bin/sh", "-c", "exec 3<&0; \"$0\" \"$@\" </dev/null 3<&- & c=$!; trap 'kill $c' TERM; { cat <&3 >/dev/null; kill $c; } & exec 3<&-; wait $c", Sense.exe.path, "-m", file.path, "--host", "127.0.0.1", "--port", String(port), "-ngl", "99", "-c", "4096", "-b", "2048", "-ub", "2048", "-np", "1", "--offline", "--no-ui", "--no-slots"]
         p.environment = ["PATH": "/usr/bin:/bin", "LLAMA_API_KEY": key, "TMPDIR": NSTemporaryDirectory()]; p.currentDirectoryURL = URL(filePath: "/"); p.standardInput = i; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { Trail.add("  the small model didn't start: \(error.localizedDescription)"); return }; self.p = p; line = i
     }
