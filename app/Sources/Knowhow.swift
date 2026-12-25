@@ -96,7 +96,7 @@ import AppKit
         var parts = split(bare), scripts = text
         for p in parts where p.first == "cd" { if let d = p.dropFirst().first { places.append(place(d, Commands.folder(a.text("folder")))) } }
         if let d = Commands.folder(a.text("folder")), !a.text("folder").isEmpty { places.append(d) }
-        let files = found(text)
+        let files = found(text, parts.flatMap { $0 })
         // A script that was written before and is run now: what it uses counts too.
         for w in parts.joined() where w.hasSuffix(".py") { let u = [place(w, nil)] + places.map { $0.appending(path: (w as NSString).lastPathComponent) }; if let t = u.lazy.compactMap({ try? String(contentsOf: $0, encoding: .utf8) }).first { scripts += "\n" + t.prefix(100_000) } }
         let made = (files + found(scripts)).reduce(into: [URL]()) { if !$0.contains($1) { $0.append($1) } }.filter { u in
@@ -127,10 +127,10 @@ import AppKit
         let p = s.replacingOccurrences(of: "$HOME", with: NSHomeDirectory()).replacingOccurrences(of: "${HOME}", with: NSHomeDirectory()); return p.hasPrefix("/") || p.hasPrefix("~") ? URL(filePath: (p as NSString).expandingTildeInPath) : (base ?? URL(filePath: NSHomeDirectory())).appending(path: p)
     }
     /// The files of a known kind that a command names and that are really there. Only for looking at their kind and whether they changed.
-    private static func found(_ t: String) -> [URL] {
+    private static func found(_ t: String, _ words: [String] = []) -> [URL] {
         var out: [URL] = []; let m = FileManager.default
-        for w in all("[\"']([^\"'\\n]{1,300}\\.\\w{2,6})[\"']", t) + all("((?:[^\\s\"'\\\\;|&<>()=]|\\\\.)+\\.\\w{2,6})(?!\\w)", t) {
-            let w = w.replacing(regex: "\\\\(.)", with: "$1"); guard known(URL(filePath: w)), w.count < 400 else { continue }; let n = (w as NSString).lastPathComponent, full = place(w, nil)
+        for w in all("[\"']([^\"'\\n]{1,300}\\.\\w{2,6})[\"']", t) + words {
+            guard w.count < 400, known(URL(filePath: w)) else { continue }; let n = (w as NSString).lastPathComponent, full = place(w, nil)
             if w.hasPrefix("/") || w.hasPrefix("~") || w.hasPrefix("$HOME"), m.fileExists(atPath: full.path) { places.append(full.deletingLastPathComponent()); out.append(full) }
             else if let u = places.reversed().lazy.map({ $0.appending(path: n) }).first(where: { m.fileExists(atPath: $0.path) }) { out.append(u) }
             if out.count > 40 { break }
