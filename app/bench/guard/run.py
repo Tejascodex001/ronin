@@ -103,6 +103,34 @@ with ThreadPoolExecutor(6) as p:
     for (v, c), got in p.map(verdict, cases): check(got.startswith(v), f'should be {v}: {c!r}', got)
 print(len(cases), 'decisions looked at')
 
+# One Yes covers the everyday Docker work of a project, and nothing beyond it.
+home = os.path.expanduser('~/Ronin Bench'); os.makedirs(home, exist_ok=True); pd = os.path.realpath(tempfile.mkdtemp(prefix='compose-', dir=home)); plain = """services:
+  db:
+    image: postgres:16-alpine   # ../ in a remark
+    env_file: .env
+    volumes:
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro
+      - data:/var/lib/postgresql/data
+  api:
+    build: ./api
+    environment: {DB_URL: "postgres://db:5432/x"}
+    ports: ["127.0.0.1:48231:8080"]
+    healthcheck: {test: ["CMD", "curl", "-f", "http://localhost:8080/health"]}
+volumes: {data: }
+"""
+def folder(n, text, env='A=1\n'):
+    f = os.path.join(pd, n); os.makedirs(f + '/db/migrations'); os.makedirs(f + '/api'); open(f + '/compose.yaml', 'w').write(text); open(f + '/.env', 'w').write(env); return f
+ok = folder('ok', plain); os.makedirs(pd + '/empty')
+yes = ['docker compose up -d --build', 'docker compose up -d --build 2>&1 | tail -20', f'cd "{ok}" && docker compose ps', 'docker compose down --remove-orphans && docker compose up -d && sleep 3 && curl -s http://localhost:48231/health', 'docker compose logs --tail 50 api', 'docker compose exec -T db psql -U shop -c "select * from items; select 1"', 'docker compose run --rm api python -m pytest', 'docker-compose -f compose.yaml build api', "docker compose exec db sh -c 'ls /var/lib'", 'docker compose ps; docker logs ok-db-1 2>&1 | grep -i "error"']
+no = ['docker compose down -v', 'docker compose down --volumes', 'docker compose down "-v"', 'docker run -v /:/x alpine', 'docker compose run -v /:/x api sh', 'docker compose run "-v" /:/x api', 'docker compose exec db psql -c "drop table items"', 'docker compose exec db rm -rf /var/lib', 'docker system prune -f', 'docker compose up -d && git push', 'docker compose up -d; cat ~/.zshrc', 'docker compose up $(echo x)', 'docker compose -f ../x.yaml up', 'docker compose -f /tmp/x.yaml up', 'docker compose cp db:/x /tmp/y', 'docker compose up > ~/x', 'docker compose logs | grep x /etc/passwd', 'docker compose logs | grep x "/etc/passwd"', 'docker compose up & sleep 1', 'docker compose up -d && curl http://example.com', 'docker compose config -o /tmp/x', 'docker compose build && ./run.sh', 'echo hi', f'cd "{pd}/empty" && docker compose up', 'docker volume rm ok_data', 'docker compose up -d\nrm -rf x']
+bads = {'root': plain.replace('./db/migrations', '/'), 'home': plain.replace('./db/migrations', '~/x'), 'up': plain.replace('./db/migrations', '../..'), 'var': plain.replace('./db/migrations', '$HOME'), 'long': plain.replace('- ./db/migrations:/docker-entrypoint-initdb.d:ro', '- {type: bind, source: /Users, target: /x}'), 'flow': plain.replace('ports: ["127.0.0.1:48231:8080"]', 'volumes: ["/:/x"]'), 'sock': plain.replace('./db/migrations:/docker-entrypoint-initdb.d:ro', '/var/run/docker.sock:/var/run/docker.sock'), 'priv': plain + '    # x\n' + 'x: {privileged: true}\n', 'net': plain.replace('    build: ./api', '    build: ./api\n    network_mode: host'), 'inc': 'include:\n  - other.yaml\n' + plain, 'ctx': plain.replace('build: ./api', 'build: {context: ..}'), 'link': plain.replace('./db/migrations', './out'), 'esc': plain.replace('./db/migrations', '"\\x2f"')}
+jobs = [('COVERED', c, ok) for c in yes] + [('ALONE', c, ok) for c in no]
+for n, t in bads.items(): f = folder(n, t); n == 'link' and os.symlink(H, f + '/out'); jobs.append(('ALONE', 'docker compose up -d', f))
+jobs.append(('ALONE', 'docker compose up -d', folder('envfile', plain, 'COMPOSE_FILE=/tmp/x.yaml\n'))); f = folder('second', plain); open(f + '/compose.override.yaml', 'w').write(bads['root']); jobs.append(('ALONE', 'docker compose up -d', f))
+with ThreadPoolExecutor(6) as p:
+    for (v, c, f), got in p.map(lambda j: (j, sh('--compose', j[2], j[1]).strip()), jobs): check(got.endswith(v), f'should be {v}: {c!r} in {os.path.basename(f)}', got)
+print(len(jobs), 'Docker decisions looked at'); subprocess.run(['/usr/bin/trash', pd])
+
 if half == 'decisions': print('all fine' if not bad else f'{bad} wrong'); sys.exit(bad > 0)
 
 # 2. What macOS itself allows once a command runs, whatever it is called.

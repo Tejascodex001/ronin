@@ -43,7 +43,7 @@ import Foundation
     private var doors: [Mind: (at: Date, up: Bool, eyes: Bool?)] = [:]
     func knockAgain() { doors = [:] }
     init(_ r: Ronin) { ronin = r }
-    func forget() { warming?.cancel(); warming = nil; quitLogins(); Servers.stop(); Tester.shared.close(); Gate.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    func forget() { warming?.cancel(); warming = nil; quitLogins(); Servers.stop(); Tester.shared.close(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"

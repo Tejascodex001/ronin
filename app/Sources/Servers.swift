@@ -9,7 +9,9 @@ import Foundation
         var agreed = false
         switch Guard.verdict(c) {
         case .block(let why): return "Blocked, because \(why). I never do that, even when asked. Tell the user, and don't look for a way around it."
-        case .ask(let why): guard await b.ronin.confirm("Run this command?", "\(why)\n\n\(c)", always: true) else { return Tools.no }; agreed = true
+        case .ask(let why):
+            let p = Compose.project(c, dir)
+            if !Compose.covered(p) { guard await b.ronin.confirm("Run this command?", "\(why)\n\n\(c)" + (p.map { "\nin \($0.path)\n\n\(Compose.note)" } ?? ""), always: true) else { return Tools.no }; Compose.agree(p) }; agreed = true
         case .run: guard await b.ronin.confirm("Run this command?", c, serious: !Tools.plain(c)) else { return Tools.no }
         }
         b.ronin.step("Running a command"); b.sawPrivate = true; b.sawOutside = true; Gate.begin(b); defer { Gate.end() }
