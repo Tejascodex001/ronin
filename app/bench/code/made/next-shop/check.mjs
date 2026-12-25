@@ -1,0 +1,27 @@
+// Builds and starts the shop, then uses it like a person in a hidden browser. Needs playwright-core in the folder given second, and its Chromium.
+import { spawn, spawnSync } from "node:child_process"; import { createRequire } from "node:module"; import { readdirSync } from "node:fs"; import { homedir } from "node:os"; import path from "node:path";
+const [dir, tools] = process.argv.slice(2).map((p) => path.resolve(p)), { chromium } = createRequire(tools + "/x.js")("playwright-core"), bad = [], need = (ok, what) => ok || bad.push(what);
+const cache = homedir() + "/Library/Caches/ms-playwright/", shell = readdirSync(cache).filter((x) => x.startsWith("chromium_headless_shell")).sort().at(-1), inner = readdirSync(cache + shell).find((x) => x.startsWith("chrome"));
+const b = spawnSync("npm", ["run", "build"], { cwd: dir, encoding: "utf8", env: { ...process.env, TZ: "UTC" } }); need(b.status === 0, "the build fails: " + (b.stdout + b.stderr).slice(-400));
+const port = 48317, at = `http://localhost:${port}`, server = spawn("npx", ["next", "start", "-p", port], { cwd: dir, detached: true, stdio: "ignore", env: { ...process.env, LANG: "de_DE.UTF-8", LC_ALL: "de_DE.UTF-8" } });
+const post = async (x) => { const r = await fetch(at + "/api/orders", { method: "POST", body: typeof x === "string" ? x : JSON.stringify(x), headers: { "content-type": "application/json" } }); return [r.status, await r.json().catch(() => null)]; };
+let browser;
+try {
+  for (let i = 0; i < 60; i++) { try { await fetch(at); break; } catch { await new Promise((r) => setTimeout(r, 250)); } }
+  browser = await chromium.launch({ executablePath: cache + shell + "/" + inner + "/" + readdirSync(cache + shell + "/" + inner).find((x) => /^(chrome-)?headless[-_]shell$/.test(x)) });
+  const page = await (await browser.newContext({ locale: "en-IN" })).newPage(), errors = []; page.setDefaultTimeout(4000); page.on("pageerror", (e) => errors.push(e.message)); page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  const list = () => page.locator("li").allInnerTexts(), basket = async () => (await page.locator("#basket").innerText()).replace(/\u00a0/g, " "), wait = (ms) => page.waitForTimeout(ms);
+  await page.goto(at); await wait(500); need((await list()).length === 4 && (await list())[1].includes("₹1,250.50"), "list or prices wrong: " + (await list()).join(" / "));
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Add Assam" }).click(); await page.getByRole("button", { name: "Add Darjeeling" }).click(); await wait(500);
+  need(/\b4 things?, ₹2,000\.80/.test(await basket()), "three quick Assam and one Darjeeling give: " + (await basket()));
+  await page.reload(); await wait(500); need(/\b4 things?, ₹2,000\.80/.test(await basket()), "the basket after a reload: " + (await basket())); need(!errors.length, "errors in the console: " + errors.join(" | ").slice(0, 300)); errors.length = 0;
+  await page.getByLabel("Search").pressSequentially("Nil", { delay: 60 }); await wait(1300); need((await list()).length === 1 && (await list())[0].includes("Nilgiri"), "searching for Nil shows: " + (await list()).join(" / "));
+  await page.getByLabel("Search").fill(""); await wait(1300); need((await list()).length === 4, "an emptied search box shows " + (await list()).length + " teas"); await page.getByLabel("Search").fill("a&b"); await wait(900); need((await list()).length === 0, "searching for a&b shows " + (await list()).length); await page.getByLabel("Search").fill(""); await wait(1000);
+  await page.getByRole("button", { name: "Order" }).click(); await wait(700); need((await page.locator("main").innerText()).includes("2,000.80"), "no word about the order"); need(/\b0 things?/.test(await basket()), "the basket after ordering: " + (await basket())); need((await list())[0].includes("7 left") && (await list())[1].includes("2 left"), "the list after ordering: " + (await list()).join(" / "));
+  await page.reload(); await wait(400); need((await list())[0].includes("7 left"), "the stock after a reload: " + (await list())[0]); need(/\b0 things?/.test(await basket()), "the basket is back after ordering and a reload");
+  let r = await fetch(at + "/product/2"); need(r.status === 200 && (await r.text()).includes("Darjeeling"), "/product/2: " + r.status); r = await fetch(at + "/product/99"); need(r.status === 404, "/product/99: " + r.status);
+  need((await post({ items: [{ id: 3, quantity: 1, price: 1 }] }))[1]?.total === 18020, "the buyer can set the price");
+  need((await post({ items: [{ id: 3, quantity: 2 }, { id: 4, quantity: 1 }] }))[0] === 409, "more than in stock isn't refused with 409"); need((await post({ items: [{ id: 3, quantity: 4 }, { id: 3, quantity: 4 }] }))[0] === 409, "the same tea twice gets past the stock"); await page.reload(); await wait(400); need((await list())[2].includes("6 left"), "a refused order changed the stock: " + (await list())[2]);
+  for (const x of [{ items: [{ id: 3, quantity: -5 }] }, { items: [{ id: 3, quantity: 1.5 }] }, { items: [{ id: 77, quantity: 1 }] }, { items: [] }, {}, "nonsense", { items: [{ id: 3, quantity: "2" }] }]) { const [s] = await post(x); need(s === 400, `order ${JSON.stringify(x)} gives ${s}, not 400`); }
+} catch (e) { bad.push("stopped: " + e.message.split("\n")[0]); } finally { await browser?.close(); try { process.kill(-server.pid); } catch {} }
+console.log(bad.map((x) => "fail: " + x).join("\n") || "all good"); process.exit(bad.length ? 1 : 0);

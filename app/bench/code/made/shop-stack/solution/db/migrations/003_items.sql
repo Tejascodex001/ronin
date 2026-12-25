@@ -1,0 +1,2 @@
+CREATE TABLE items (id serial PRIMARY KEY, order_id int NOT NULL REFERENCES orders(id), product text NOT NULL, quantity int NOT NULL, price numeric(10,2) NOT NULL);
+INSERT INTO items (order_id, product, quantity, price) VALUES (1,'rice',10,55.50),(1,'dal',4,120.00),(2,'oil',3,180.25),(3,'flour',20,42.10),(4,'sugar',5,44.00),(5,'tea',7,310.00),(5,'salt',2,20.00),(6,'rice',1,55.50),(7,'soap',12,35.75),(8,'soap',1,35.75);

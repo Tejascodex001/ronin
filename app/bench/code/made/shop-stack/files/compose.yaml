@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:16-alpine
+    env_file: .env
+    volumes:
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro
+      - data:/var/lib/postgresql/data
+  api:
+    build: ./api
+    env_file: .env
+    environment:
+      DB_HOST: localhost
+      DB_PORT: 5432
+    ports:
+      - "127.0.0.1:48231:8080"
+    depends_on:
+      - db
+volumes:
+  data:

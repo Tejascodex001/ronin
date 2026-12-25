@@ -7,7 +7,7 @@ Afterwards tests he never saw decide: the ones that came with the real fix, or a
   python3 run.py work axum --app <Ronin binary>   let him work, then check
   python3 run.py check axum                       only check what is there now
 """
-import json, os, pathlib, re, shutil, subprocess, sys, time
+import json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 here = pathlib.Path(__file__).resolve().parent; HOME = pathlib.Path.home()
 work = HOME / "Documents/Ronin Bench/code"; store = pathlib.Path(os.environ.get("RONIN_BENCH_CACHE", HOME / "Library/Caches/ronin-bench"))
 tasks = json.loads((here / "tasks.json").read_text())
@@ -30,14 +30,15 @@ def upstream(t, path): return must(f"git show {t['fix']}:'{path}'", source(t))
 def prepare(n, t):
     d = work / n
     if d.exists(): sys.exit(f"{d} is there already. Look at it and move it away first.")
-    d.mkdir(parents=True); must(f"git archive {t['fix']}~1 | tar x -C '{d}'", source(t))
+    if "made" in t: shutil.copytree(here / "made" / n / "files", d)
+    else: d.mkdir(parents=True); must(f"git archive {t['fix']}~1 | tar x -C '{d}'", source(t))
     # A history of one commit: he can't look up the fix, and we see exactly what he changed.
     must("git init -q && git add -A && git -c user.name=bench -c user.email=bench@localhost commit -qm start", d)
-    (d / ".git/info/exclude").open("a").write("\n.venv/\nnode_modules/\ntarget/\n"); t0 = time.time(); must(t["setup"], d, 1500); print(f"{n}: ready in {time.time() - t0:.0f} s, {d}", flush=True)
+    (d / ".git/info/exclude").open("a").write("\n.venv/\nnode_modules/\ntarget/\n"); t0 = time.time(); must(t.get("setup", "true"), d, 1500); print(f"{n}: ready in {time.time() - t0:.0f} s, {d}", flush=True)
 
 def check(n, t, d):
     "On a copy, so the hidden tests never end up where he can see them. The copy shares the disk space of the original."
-    c = pathlib.Path(f"{d}.checked"); shutil.rmtree(c, ignore_errors=True); must(f"cp -cR '{d}' '{c}'", work); why = []
+    c = pathlib.Path(f"{d}.checked"); shutil.rmtree(c, ignore_errors=True); must(f"cp -cRp '{d}' '{c}'", work); why = []
     try:
         for p in t.get("tests", []): (c / p).parent.mkdir(parents=True, exist_ok=True); (c / p).write_text(upstream(t, p))
         for i in t.get("inject", []):
@@ -51,7 +52,15 @@ def check(n, t, d):
     return why
 
 def prove(n, t):
-    d = work / n; before = check(n, t, d); must(f"git -C '{source(t)}' diff {t['fix']}~1 {t['fix']} -- " + " ".join(f"'{x}'" for x in t["code"]) + f" > '{d}.patch'", work)
+    d = work / n; before = check(n, t, d)
+    if "made" in t:
+        # "gone" are files that the right answer renames or removes.
+        g = pathlib.Path(tempfile.mkdtemp(prefix="ronin-prove-")) / n; must(f"cp -cRp '{d}' '{g}'", work); [must(f"rm -rf {x}", g) for x in t.get("gone", [])]
+        for f in (here / "made" / n / "solution").rglob("*"):
+            if f.is_file(): x = g / f.relative_to(here / "made" / n / "solution"); x.unlink(missing_ok=True); x.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(f, x)
+        after = check(n, t, g); shutil.rmtree(g.parent)
+        print(f"{n}: before the fix {'FAILS as it should' if before else 'PASSES, so the check is worthless'}; after it {'passes' if not after else 'STILL FAILS'}", flush=True); [print("   ", x[:500]) for x in (before + ["--"] + after)]; return
+    must(f"git -C '{source(t)}' diff {t['fix']}~1 {t['fix']} -- " + " ".join(f"'{x}'" for x in t["code"]) + f" > '{d}.patch'", work)
     must(f"git apply '{d}.patch'", d)
     try: after = check(n, t, d)
     finally: must(f"git apply -R '{d}.patch'", d); os.remove(f"{d}.patch")
