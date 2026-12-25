@@ -20,7 +20,7 @@ cat > $A/Info.plist <<'P'
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 </dict></plist>
 P
-# The address of the DeepSeek server is kept out of the code: put it in brain.local, one line.
-plutil -replace RoninBrain -string "$(cat brain.local 2>/dev/null || echo http://localhost:8888/v1)" $A/Info.plist
+# The address of your own server is kept out of the code: put it in brain.local, one line. Without it, Ronin starts with no brain and helps to pick one.
+plutil -replace RoninBrain -string "$(cat brain.local 2>/dev/null || true)" $A/Info.plist
 ./sign.sh $OUT/Ronin.app
 echo "built $(du -sh $OUT/Ronin.app | cut -f1)"

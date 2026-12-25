@@ -116,7 +116,7 @@ import SwiftUI
     }
 
     private var waiting: Bool { ask != nil || choice != nil }
-    private var hasBrain: Bool { !bare && (cfg.brainOn || cfg.claudeBackup) }
+    private var hasBrain: Bool { !bare && cfg.minds.contains(where: \.on) }
     private var aloud: Bool { cfg.speak && !headless && !live }
     func startTyping() { show(true); typing = true }
     func stop() { cut(); job = nil; if hearing { cancelListening() }; set(live ? .listening : .idle); if !live { settle() } }
@@ -151,7 +151,7 @@ import SwiftUI
         smile?.cancel(); glad = false
         if let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); tell(done); return }
         guard hasBrain else {
-            tell("Both my brains are switched off in Settings. I can still open apps and sites, search the web, find files, set reminders, take notes, and control sound."); return
+            tell((cfg.minds.isEmpty ? "I don't have a brain to think with yet. Pick one in Settings, Brain." : "All my brains are switched off in Settings.") + " I can still open apps and sites, search the web, find files, set reminders, take notes, and control sound."); return
         }
         do {
             try await brain.answer(text, cfg) { [weak self] c in self?.stream(c) }
@@ -186,7 +186,7 @@ import SwiftUI
     func step(_ s: String, quiet: Bool = false) { if Task.isCancelled { return }; if !quiet { steps.append(s) }; log.append(s); set(.working); if headless { print(quiet ? "  silent:" : "  step:", s) } }
     /// `serious` is for what can't easily be undone. Whether he asks at all is set in Settings, for each brain.
     func confirm(_ title: String, _ detail: String, serious: Bool = false, always: Bool = false) async -> Bool {
-        let level = brain.who.hasPrefix("DeepSeek") ? cfg.askDeep : cfg.askClaude
+        let level = brain.mind.map { m in cfg.minds.first { $0.id == m.id }?.ask ?? m.ask } ?? "serious"
         if !always, level == "never" || (level == "serious" && !serious) { if headless { print("  no need to ask:", title) }; return !Task.isCancelled }
         if headless { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree ? "-> yes" : "-> refused in test mode"); return agree }
         if Task.isCancelled { return false }

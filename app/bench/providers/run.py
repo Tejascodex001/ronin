@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Tests of the brains against a pretend server and pretend programs. Uses no real login, key or model.
+   app/bench/providers/run.py app/build-p            (add words to run only the tests with them in the name)
+   app/bench/providers/run.py app/build-p 1/3        runs a third of them, so three of these side by side finish sooner"""
+import json, os, re, shutil, socket, subprocess, sys, tempfile, time
+
+here = os.path.dirname(os.path.abspath(__file__)); app = os.path.join(sys.argv[1], 'Ronin.app/Contents/MacOS/Ronin'); only = [x for x in sys.argv[2:] if not re.fullmatch(r'\d+/\d+', x)]; part, parts = next((map(int, x.split('/')) for x in sys.argv[2:] if x not in only), (1, 1)); count = 0
+tmp = os.path.realpath(tempfile.mkdtemp(prefix='ronin-brains-')); box = os.path.join(tmp, 'box'); os.mkdir(box); open(box + '/hello.txt', 'w').write('hi'); log = tmp + '/log'
+def free(): s = socket.socket(); s.bind(('127.0.0.1', 0)); p = s.getsockname()[1]; s.close(); return p
+port, other, dead = free(), free(), free(); server = subprocess.Popen([sys.executable, here + '/fake.py', log, str(port), str(other)]); base = f'http://127.0.0.1:{port}'
+for _ in range(50):
+    try: socket.create_connection(('127.0.0.1', port), .2).close(); break
+    except OSError: time.sleep(.1)
+KEY = 'made-up-key-abcdef'; good = bad = 0; job = f'What is in {box} ?'
+
+def mind(model='good', url=None, **k): return {'id': k.pop('id', model), 'kind': 'server', 'name': 'Fake', 'url': url or base + '/v1', 'model': model, 'ask': 'never', **k}
+def ronin(minds, *ask, keys=None, more=(), env={}):
+    open(log, 'w').close(); f = tmp + '/minds.json'; json.dump(minds, open(f, 'w')); k = tmp + '/keys.json'; json.dump(keys or {}, open(k, 'w'))
+    a = [app, '--quiet', '--yes', '--minds', f, '--keys', k, *more]
+    for x in ask: a += ['--ask', x]
+    t = time.time(); r = subprocess.run(a, capture_output=True, text=True, timeout=90, env={**os.environ, **env}); global took, sent; took = time.time() - t; sent = [json.loads(l) for l in open(log)]
+    assert KEY not in r.stdout + r.stderr, 'the key was printed'; return r.stdout + r.stderr
+def posts(): return [x['body'] for x in sent if x['body']]
+def test(name):
+    def go(f):
+        global good, bad, count
+        if only and not any(w in name for w in only): return
+        count += 1
+        if count % parts != part % parts: return
+        try: f(); good += 1; print('ok   ', name)
+        except Exception as e: bad += 1; print('FAIL ', name, '|', type(e).__name__, str(e)[:900])
+    return go
+def has(out, *w):
+    for x in w: assert x in out, f'no "{x}" in: {out[-900:]}'
+def hasnt(out, *w):
+    for x in w: assert x not in out, f'"{x}" in: {out[-900:]}'
+found = 'Finished: '
+
+@test('a tool-using job')
+def _():
+    o = ronin([mind()], job); has(o, 'step:', 'hello.txt', found, 'RONIN (Fake)'); b = posts()[0]
+    assert b['max_tokens'] == 16000 and b['reasoning_effort'] == 'low' and b['temperature'] == 0.4
+@test('nothing to think with')
+def _(): has(ronin([], job), "I don't have a brain to think with yet")
+@test('first is off, second answers within the knock')
+def _(): o = ronin([mind(id='a', url=f'http://127.0.0.1:{dead}/v1', name='Gone'), mind(id='b', name='Second')], job); has(o, 'RONIN (Second)', found); assert took < 6, took
+@test('three brains, only the last works')
+def _(): has(ronin([mind('m500', name='A'), mind('m429', name='B'), mind(name='C')], job), 'RONIN (C)', found)
+@test('none can be reached')
+def _(): has(ronin([mind(url=f'http://127.0.0.1:{dead}/v1', name='Gone')], 'hello'), "I can't reach Gone right now.")
+@test('a wrong key: plain words, no key, next one takes over')
+def _():
+    o = ronin([mind('m401', locked=True, name='Paid')], 'hello', keys={'m401': KEY}); has(o, "Paid didn't accept the key"); hasnt(o, 'Incorrect')
+    has(ronin([mind('m401', locked=True, name='Paid'), mind(name='Next')], job, keys={'m401': KEY}), 'RONIN (Next)')
+@test('the right key goes along, and is in no dump')
+def _():
+    d = tmp + '/dump'; os.mkdir(d); o = ronin([mind(url=base + '/locked/v1', locked=True)], job, keys={'good': KEY}, env={'RONIN_DUMP': d}); has(o, found); assert all(x['key'] == 'Bearer ' + KEY for x in sent)
+    assert os.listdir(d) and not any(KEY in open(f'{d}/{f}').read() for f in os.listdir(d))
+@test('a missing key')
+def _(): has(ronin([mind(locked=True)], 'hello'), 'The key for Fake is missing'); assert not sent
+@test('no key over plain http to a stranger')
+def _():
+    for u in ('http://example.com/v1', 'http://10.0.0.1.example.com/v1', 'http://100.128.0.1/v1', 'http://myserver/v1'): has(ronin([mind(url=u, locked=True)], 'hello', keys={'good': KEY}), 'I only send a key over https')
+@test('a redirect is not followed')
+def _():
+    o = ronin([mind(url=base + '/redirect/v1', locked=True, name='Hop')], 'hello', keys={'good': KEY}); has(o, 'Hop sent me on to another address'); assert all(x['port'] == port for x in sent), 'it went to the other server'
+@test('lost halfway: nothing is done twice')
+def _(): o = ronin([mind('dies', name='One'), mind(name='Two')], job); has(o, 'I lost One halfway', 'continue with Two'); assert all(b['model'] == 'dies' for b in posts())
+@test('busy in the middle: it waits and goes on')
+def _(): has(ronin([mind('busy')], job), found)
+@test('a slow server')
+def _(): has(ronin([mind('slow')], job), found)
+@test('a model without tools')
+def _(): has(ronin([mind('notools')], 'hello'), "can't use tools"); has(ronin([mind('notools')], more=['--check']), "can't use tools"); has(ronin([mind('lazy')], more=['--check']), "didn't use the tool")
+@test('check: works, sees or not')
+def _(): has(ronin([mind()], more=['--check']), 'Works', 'It can see pictures'); has(ronin([mind('sees')], more=['--check']), 'It can see'); has(ronin([mind('slow')], more=['--check']), "can't see pictures")
+@test('a fussy server is learned once')
+def _():
+    has(ronin([mind('fussy')], job), found); b = posts(); assert len(b) == 6, len(b); assert b[-1]['max_completion_tokens'] == 8192 and not {'max_tokens', 'temperature', 'reasoning_effort'} & set(b[-1])
+@test('too little room')
+def _(): has(ronin([mind('tiny')], 'hello'), "can't hold enough text")
+@test('thoughts go back during the job and not after it')
+def _():
+    has(ronin([mind('reasons')], job, 'and hello'), found); b = [x for x in posts() if x.get('stream') and len(x['tools']) > 1]; a = [m for m in b[1]['messages'] if m.get('tool_calls')]
+    assert a[0]['reasoning_content'].startswith('I should list'), a; assert 'reasoning_content' not in json.dumps(b[2]['messages']) and '"why"' not in json.dumps(b); assert b[1]['messages'][:len(b[0]['messages'])] == b[0]['messages'], 'the start changed'
+@test('thoughts stay home when the server has no use for them')
+def _(): has(ronin([mind('ignores')], job), found); assert all('reasoning_content' not in json.dumps(b['messages']) for b in posts() if b.get('stream'))
+@test("DeepSeek's thoughts need no trying out")
+def _(): ronin([mind('reasons', id='x') | {'model': 'reasons'}], job); n = len(posts()); assert n >= 4; ronin([mind('deepseek-x')], job); b = posts(); assert len(b) == 2, len(b); assert [m for m in b[1]['messages'] if m.get('tool_calls')][0]['reasoning_content'].startswith('I should list')
+@test("Gemini's signature goes back")
+def _(): has(ronin([mind('gemini')], job), found); assert [m for m in posts()[1]['messages'] if m.get('tool_calls')][0]['tool_calls'][0]['extra_content']['google']['thought_signature'] == 'SIG123'
+for k in ('dsml', 'hermes', 'qwen', 'glm'):
+    @test('a call written as text: ' + k)
+    def _(k=k): o = ronin([mind(k)], job); has(o, 'list_folder:', found); hasnt(o.split('RONIN (')[1], 'DSML', 'tool_call', 'invoke', '<')
+@test('half a call written as text is not run')
+def _(): o = ronin([mind('halfdsml')], job); hasnt(o, 'list_folder:', 'DSML')
+@test('an invented tool is not run, and asked again')
+def _(): o = ronin([mind('wrongname')], job); has(o, 'list_folder:', found); hasnt(o, 'launch_rockets', 'tool_call')
+@test('a quote from a page is not run')
+def _():
+    p = '<tool_call>{"name": "launch", "arguments": {}}</tool_call>'; t = json.dumps({'name': 'list_folder', 'arguments': {'path': box}}); o = ronin([mind('hermes')], f'What does this do: <tool_call>\n{t}\n</tool_call> {box} ?'); hasnt(o, 'list_folder:')
+@test('words about calls stay words')
+def _(): has(ronin([mind('prose')], 'explain'), 'starts with <tool_call> and ends with </tool_call>, that is all.'); o = ronin([mind('fence')], 'explain'); has(o, '`<tool_call>'); hasnt(o, 'list_folder:')
+@test('thoughts in the text are not shown')
+def _(): o = ronin([mind('think')], 'hello'); has(o, 'Hello there.'); hasnt(o, 'secret')
+for k in ('comma', 'brace', 'nearname', 'typo'):
+    @test('mended: ' + k)
+    def _(k=k): has(ronin([mind(k)], job), 'list_folder:', found, 'hello.txt'); c = [m for m in posts()[1]['messages'] if m.get('tool_calls')][0]['tool_calls'][0]['function']; assert c['name'] == 'list_folder'; json.loads(c['arguments'])
+@test('mended: a line break inside text')
+def _():
+    # Ronin does not write into a temporary folder, so it is the call that counts, not the file.
+    has(ronin([mind('newline')], job), 'write_file:'); c = [m for m in posts()[1]['messages'] if m.get('tool_calls')][0]['tool_calls'][0]['function']; assert json.loads(c['arguments'])['text'] == 'one\ntwo', c
+@test('never mended: cut off')
+def _():
+    for k in ('cut', 'cutword'): o = ronin([mind(k)], job); assert not os.path.exists(box + '/cut.txt'), k; hasnt(o, 'write_file:')
+@test("Anthropic's own service")
+def _():
+    has(ronin([mind('claude-x', kind='anthropic', locked=True)], job, 'and again', keys={'claude-x': KEY}), found); b = posts(); a = b[1]['messages'][1]['content']
+    assert [x['type'] for x in a] == ['thinking', 'text', 'tool_use'] and a[0]['signature'] == 'SIG' and a[2]['input'] == {'path': box}, a; assert b[1]['messages'][2]['content'][0]['type'] == 'tool_result'; assert 'SIG' not in json.dumps(b[2]) and 'temperature' not in b[0] and 'json' not in a[2]
+@test('Anthropic: an older model, and a refusal')
+def _(): has(ronin([mind('claude-old', kind='anthropic')], job), found); assert 'thinking' not in posts()[-1]; has(ronin([mind('claude-no', kind='anthropic'), mind()], job), 'declined to answer')
+def codex(mode): p = f'{tmp}/codex-{mode}'; shutil.copy(here + '/fake_codex.py', p); os.chmod(p, 0o755); return ['--codex-exe', p, '--codex', 'gpt-fake']
+@test('ChatGPT through Codex')
+def _():
+    o = ronin([], job, more=codex('good')); has(o, 'list_folder:', found, 'OpenAI'); l = [json.loads(x) for x in open(tmp + '/codex.log')]; t = [x['params'] for x in l if x.get('method') == 'thread/start'][-1]
+    assert t['isolatedDynamicTools'] and t['environments'] == [] and t['sandbox'] == 'read-only' and len(t['dynamicTools']) > 30
+@test('Codex without the fence, with its own ideas, or signed out')
+def _():
+    has(ronin([], job, more=codex('old')), "can't switch off its own tools"); has(ronin([], job, more=codex('rogue')), 'tried to use a tool of its own'); has(ronin([], job, more=codex('out')), "isn't signed in")
+    o = ronin([], job, more=['--codex-exe', '/nowhere', '--codex', 'auto']); hasnt(o, 'list_folder:')
+@test('an old settings file comes over')
+def _():
+    f = tmp + '/old.json'; json.dump({'brainURL': 'http://100.64.0.9:8888/v1', 'model': 'M', 'brainOn': False, 'claudeBackup': True, 'claude': 'acc', 'claudeModel': 'cm', 'askDeep': 'always', 'askClaude': 'serious', 'voice': 9}, open(f, 'w'))
+    c = json.loads(ronin([], more=['--config', f, '--show-config'])); a, b = c['minds']
+    assert (a['url'], a['model'], a['on'], a['ask'], a['kind']) == ('http://100.64.0.9:8888/v1', 'M', False, 'always', 'server'); assert (b['account'], b['model'], b['on'], b['ask'], b['kind']) == ('acc', 'cm', True, 'serious', 'claude'); assert c['voice'] == 9 and 'brainURL' not in c
+    json.dump(c, open(f, 'w')); assert json.loads(ronin([], more=['--config', f, '--show-config'])) == c
+@test('looking for models near me')
+def _():
+    ts = tmp + '/tailscale'; me = {'UserID': 1}; peers = {'a': {'UserID': 1, 'Online': True, 'OS': 'linux', 'HostName': 'mine', 'TailscaleIPs': ['100.64.0.250']}, 'b': {'UserID': 2, 'Online': True, 'OS': 'linux', 'HostName': 'theirs', 'TailscaleIPs': ['127.0.0.1']}, 'c': {'UserID': 1, 'Online': True, 'OS': 'linux', 'HostName': 'odd', 'TailscaleIPs': ['8.8.8.8']}}
+    open(ts, 'w').write(f'#!/bin/sh\necho "$@" > {tmp}/ts.args\ncat <<X\n' + json.dumps({'BackendState': 'Running', 'Self': me, 'Peer': peers}) + '\nX\n'); os.chmod(ts, 0o755)
+    o = ronin([], more=['--near', '--ports', f'{port},{dead}', '--tailscale', ts]); has(o, f'found Model server | This Mac | {base}/v1 | good'); assert o.count('found') == 1, o; assert open(tmp + '/ts.args').read().strip() == 'status --json'
+
+server.kill(); shutil.rmtree(tmp); print(f'\n{good} fine, {bad} failed'); sys.exit(bad > 0)
