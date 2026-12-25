@@ -11,7 +11,8 @@ def java():
     l = [os.environ.get('JAVA_HOME', ''), '/Applications/Android Studio.app/Contents/jbr/Contents/Home', *sorted(glob.glob('/opt/homebrew/opt/openjdk*/libexec/openjdk.jdk/Contents/Home')), *glob.glob('/Library/Java/JavaVirtualMachines/*/Contents/Home')]
     return next((p for p in l if p and os.path.exists(p + '/bin/javac')), None) or sys.exit('No Java found.')
 home = java(); env = {**os.environ, 'JAVA_HOME': home, 'PATH': home + '/bin:' + os.environ['PATH']}
-def run(*a): subprocess.run(a, check=True, env=env, stdout=subprocess.DEVNULL)
+def run(*a):
+    r = subprocess.run(a, env=env, capture_output=True, text=True); r.returncode and sys.exit(r.stdout + r.stderr)
 def dex(source, out, least):
     """36 is named, so that the reader comes out the same whatever else is installed."""
     jar = newest('/platforms/android-36/') + 'android.jar' if os.path.exists(sdk + '/platforms/android-36') else newest('/platforms/android-*') + '/android.jar'
@@ -22,7 +23,7 @@ def app(to):
         jar = dex(here + '/app/Main.java', t, '24'); tools = newest('/build-tools/*')
         run(tools + '/aapt2', 'link', '-o', t + '/a.apk', '-I', jar, '--manifest', here + '/app/AndroidManifest.xml')
         with zipfile.ZipFile(t + '/a.apk', 'a') as z: z.write(t + '/classes.dex', 'classes.dex')
-        run(tools + '/zipalign', '-f', '4', t + '/a.apk', t + '/b.apk'); key = to + '.keystore'
+        run(tools + '/zipalign', '-f', '4', t + '/a.apk', t + '/b.apk'); key = os.path.expanduser('~/Library/Caches/ronin-bench.keystore')   # the same key every time, or Android refuses the next build
         if not os.path.exists(key): run(home + '/bin/keytool', '-genkeypair', '-keystore', key, '-storepass', 'android', '-alias', 'a', '-keyalg', 'RSA', '-validity', '10000', '-dname', 'CN=Test')
         run(tools + '/apksigner', 'sign', '--ks', key, '--ks-pass', 'pass:android', '--out', to, t + '/b.apk')
 def reader():
