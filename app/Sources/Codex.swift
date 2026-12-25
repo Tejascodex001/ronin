@@ -6,8 +6,8 @@ import Foundation
     typealias Trouble = Claude.Trouble
     nonisolated(unsafe) static var fake: String?   // the test mode puts a stand-in here
     static var exe: String? { if let fake { return fake }; return (searchPath.components(separatedBy: ":") + ["/Applications/Codex.app/Contents/Resources", "/Applications/ChatGPT.app/Contents/Resources"]).map { $0 + "/codex" }.first { FileManager.default.isExecutableFile(atPath: $0) } }
-    /// The accounts set up in T3 Code, or the one normal login.
-    static func accounts() -> [T3.Account] { T3.accounts("codex", "ChatGPT") }
+    /// The accounts set up in T3 Code, or the one normal login, and those added in Settings.
+    static func accounts() -> [T3.Account] { Logins.more(.codex, T3.accounts("codex", "ChatGPT")) }
 
     private final class Turn {
         let words: AsyncThrowingStream<String, Error>, out: AsyncThrowingStream<String, Error>.Continuation, brain: Brain
@@ -84,7 +84,7 @@ import Foundation
             let t = self.turn; self.turn = nil; t?.tools.forEach { $0.cancel() }; t?.out.finish(throwing: Trouble(text: "\(self.name) stopped without saying why.")); self.quit()
         }
         _ = try await call("initialize", ["clientInfo": ["name": "ronin_assistant", "title": "Ronin", "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1"], "capabilities": ["experimentalApi": true]]); send(["method": "initialized"])
-        let who = try await call("account/read", [:]); guard who["account"] is [String: Any] else { throw Trouble(text: "Codex isn't signed in. Open Terminal, type \"codex login\", sign in with your ChatGPT account, and try again.") }
+        let who = try await call("account/read", [:]); guard who["account"] is [String: Any] else { throw Trouble(text: "Codex isn't signed in. Add your ChatGPT account in Settings, Brain, or type \"codex login\" in Terminal.") }
     }
     /// A fenced-in talk. An older Codex does not know the fence and would quietly hand out its shell, so first comes a request that only a Codex with the fence refuses.
     private func begin(_ model: String, _ system: String) async throws {

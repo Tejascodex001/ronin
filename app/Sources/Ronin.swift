@@ -63,7 +63,7 @@ import SwiftUI
     /// Results to show, unless the answer they belong to was cut off.
     func found(_ h: [Hit]) { if !Task.isCancelled, quietBrain == nil { hits = h } }
     var userTalking: Bool { live && !heard.isEmpty }
-    func show(_ v: Bool) { hide?.cancel(); if v, !headless { brain.wake(cfg) }; if open != v { open = v; onOpen?(v) } }
+    func show(_ v: Bool) { hide?.cancel(); if v, !headless { brain.wake(cfg); if cfg.sense { Sense.shared.wake() } }; if open != v { open = v; onOpen?(v) } }
     private func settle() {
         guard job == nil, ask == nil, choice == nil, !hearing, !voice.busy else { return }
         if live { return set(.listening) }
@@ -126,6 +126,8 @@ import SwiftUI
         handle(t)
     }
     private var asked = Date.distantPast
+    /// When the small model last did something, see Sense.
+    var guessed = Date.distantPast
     /// "Stop", also as "okay, can you stop". `whole`: nothing else was said.
     static func halts(_ t: String, whole: Bool) -> Bool { t.groups("^(?:(?:no|hey|ronin|ok|okay|please|just|can|could|you|now)[,. ]+)*(?:stop|wait|hold on|cancel)\\b" + (whole ? "(?:[,. ]+(?:it|that|this|now|please|there|a (?:second|moment|minute)))*[.!? ]*$" : "")) != nil }
     /// "Hello?", "can you hear me?", "am I audible?"
@@ -151,6 +153,7 @@ import SwiftUI
             // Anything longer is a new instruction, so it counts as a no and he does the new thing.
             guard text.split(separator: " ").count > 2 else { return set(.asking) }
         }
+        if Date().timeIntervalSince(guessed) < 20, text.groups("^(?:no|not|wrong|undo|i (?:said|did ?n.?t|meant?)|that.?s not|why did)\\b") != nil { Trail.add("  the small model may have guessed wrong: \(text.prefix(100))"); guessed = .distantPast }
         let old = latest; cut(); log = []; asked = Date(); show(true); you = text; by = ""; set(.thinking)
         job = Task {
             await old?.value   // it leaves at once when cut off, and first writes down how far it got
@@ -170,6 +173,7 @@ import SwiftUI
         var text = text; let (said, job) = await brain.turn(text, cfg); if Task.isCancelled { return }; if let said { Trail.add("ASKED \(text)"); Trail.add("  \(said)"); tell(said); return }; text = job
         if let s = Knowhow.teach(text) { tell(s); return }
         if let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); tell(done); return }
+        if let done = await sensed(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); tell(done); return }; if Task.isCancelled { return }
         guard hasBrain else {
             tell((cfg.minds.isEmpty ? "I don't have a brain to think with yet. Pick one in Settings, Brain." : "All my brains are switched off in Settings.") + " I can still open apps and sites, search the web, find files, set reminders, take notes, and control sound."); return
         }
@@ -302,7 +306,7 @@ import SwiftUI
     private func browser(_ s: String) -> Bool { s.groups("^(?:the |my |a )?(?:web |internet |default )?browser$") != nil }
     private func simple(_ t: String) -> Bool {
         if !hasBrain, t.groups("^(?:search|google|look up)\\b .+$") != nil { return true }
-        if let g = t.groups("^(?:open|launch|start) (.+)$") { return browser(g[1]) || Mac.app(g[1]) != nil || Mac.site(g[1]) != nil }
+        if let g = t.groups("^(?:open up|bring up|pull up|fire up|start up|open|launch|start) (.+)$") { return browser(g[1]) || Mac.app(g[1]) != nil || Mac.site(g[1]) != nil }
         if t.groups(Ronin.levels) != nil { return true }
         return t.groups("^(?:(?:set |turn |put )?(?:the )?(?:volume|sound)\\b.*\\d+|(?:turn |the |volume )*(?:volume )?(?:up|down)|mute|unmute|play|pause|next(?: song| track)?|previous(?: song| track)?)$") != nil
     }
@@ -333,10 +337,12 @@ import SwiftUI
         if t.groups("^(what(?:'s| is) the time|what time is it|time)$") != nil { let f = DateFormatter(); f.dateFormat = "h:mm a"; return "It's \(f.string(from: Date()))." }
         if t.groups("^(what(?:'s| is) (?:the date|today's date)|what day is it(?: today)?)$") != nil { let f = DateFormatter(); f.dateFormat = "EEEE, d MMMM"; return "It's \(f.string(from: Date()))." }
         if let g = t.groups("^(?:open|show me|show) (?:me )?(?:a |the )?(?:(?:web|google|internet) )?search(?: results)? (?:for|on|about) (.+)$") { step("Opening a search"); return Mac.openURL(Web.resultsPage(g[1])) }
-        if let g = t.groups("^(?:open|launch|start) (.+)$") {
+        if let g = t.groups("^(?:open up|bring up|pull up|fire up|start up|open|launch|start) (.+)$") ?? (Mac.exact(t) ? ["", t] : nil) {
             let named = g[1].groups(" app$") != nil
             if browser(g[1]), let id = Mac.browser(mine: true), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { let n = u.deletingPathExtension().lastPathComponent; step("Opening \(n)"); return await Mac.openApp(n) }
             if let a = Mac.app(g[1]) { step("Opening \(a.name)"); return await Mac.openApp(a.name) }
+            // More than one fits: you say which, he never guesses.
+            if case .several(let l) = Mac.named(g[1]), let id = await choose("Which one?", l.prefix(9).map { .init(id: $0.name, title: $0.name) }) { step("Opening \(id)"); return await Mac.openApp(id) } else if case .several = Mac.named(g[1]) { return "All right, nothing opened." }
             if !named, let u = Mac.site(g[1]) { step("Opening \(u.host() ?? "")"); return Mac.openURL(u) }
             if hasBrain { return nil }
             let w = g[1].replacing(regex: "^(the|my) | (file|document|folder)$", with: ""); step("Finding \(w)"); found(await Mac.findFiles(w))

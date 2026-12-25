@@ -3,6 +3,7 @@ app/build*/
 !app/build.sh
 app/vendor/lib/
 app/vendor/voice/
+app/vendor/understand/
 app/web/
 node_modules/
 web/humanoit/

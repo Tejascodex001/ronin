@@ -3,7 +3,7 @@
    app/bench/providers/route.py app/build-r    (needs app/brain.local; two jobs at a time)"""
 import os, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
-here = os.path.dirname(os.path.abspath(__file__)); app = os.path.join(sys.argv[1], 'Ronin.app/Contents/MacOS/Ronin'); brain = open(here + '/../../brain.local').read().strip()
+here = os.path.dirname(os.path.abspath(__file__)); app = os.path.join(sys.argv[1], 'Ronin.app/Contents/MacOS/Ronin'); brain = open(here + '/../../brain.local').read().split()[0]
 home = os.path.expanduser('~/Ronin Bench'); os.makedirs(home, exist_ok=True); d = tempfile.mkdtemp(prefix='route-', dir=home); fake = d + '/claude-ok'; shutil.copy(here + '/fake_claude.py', fake); os.chmod(fake, 0o755)
 p = d + '/cart'; os.makedirs(p + '/src'); open(p + '/package.json', 'w').write('{"name":"cart","scripts":{"test":"node test.js"}}'); open(p + '/src/total.js', 'w').write('exports.total = l => l.reduce((a, x) => a + x.price, 0)\n')
 open(p + '/test.js', 'w').write("const {total} = require('./src/total'); if (total([{price: 2, qty: 3}]) !== 6) { console.error('wrong total'); process.exit(1) }\n"); open(p + '/README.md', 'w').write('Cart. Recieve items.\n'); open(d + '/bills.csv', 'w').write('a,10\nb,20\n')

@@ -72,7 +72,7 @@ import Foundation
     static func look(_ a: T3.Account) async -> (trouble: String?, models: [Wire.Model]) {
         guard here else { return ("Claude Code isn't installed on this Mac.", []) }
         let s = await run(exe, ["auth", "status"], timeout: 15, clean: true, env: a.home.map { ["CLAUDE_CONFIG_DIR": $0] } ?? [:])
-        if let j = (try? JSONSerialization.jsonObject(with: Data(s.out.utf8))) as? [String: Any], j["loggedIn"] as? Bool == false { return ("\(a.name) is signed out. Open Terminal, type \"claude\", sign in, and try again.", []) }
+        if let j = (try? JSONSerialization.jsonObject(with: Data(s.out.utf8))) as? [String: Any], j["loggedIn"] as? Bool == false { return ("\(a.name) is signed out. Sign in under \"Your accounts\" in Settings, Brain, or type \"claude\" in Terminal.", []) }
         let r = await run(exe, ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"], cwd: FileManager.default.temporaryDirectory, timeout: 20, cap: 2_000_000,
                           input: #"{"type":"control_request","request_id":"look","request":{"subtype":"initialize"}}"# + "\n", clean: true, env: a.home.map { ["CLAUDE_CONFIG_DIR": $0] } ?? [:])
         for l in r.out.components(separatedBy: "\n") {

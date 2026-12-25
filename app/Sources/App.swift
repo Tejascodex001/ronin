@@ -23,7 +23,7 @@ import SwiftUI
     func applicationDidFinishLaunching(_ n: Notification) {
         Config.lock(); ronin = Ronin(resources: res); Hand.pace = ronin.cfg.pointer
         #if RONIN_TEST
-        if args.contains(where: { ["--ask", "--pointer", "--say", "--hear", "--tool", "--guard", "--compose", "--heard", "--plain", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--job", "--pretend", "--connections"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--ask", "--pointer", "--say", "--hear", "--tool", "--guard", "--compose", "--heard", "--plain", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--job", "--pretend", "--connections"].contains($0) }) { Task { await headless() }; return }
         #endif
         #if RONIN_TEST
         let shown = args.contains("--demo")
@@ -57,7 +57,7 @@ import SwiftUI
     }
     /// Opening the app again, from Spotlight or the Dock, brings him back and opens the panel.
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if card != nil { type() }; return false }
-    func applicationWillTerminate(_ n: Notification) { Servers.quit(); Connect.shared.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
+    func applicationWillTerminate(_ n: Notification) { Sense.shared.quit(); Servers.quit(); Connect.shared.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
     /// The icon sits where you left it, or in the bottom right corner. The panel opens towards the free side.
     func place() {
         let z = CGFloat(44), main = NSScreen.main?.visibleFrame ?? .zero; var p = NSPoint(x: main.maxX - z - 16, y: main.minY + 16)
@@ -137,7 +137,7 @@ import SwiftUI
     // They can say yes to everything, so they are only in test builds (TEST=1 or FAST=1). In the real app, whatever starts him can't make him do things.
     #if RONIN_TEST
     func headless() async {
-        setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; Trail.off = true; await brains()
+        setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; Trail.off = true; await brains(); ronin.cfg.sense = args.contains("--sensed")   // its start would shift the timing of the other tests
         Schedules.place = FileManager.default.temporaryDirectory.appending(path: "ronin-schedules-\(getpid()).json")
         if args.contains("--schedule-test") { let ok = ronin.cfg.minds.isEmpty ? await Schedules.test() : await Schedules.rehearse(ronin); exit(ok ? 0 : 1) }
         Knowhow.folder = ProcessInfo.processInfo.environment["RONIN_KNOWHOW"].map { URL(filePath: $0) }
@@ -224,6 +224,24 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         if let c = value("--claude") { var m = Mind.claude(c, value("--model") ?? "claude-haiku-5-5"); m.ask = mine.first { $0.kind == .claude }?.ask ?? "never"; ronin.cfg.minds.append(m) }
         if let x = value("--codex") { var m = Mind(); m.kind = .codex; m.name = "ChatGPT"; m.model = x == "auto" ? "" : x; ronin.cfg.minds.append(m) }
         if args.contains("--check") { for m in ronin.cfg.minds { print("check \(m.name):", await BrainPage.check(m, key: nil).text) } }
+        // Adds an account with a pretend program. `--code` is what the page would have shown.
+        if let k = value("--login") {
+            let kind: Mind.Kind = k == "codex" ? .codex : .claude; var got: Login?; Logins.shared.signIn(kind, name: value("--name") ?? "") { got = $0; Logins.use($0, self.ronin) }
+            let t = Date(); while got == nil, let s = Logins.shared.signing, s.trouble.isEmpty, Date().timeIntervalSince(t) < 15 { if s.link != nil, let c = value("--code") { s.code = c; s.send() }; if args.contains("--stop"), s.link != nil { s.stop() }; try? await Task.sleep(for: .milliseconds(100)) }
+            print("login:", got.map { "\($0.name) added" } ?? "none", Logins.shared.signing?.trouble ?? "")
+        }
+        // What each said name would open, among these apps: "--apps A|B --names x|y".
+        if let l = value("--apps") { Mac.pretend = l.components(separatedBy: "|") }
+        if let l = value("--names") { for n in l.components(separatedBy: "|") { let t = Date(); let r = switch Mac.named(n) { case .one(let a, _): a; case .several(let l): "ask: " + l.map(\.name).joined(separator: ", "); case .none: "none" }; print("name\t\(n)\t\(r)\t\(String(format: "%.1f", Date().timeIntervalSince(t) * 1000))") } }
+        if args.contains("--accounts-list") { for k in [Mind.Kind.claude, .codex] { for a in Logins.accounts(k) { print("account", k.rawValue, "|", a.name, "|", await Logins.signedIn(k, a.home).ok ? "in" : "out") } }; print("brains:", ronin.cfg.minds.map(\.name).joined(separator: ", ")) }
+        if let n = value("--drop") { if let l = Logins.shared.own.first(where: { $0.name == n }) { await Logins.shared.remove(l); print("dropped", n) } }
+        // Only says what the small model makes of each line; nothing is done.
+        if let f = value("--sense") {
+            print("sense ready:", Sense.shared.here && Sense.shared.fits)
+            // Made-up brains, so the test is the same on every Mac.
+            let doors = [Switch.Door(title: "DeepSeek", note: "", mind: Mind.deepseek("http://localhost:1/v1"))] + (1...3).map { Switch.Door(title: "Claude \($0)", note: "", mind: Mind.claude("c\($0)", "")) }
+            for l in ((try? String(contentsOfFile: f, encoding: .utf8)) ?? "").split(separator: "\n") { let t = Date(), r = await Sense.shared.read(String(l), doors, wait: 20); print("sense\t\(l)\t\(r.map { "\($0.act)" } ?? "other")\t\(Int(Date().timeIntervalSince(t) * 1000))") }; Sense.shared.quit()
+        }
         if args.contains("--near") { if let p = value("--ports") { Near.ports = p.components(separatedBy: ",").compactMap { Int($0).map { ($0, "Model server") } } }; for f in await Near.look() { print("found", f.name, "|", f.place, "|", f.url, "|", f.models.joined(separator: ", ")) } }
         // Whether a key survives an update: "make" with one build, "read" with the next. macOS may not put up a question while this runs.
         if let w = value("--keytest") {

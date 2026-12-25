@@ -10,29 +10,49 @@ enum Mac {
     }()
 
     // MARK: apps
+    nonisolated(unsafe) static var pretend: [String]?   // the test mode puts made-up names here
+    /// Every app on this Mac, read fresh each time: that takes a few thousandths of a second, and a new app counts at once.
     static func apps() -> [(name: String, url: URL)] {
-        let home = NSHomeDirectory()
+        if let pretend { return pretend.map { ($0, URL(filePath: "/Applications/\($0).app")) } }
+        let home = NSHomeDirectory(), m = FileManager.default
         var out: [(String, URL)] = [("Finder", URL(filePath: "/System/Library/CoreServices/Finder.app"))]
-        for d in ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", home + "/Applications"] {
-            for f in (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [] where f.hasSuffix(".app") { out.append((String(f.dropLast(4)), URL(filePath: d + "/" + f))) }
+        func add(_ d: String, deeper: Bool) {
+            for f in ((try? m.contentsOfDirectory(atPath: d)) ?? []).sorted() { if f.hasSuffix(".app") { out.append((String(f.dropLast(4)), URL(filePath: d + "/" + f))) } else if deeper, !f.hasPrefix("."), f != "Utilities", !f.contains(".") { add(d + "/" + f, deeper: false) } }
         }
+        // Some makers put their apps in a folder of their own.
+        for d in ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", home + "/Applications"] { add(d, deeper: d == "/Applications" || d.hasPrefix(home)) }
         return out
     }
     static func key(_ s: String) -> String { String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }) }
     /// The name of your own browser, looked up once, so the instructions stay the same.
     static let browserName = app("browser")?.name
-    static func app(_ name: String) -> (name: String, url: URL)? {
-        // "My browser" is the one that links open in.
-        if name.groups("^(?:the |my |a |default |web |internet )*browser$") != nil, let id = browser(mine: true), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { return (u.deletingPathExtension().lastPathComponent, u) }
-        let k = key(name.replacing(regex: "^(the|my) | app(lication)?$", with: "")); guard k.count > 1 else { return nil }
-        let nick = ["vscode": "visualstudiocode", "code": "visualstudiocode", "chrome": "googlechrome", "word": "microsoftword", "excel": "microsoftexcel", "settings": "systemsettings", "calender": "calendar"]
-        let all = apps(), want = [k, nick[k]].compactMap { $0 }
-        for w in want { if let a = all.first(where: { key($0.name) == w }) { return a } }
-        if k.count > 2, let a = all.filter({ key($0.name).hasPrefix(k) }).min(by: { $0.name.count < $1.name.count }) { return a }
-        // Speech can be a letter or two off ("Arda" for "Ardia").
-        let near = all.map { ($0, distance(key($0.name), k)) }.min { $0.1 < $1.1 }
-        if k.count > 3, let n = near, n.1 <= max(1, k.count / 5) { return n.0 }
-        return nil
+    /// What a said name means. The same words always give the same answer, whatever is open or was used last.
+    enum Named { case one(name: String, url: URL), several([(name: String, url: URL)]), none }
+    static func named(_ name: String) -> Named {
+        // "My browser" is always the one macOS opens links in, whichever that is.
+        if name.groups("^(?:the |my |a |default |web |internet |usual )*browser(?: app)?$") != nil, let id = browser(mine: true), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { return .one(name: u.deletingPathExtension().lastPathComponent, url: u) }
+        let bare = name.replacing(regex: "^(?:the|my) | app(?:lication)?$", with: ""), k = key(bare); guard k.count > 1 else { return .none }
+        let nick = ["vscode": "visualstudiocode", "code": "visualstudiocode", "chrome": "googlechrome", "edge": "microsoftedge", "brave": "bravebrowser", "word": "microsoftword", "excel": "microsoftexcel", "powerpoint": "microsoftpowerpoint", "outlook": "microsoftoutlook", "teams": "microsoftteams", "settings": "systemsettings", "systempreferences": "systemsettings", "calender": "calendar", "quicktime": "quicktimeplayer"]
+        var seen: Set<String> = []; let all = apps().filter { seen.insert(key($0.name)).inserted }
+        // 1. The very name, then its usual short form.
+        for w in [k, nick[k]].compactMap({ $0 }) { if let a = all.first(where: { key($0.name) == w }) { return .one(name: a.name, url: a.url) } }
+        // "Google" is a website, and no reason to open Google Docs.
+        if sites[k] != nil { return .none }
+        // 2. A part of it: every said word begins a word of the name. One app: that one. More than one: nobody guesses.
+        let said = words(bare), part = all.filter { a in key(a.name).hasPrefix(k) && k.count > 2 || fits(said, words(a.name)) }
+        if part.count == 1 { return .one(name: part[0].name, url: part[0].url) }; if part.count > 1 { return .several(part) }
+        // 3. Misheard by a letter or two, when only one app is that near.
+        guard k.count > 3 else { return .none }
+        let far = all.map { ($0, distance(key($0.name), k)) }.filter { $0.1 <= max(1, k.count / 5) }, best = far.map(\.1).min(), near = far.filter { $0.1 == best }.map(\.0)
+        return near.isEmpty ? .none : near.count == 1 ? .one(name: near[0].name, url: near[0].url) : .several(near)
+    }
+    static func app(_ name: String) -> (name: String, url: URL)? { if case .one(let n, let u) = named(name) { return (n, u) }; return nil }
+    /// Only the full name of an app and nothing else was said: "WhatsApp."
+    static func exact(_ t: String) -> Bool { let k = key(t); return k.count > 3 && t.split(separator: " ").count < 5 && apps().contains { key($0.name) == k } }
+    private static func words(_ s: String) -> [String] { s.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression).lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty } }
+    private static func fits(_ said: [String], _ name: [String]) -> Bool {
+        guard said.joined().count > 1 else { return false }; var i = 0
+        for w in said { guard let n = name[i...].firstIndex(where: { $0 == w || w.count > 2 && $0.hasPrefix(w) }) else { return false }; i = n + 1 }; return true
     }
     static func distance(_ a: String, _ b: String) -> Int {
         let a = Array(a), b = Array(b); var r = Array(0...b.count)
@@ -40,7 +60,9 @@ enum Mac {
         return r[b.count]
     }
     static func openApp(_ name: String, show: Bool = true) async -> String {
-        guard let a = app(name) else { return "I can't find an app called \(name)." }
+        let a: (name: String, url: URL)
+        switch named(name) { case .one(let n, let u): a = (n, u); case .several(let l): return "Several apps fit \"\(name)\": \(l.map(\.name).joined(separator: ", ")). Nothing was opened. Use the full name, and ask the user if it isn't clear which one."; case .none: return "I can't find an app called \(name)." }
+        if pretend != nil { return "Opening \(a.name)." }
         let c = NSWorkspace.OpenConfiguration(); c.activates = show
         do { _ = try await NSWorkspace.shared.openApplication(at: a.url, configuration: c); return show ? "Opening \(a.name)." : "\(a.name) is open behind the user's window. Look at it with look_at_screen." } catch { return "\(a.name) didn't open: \(error.localizedDescription)" }
     }
@@ -141,6 +163,8 @@ enum Mac {
         guard let id = (up.first { $0.isActive } ?? up.first { $0.bundleIdentifier == main } ?? up.first)?.bundleIdentifier, id.groups("^[A-Za-z0-9.-]+$") != nil else { return nil }
         return id
     }
+    /// The names of all browsers on this Mac, in small letters.
+    static let browserNames: [String] = NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!).filter { (Bundle(url: $0)?.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String])?.contains("NSUserActivityTypeBrowsingWeb") == true }.map { $0.deletingPathExtension().lastPathComponent.lowercased() }
     static func currentPage() async -> (url: String, text: String)? {
         guard let id = browser() else { return nil }
         let r = await run("/usr/bin/osascript", ["-e", browserScript(id)], timeout: 45); guard r.code == 0 else { return nil }

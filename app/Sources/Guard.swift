@@ -77,7 +77,7 @@ enum Guard {
         flush(); return out.replacing(regex: "\\s+", with: " ").replacing(regex: "(^|[;&|({]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)+", with: "$1")
     }
     /// Apps a script may use without a Yes, as long as it only reads, makes or plays something.
-    private static let everyday = "finder|system events|system settings|notes|reminders|calendar|music|spotify|tv|podcasts|photos|safari|google chrome|ardia|arc|brave browser|microsoft edge|firefox|textedit|preview|pages|numbers|keynote|calculator|maps"
+    private static let everyday = "finder|system events|system settings|notes|reminders|calendar|music|spotify|tv|podcasts|photos|textedit|preview|pages|numbers|keynote|calculator|maps" + Mac.browserNames.map { "|" + NSRegularExpression.escapedPattern(for: $0) }.joined()
     /// A script is gentle when every app in it is a named everyday one and none of its own words delete, send, run other code or switch the Mac off. Words inside quotes are only text.
     private static func gentle(_ c: String) -> Bool {
         if c.groups("[$`«»]|javascript|\\bosascript\\b.*\\s-\\w*l\\b") != nil { return false }

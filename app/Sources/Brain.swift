@@ -323,7 +323,9 @@ import Foundation
     /// One round: the whole talk goes out, words and tool calls come back.
     private func stream(_ m: Mind, _ talk: [[String: Any]], tools: Bool, chunk: (String) -> Void) async throws -> Wire.Reply {
         let t0 = Date(); var t1: Date?; defer { if ronin.headless { print(String(format: "  brain: %.1f s to first word, %.1f s in all", (t1 ?? Date()).timeIntervalSince(t0), Date().timeIntervalSince(t0))) } }
-        return try await Wire.say(m, system: system(clock: false), talk: talk, tools: Tools.all, use: tools, effort: deep ? "medium" : Brain.think, patience: acted || alone ? 8 : picked ? 2 : 0, dump: { self.dump($0, talk.count) }, stumbled: { [ronin] in ronin.step("The line to \(m.name) is bad, trying again", quiet: true) }) { if t1 == nil { t1 = Date() }; chunk($0) }
+        let a = try await Wire.say(m, system: system(clock: false), talk: talk, tools: Tools.all, use: tools, effort: deep ? "medium" : Brain.think, patience: acted || alone ? 8 : picked ? 2 : 0, dump: { self.dump($0, talk.count) }, stumbled: { [ronin] in ronin.step("The line to \(m.name) is bad, trying again", quiet: true) }) { if t1 == nil { t1 = Date() }; chunk($0) }
+        // One line for each step, so it can be seen later where the time went: in the queue, in thinking or in writing.
+        if m.kind != .anthropic { Trail.add(String(format: "  %@: %.1f s, first %.1f s of it waiting, %d letters, %d of them thoughts", m.name, Date().timeIntervalSince(t0), a.wait, a.letters, a.why.count)) }; return a
     }
     /// For looking into what was sent. Keys travel in the head of a request, so they are never in here.
     private func dump(_ d: Data?, _ n: Int) { if ronin.headless, let p = ProcessInfo.processInfo.environment["RONIN_DUMP"] { try? d?.write(to: URL(filePath: p + "/\(n).json")) } }

@@ -16,6 +16,7 @@ struct Config: Codable {
     var pitch = 0.96
     var metallic = true
     var showSteps = true     // the small "Running a command" lines in the panel
+    var sense = true         // the small model helps the fixed rules, once it is downloaded, see Sense
     var overdrive = false    // asks nothing and goes everywhere, see Overdrive
     var pointer = 1.0        // his own pointer: 0 is off, 1 normal, 2 slow
 
@@ -47,6 +48,7 @@ struct Config: Codable {
         listen = try c.decodeIfPresent(Bool.self, forKey: .listen) ?? z.listen
         spot = try c.decodeIfPresent([Double].self, forKey: .spot)
         showSteps = try c.decodeIfPresent(Bool.self, forKey: .showSteps) ?? z.showSteps
+        sense = try c.decodeIfPresent(Bool.self, forKey: .sense) ?? z.sense
         overdrive = try c.decodeIfPresent(Bool.self, forKey: .overdrive) ?? z.overdrive
         pointer = try c.decodeIfPresent(Double.self, forKey: .pointer) ?? z.pointer
     }

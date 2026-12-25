@@ -8,7 +8,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
 
 /// The line to a server: asks, listens while the answer comes in, and learns what this server does not like.
 @MainActor enum Wire {
-    struct Reply { var text = "", calls: [Brain.Call] = [], long = false, whole = false, why = "", blocks: [[String: Any]] = [], garbled = false, markup = "", spent = 0 }
+    struct Reply { var text = "", calls: [Brain.Call] = [], long = false, whole = false, why = "", blocks: [[String: Any]] = [], garbled = false, markup = "", spent = 0, wait = 0.0, letters = 0 }
     enum Trouble: LocalizedError {
         case status(Int, String, Mind), noTools(Mind), noKey(Mind), badAddress(Mind), small(Mind), declined(Mind)
         /// Plain words, and never the server's own text where that could hold a key.
@@ -139,12 +139,13 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
             if let j = (try? JSONSerialization.jsonObject(with: Data(t.utf8))) { t = said(j) ?? t }
             throw Trouble.status(h.statusCode, (h.value(forHTTPHeaderField: "retry-after").flatMap(Int.init).map { "[wait \($0)] " } ?? "") + Keys.scrub(t, sent), m)
         }
-        var a = Reply(), calls: [Int: Brain.Call] = [:], sieve = Sieve(), blocks: [Int: [String: Any]] = [:]
+        let t0 = Date(); var a = Reply(), calls: [Int: Brain.Call] = [:], sieve = Sieve(), blocks: [Int: [String: Any]] = [:]
         func words(_ s: String) { let w = sieve.add(s); if !w.isEmpty { a.text += w; chunk(w) } }
         do { for try await line in bytes.lines {
             guard line.hasPrefix("data:") else { continue }
             let d = line.dropFirst(5).trimmingCharacters(in: .whitespaces); if d == "[DONE]" { a.whole = true; break }
             guard let j = try? JSONSerialization.jsonObject(with: Data(d.utf8)) as? [String: Any] else { continue }
+            if a.wait == 0 { a.wait = Date().timeIntervalSince(t0) }
             if let e = j["error"], !(e is NSNull) { throw Trouble.status((e as? [String: Any])?["code"] as? Int ?? 500, Keys.scrub(said(j) ?? "", sent), m) }
             if let u = j["usage"] as? [String: Any] { a.spent = u["prompt_tokens"] as? Int ?? a.spent }
             if m.kind == .anthropic { let w = try piece(j, &a, &blocks, m); if !w.isEmpty { words(w) }; continue }
@@ -161,6 +162,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
         } } catch let e as URLError where e.code != .cancelled && !a.text.isEmpty { Trail.add("  \(m.name) broke off in the middle of an answer: \(e.code.rawValue)") }   // what came is kept, and he is asked to go on from there
         // An answer that simply stops was cut off on the way, whatever it looks like.
         if !a.whole { a.long = true }
+        a.letters = a.text.count + a.why.count + calls.values.reduce(0) { $0 + $1.args.count }
         a.calls = calls.sorted { $0.key < $1.key }.map { var c = $0.value; if c.id.isEmpty { c.id = "call_\($0.key)" }; return c }
         for (i, b) in blocks.sorted(by: { $0.key < $1.key }) {
             var b = b; if b["type"] as? String == "tool_use" { a.calls.append(.init(id: b["id"] as? String ?? "call_\(i)", name: b["name"] as? String ?? "", args: b.removeValue(forKey: "json") as? String ?? "")) }

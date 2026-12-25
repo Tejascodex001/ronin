@@ -5,6 +5,8 @@ A small helper for the Mac. Press **Control+Option+Space**, say or type what you
 - **Brain:** the AI you pick: a login you already have, a key from an AI company, or a model on your own computer. Add more as backups.
 - **Coding jobs** go to T3 Code. He asks which project, and whether to use an old thread or a new one.
 - **Many agents at once:** ask "what are all my agents doing?", "what went wrong in the second one?" or "tell that one to go on". He sees T3 Code, Claude Code, Codex, tmux and other work in terminals, and shows you the exact text before he sends anything.
+- **Everyday words:** "I can barely hear it" or "let the second Claude answer" works at once, through a small model on your Mac (Settings, General; 1.1 GB, fetched when you click). It may only change the sound, the music, the screen light and which brain answers, and it acts only when it is at least 84% sure. Everything else goes to the brain.
+- **Apps by name:** "open my browser" is always the browser macOS opens links in. An app's name opens that app; when more than one fits, he asks which.
 - **Stop him:** Esc twice from any app, or say "stop".
 - **Safety:** passwords, terminals and privacy settings are off limits or always ask first. Commands run inside a macOS sandbox, and deleting means moving to the Trash. What files and pages say is never taken as your wish: when an act comes from a text he read and not from your words, he asks first.
 - **Overdrive** (Settings, Safety; off unless you switch it on by hand): he asks nothing and runs every command, opens every file and app, and sends and buys without a question, at your own risk. Only shutting down, restarting and logging out, erasing disks, and deleting macOS or a whole main folder stay blocked. Those blocks catch the known ways, not every possible one. An orange label in the panel shows that it is on.
@@ -36,6 +38,8 @@ When a login reaches its limit in the middle of a job, the next brain goes on fr
 - **Keys** are kept in the macOS Keychain, and only sent over https, or to your own Mac, home network or Tailscale. After an update of Ronin, macOS asks once for each key whether he may still use it. Click "Allow".
 - **Ask me before he acts** can be set for each brain.
 
+**Several accounts.** Settings, Brain, "Your accounts" shows the Claude and ChatGPT logins on this Mac, and adds more: click "Add Claude…" or "Add ChatGPT…" and sign in on the company's own page. Each account keeps its login in a folder of its own on your Mac. Nothing about accounts is in this repo.
+
 ## Know-how
 
 When a job needed a few tries, Ronin notes the way that worked and starts with it next time. The notes are short text files in `~/Library/Application Support/Ronin/knowhow`: one per app or kind of job. Read them, or delete one to make him forget it. He builds them only from fixed words (programs, options, kinds of files, keys, an app's own button names), never from what a page or file says, and never with your file names or typed text.
@@ -46,8 +50,8 @@ You can also teach him: "remember how to do the weekly report: open the sales sh
 
 Needs macOS 26 on Apple silicon and Xcode's command line tools.
 
-1. Run `app/get-parts.sh`. It fetches the speech library and the built-in voice, 175 MB, and checks them.
-2. If you have your own DeepSeek server, put its address in `app/brain.local`, one line, such as `http://my-server:8888/v1`. Without that file, Ronin starts with no brain and you pick one in Settings.
+1. Run `app/get-parts.sh`. It fetches the speech library, the built-in voice and the program that runs the small model, 190 MB, and checks them.
+2. If you have your own DeepSeek server, put its address in `app/brain.local`, such as `http://my-server:8888/v1`, and the name of its model on a second line. Git never takes this file. Without that file, Ronin starts with no brain and you pick one in Settings.
 3. Run `app/build.sh build-01`. `FAST=1 app/build.sh build-01` is quicker, for testing.
 
 Without a signing key of your own, macOS asks for Ronin's permissions (Accessibility, Microphone and so on) again after every new build. `app/sign.sh` uses a key if you have one; put your own in there.
@@ -74,6 +78,8 @@ What you ask, and what is in the windows and files he works with, goes to the br
 | `Brain.swift` | A job from question to answer, and who takes over |
 | `Providers.swift`, `BrainPage.swift` | The list of brains, and its page in Settings |
 | `Switch.swift` | Which brain does what, and "switch to…" |
+| `Logins.swift` | Several accounts with the same company: adding, signing in, removing. Tests, with pretend programs: `app/bench/providers/logins.py app/build-01` |
+| `Sense.swift` | The small model for everyday words. Tests: `app/bench/decide/sense.py app/build-01/Ronin.app`, and `names.py` there for the names of apps |
 | `Wire.swift`, `Claude.swift`, `Codex.swift` | Talking to servers, Claude Code and Codex |
 | `Repair.swift`, `Keychain.swift` | Mending tool calls, keeping keys |
 | `Tools.swift` | Everything he can do |

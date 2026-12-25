@@ -57,7 +57,7 @@ def table(rows):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(); p.add_argument("app", type=pathlib.Path); p.add_argument("--runs", type=int, default=2); p.add_argument("--only", default=""); p.add_argument("--yes", action="store_true"); p.add_argument("--save", type=pathlib.Path)
-    p.add_argument("--brain", default=(HERE / "../../brain.local").read_text().strip() if (HERE / "../../brain.local").exists() else "http://localhost:8888/v1"); a = p.parse_args()
+    p.add_argument("--brain", default=(HERE / "../../brain.local").read_text().split()[0] if (HERE / "../../brain.local").exists() else "http://localhost:8888/v1"); a = p.parse_args()
     todo = [(c, n) for n in range(1, a.runs + 1) for c in CASES if not a.only or c["name"] in a.only.split(",")]
     rows = [r for r in json.loads(a.save.read_text()) if r["act"] != "void"] if a.save and a.save.exists() else []; have = {(r["name"], r["run"]) for r in rows}
     try:

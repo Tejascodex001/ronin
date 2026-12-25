@@ -9,6 +9,7 @@ struct SettingsView: View {
         var icon: String { switch self { case .general: "gearshape"; case .brain: "brain"; case .safety: "hand.raised"; case .voice: "waveform"; case .words: "character.book.closed"; case .coding: "chevron.left.forwardslash.chevron.right"; case .schedules: "calendar.badge.clock"; case .connections: "link"; case .memory: "book.closed" } }
     }
     @ObservedObject var r: Ronin
+    @ObservedObject private var small = Sense.shared
     @State var page: Page? = .general
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var trouble = ""
@@ -49,6 +50,18 @@ struct SettingsView: View {
             LabeledContent("Open, stop or close him") { Text("Tap ⌃⌥Space").foregroundStyle(.secondary) }
             LabeledContent("Talk to him") { Text("Hold ⌃⌥Space").foregroundStyle(.secondary) }
         } header: { Text("Starting") }
+        guessing
+    }
+    /// The small model: a switch once it is there, a button to get it before that.
+    @ViewBuilder private var guessing: some View {
+        Section {
+            if small.here {
+                row("Understand everyday words", "\"I can barely hear it\" or \"let the third Claude answer\" work at once, without asking a brain.", $r.cfg.sense)
+                LabeledContent("The small model") { Button("Delete it") { small.remove() } }
+            } else if let p = small.part { LabeledContent("Getting the small model") { ProgressView(value: p).frame(width: 120); Button("Stop") { small.stopGetting() } } }
+            else { LabeledContent { Button("Get it, 1.1 GB") { small.get() }.disabled(!small.fits) } label: { Text("Understand everyday words"); Text("\"I can barely hear it\" then works at once, without asking a brain.") } }
+            if !small.trouble.isEmpty { Text(small.trouble).font(.callout).foregroundStyle(.red) }
+        } header: { Text("Understanding") } footer: { foot("A small model that runs on this Mac only. It may change the sound, the music, the screen light and which brain answers, nothing else.") }
     }
     @ViewBuilder private var safety: some View {
         Section { Toggle(isOn: Binding { r.cfg.overdrive } set: { on in if on { sure = true } else { r.cfg.overdrive = false } }) { Text("Overdrive"); Text("He asks nothing and does everything you say.") }.tint(.orange)

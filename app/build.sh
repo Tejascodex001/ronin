@@ -7,7 +7,7 @@ mkdir -p $A/MacOS $A/Frameworks $A/Resources/voice
 # TEST=1 also puts the test modes in (--ask, --tool, --yes and so on). FAST has them too. The app you use must not have them.
 [ -n "$FAST" ] && O=(-Onone) || O=(-O); [ -n "$FAST$TEST" ] && O+=(-D RONIN_TEST)
 swiftc $O -swift-version 5 -parse-as-library -target arm64-apple-macosx26.0 -I vendor/include -L vendor/lib -lsherpa-onnx-c-api -Xlinker -rpath -Xlinker @executable_path/../Frameworks -F/System/Library/PrivateFrameworks -framework SkyLight Sources/*.swift -o $A/MacOS/Ronin
-cp vendor/lib/*.dylib $A/Frameworks/; cp vendor/voice/* $A/Resources/voice/; [ -f Ronin.icns ] && cp Ronin.icns $A/Resources/
+cp vendor/lib/*.dylib $A/Frameworks/; cp vendor/voice/* $A/Resources/voice/; mkdir -p $A/Helpers; [ -f vendor/understand/llama-server ] && cp vendor/understand/* $A/Helpers/; [ -f Ronin.icns ] && cp Ronin.icns $A/Resources/
 cat > $A/Info.plist <<'P'
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -21,9 +21,9 @@ cat > $A/Info.plist <<'P'
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 </dict></plist>
 P
-# The address of your own server is kept out of the code: put it in brain.local, one line. Without it, Ronin starts with no brain and helps to pick one.
-[ -n "$NOBRAIN" ] && B="" || B=$(cat brain.local 2>/dev/null || true)
-plutil -replace RoninBrain -string "$B" $A/Info.plist
+# The address of your own server is kept out of the code: put it in brain.local, and the name of its model on a second line. Without it, Ronin starts with no brain and helps to pick one.
+M=""; [ -n "$NOBRAIN" ] && B="" || { B=$(sed -n 1p brain.local 2>/dev/null || true); M=$(sed -n 2p brain.local 2>/dev/null || true); }
+plutil -replace RoninBrain -string "$B" $A/Info.plist; plutil -replace RoninModel -string "$M" $A/Info.plist
 mkdir -p $A/Resources/licences; cp ../NOTICES.md licences/* $A/Resources/licences/
 ./sign.sh $OUT/Ronin.app
 echo "built $(du -sh $OUT/Ronin.app | cut -f1)"

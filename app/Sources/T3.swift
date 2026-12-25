@@ -11,7 +11,7 @@ enum T3 {
     private static let data = Agents.home + "/.t3/userdata/"
 
     /// The Claudes set up in T3 Code. The first one has no name of its own there.
-    static func accounts() -> [Account] { pretend ?? accounts("claudeAgent", "Claude 1") }
+    @MainActor static func accounts() -> [Account] { pretend ?? Logins.more(.claude, accounts("claudeAgent", "Claude 1")) }
     nonisolated(unsafe) static var pretend: [Account]?   // the test mode puts made-up ones here
     /// The same for another program, such as "codex". Without T3 Code there is one account: the normal login of that program.
     static func accounts(_ driver: String, _ plain: String) -> [Account] {
@@ -21,7 +21,7 @@ enum T3 {
         }.sorted { $0.name < $1.name }
         return l.isEmpty ? [Account(id: driver, name: plain, home: nil)] : l
     }
-    static func account(_ id: String) -> Account? { accounts().first { $0.id == id } }
+    @MainActor static func account(_ id: String) -> Account? { accounts().first { $0.id == id } }
 
     /// Projects, the one used last first. T3's command has no list of them, so this reads its database without writing.
     static func projects() -> [Project] {

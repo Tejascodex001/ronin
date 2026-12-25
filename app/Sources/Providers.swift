@@ -5,7 +5,7 @@ struct Mind: Codable, Identifiable, Hashable, Sendable {
     enum Kind: String, Codable, Sendable { case server, anthropic, claude, codex }
     var id = UUID().uuidString, kind = Kind.server, name = "", on = true
     var url = "", model = ""
-    /// Which of the accounts set up in T3 Code; the normal login when there is no T3 Code.
+    /// Which account: one from T3 Code, the normal login, or one added in Settings, see Logins.
     var account = ""
     /// A key was put into the Keychain for it. The key itself is never here.
     var locked = false
@@ -29,9 +29,9 @@ struct Mind: Codable, Identifiable, Hashable, Sendable {
         eyes = try c.decodeIfPresent(Bool.self, forKey: .eyes); aims = try c.decodeIfPresent(Bool.self, forKey: .aims) ?? false
     }
     /// The two brains Ronin always had.
-    static func deepseek(_ url: String) -> Mind { var m = Mind(); m.id = "deepseek"; m.name = "DeepSeek"; m.url = url; m.model = "DeepSeek-V4.1-Flash-1214-DERISKED"; m.own = true; return m }
+    static func deepseek(_ url: String, _ model: String = Bundle.main.object(forInfoDictionaryKey: "RoninModel") as? String ?? "") -> Mind { var m = Mind(); m.id = "deepseek"; m.name = "DeepSeek"; m.url = url; m.model = model; m.own = true; return m }
     static func claude(_ account: String = "claudeAgent", _ model: String = "claude-sonnet-5-6") -> Mind { var m = Mind(); m.id = "claude"; m.kind = .claude; m.name = "Claude"; m.account = account; m.model = model; m.aims = true; return m }
-    /// The address comes from brain.local when the app is built. A copy built without one starts with no brain, and Settings helps to pick one.
+    /// The address and the model's name come from brain.local when the app is built. A copy built without one starts with no brain, and Settings helps to pick one.
     static func first(_ url: String = Bundle.main.object(forInfoDictionaryKey: "RoninBrain") as? String ?? "") -> [Mind] { url.isEmpty ? [] : [deepseek(url), claude()] }
 
     // MARK: where it is and who sees the words

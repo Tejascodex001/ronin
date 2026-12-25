@@ -33,6 +33,7 @@ struct BrainPage: View {
             ForEach(Array(r.cfg.minds.enumerated()), id: \.element.id) { i, x in row(i, x) }
             HStack { Button("Add a brain…") { word = nil; step = .pick }; Spacer(); Button(looking ? "Looking…" : "Look for models near me") { Task { await look() } }.disabled(looking) }
         } header: { Text("Who answers") } footer: { if !r.cfg.minds.isEmpty { foot("He asks the first one. If it can't be reached, the next one takes over, but only when nothing was done yet, so nothing happens twice.") } }
+        LoginsView(r: r)
         near
     }
     private func row(_ i: Int, _ x: Mind) -> some View {

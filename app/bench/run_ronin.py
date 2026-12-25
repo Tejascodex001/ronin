@@ -28,7 +28,7 @@ def brain(app):
     """The server address, from the brain.local nearest above the binary or this folder. It is never written anywhere."""
     for d in [*app.resolve().parents, *HERE.parents]:
         if (d / "brain.local").is_file():
-            return (d / "brain.local").read_text().strip()
+            return (d / "brain.local").read_text().split()[0]
     sys.exit("There is no brain.local with the address of the server above " + str(app))
 
 

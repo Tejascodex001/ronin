@@ -68,7 +68,7 @@ def prove(n, t):
     print(f"{n}: before the fix {'FAILS as it should' if before else 'PASSES, so the check is worthless'}; after it {'passes' if not after else 'STILL FAILS'}", flush=True); [print("   ", x[:300]) for x in (before + ["--"] + after)]
 
 def go(n, t, app, extra):
-    d = work / n; brain = (here / "../../brain.local").read_text().strip(); out = work / f"{n}.log"; t0 = time.time()
+    d = work / n; brain = (here / "../../brain.local").read_text().split()[0]; out = work / f"{n}.log"; t0 = time.time()
     # Out of time is no reason not to look at what is there: the check still says whether the bug is gone.
     late = ""
     with out.open("w") as f, contextlib.suppress(subprocess.TimeoutExpired):
