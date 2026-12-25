@@ -1,5 +1,5 @@
 {
   "id": "car-insurance",
-  "prompt": "The papers for my car are in {DIR}/car. With which company did I renew the insurance in August 2026, how much did I pay for it, and what is the new policy number?",
+  "prompt": "The papers for my car are in {DIR}/car. Look only in that folder. With which company did I renew the insurance in August 2026, how much did I pay for it, and what is the new policy number?",
   "seconds": 180
 }
