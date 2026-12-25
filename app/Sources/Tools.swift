@@ -207,9 +207,9 @@ struct Args {
         if Task.isCancelled { return "Stopped by the user." }
         if a.gap { return "Nothing was done: \"\(Brain.left)\" is only a mark for text that was left out of an old message. Send the real text; read the file again if you need it." }
         if name == "wait_for_user", b !== b.ronin.brain { return "This is a scheduled job, so the user is not here. Leave that part out and say so." }
-        b.acted = true
+        b.acted = true; let was = Screen.seen
         let missing = t.needs.filter { !$0.optional && !a.has($0.name) && !($0.blank && a.raw[$0.name] != nil) }.map(\.name)
-        let t0 = Date(), r = missing.isEmpty ? await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
-        if b.ronin.headless { print("  \(name): \(String(format: "%.1f", Date().timeIntervalSince(t0))) s") }; Trail.tool(name, a, r, Date().timeIntervalSince(t0)); return r
+        let t0 = Date(); var r = missing.isEmpty ? await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
+        if b.ronin.headless { print("  \(name): \(String(format: "%.1f", Date().timeIntervalSince(t0))) s") }; Trail.tool(name, a, r, Date().timeIntervalSince(t0)); if missing.isEmpty, b === b.ronin.brain { r = Knowhow.saw(name, a, r, was, since: t0) }; return r
     }
 }

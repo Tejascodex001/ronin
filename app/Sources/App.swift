@@ -23,7 +23,7 @@ import SwiftUI
     func applicationDidFinishLaunching(_ n: Notification) {
         Config.lock(); ronin = Ronin(resources: res); Ring.on = ronin.cfg.showRing
         #if RONIN_TEST
-        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--job", "--pretend"].contains($0) }) { Task { await headless() }; return }
         #endif
         #if RONIN_TEST
         let shown = args.contains("--demo")
@@ -135,6 +135,7 @@ import SwiftUI
         setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; Trail.off = true; await brains()
         Schedules.place = FileManager.default.temporaryDirectory.appending(path: "ronin-schedules-\(getpid()).json")
         if args.contains("--schedule-test") { let ok = ronin.cfg.minds.isEmpty ? await Schedules.test() : await Schedules.rehearse(ronin); exit(ok ? 0 : 1) }
+        Knowhow.folder = ProcessInfo.processInfo.environment["RONIN_KNOWHOW"].map { URL(filePath: $0) }
         if let t = value("--t3") { T3.cli = t }
         ronin.picks = value("--pick")?.components(separatedBy: "|") ?? []
         if args.contains("--lists") { for a in T3.accounts() { print("account", a.id, "|", a.name) }; for p in T3.projects().prefix(5) { print("project", p.title, "|", p.path) } }
@@ -173,7 +174,11 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         }
         for (i, x) in args.enumerated() where x == "--guard" && i + 1 < args.count { print({ switch Guard.verdict($0) { case .run: "RUNS "; case .ask: "ASKS "; case .block: "BLOCK" } }(args[i + 1]), args[i + 1]) }
         if args.contains("--tools"), let d = try? JSONSerialization.data(withJSONObject: Tools.all.map(\.schema), options: [.prettyPrinted, .sortedKeys]) { print(String(decoding: d, as: UTF8.self)) }
+        // "--job TEXT --tool … --pretend …" does by hand what a brain would do for that question, so know-how can be tried without one.
+        if let j = value("--job") { print("know-how:", Knowhow.teach(j) ?? Knowhow.begin(j)) }
+        for (i, x) in args.enumerated() where x == "--pretend" && i + 1 < args.count { print("pretend ->", Knowhow.pretend(args[i + 1])) }
         for (i, x) in args.enumerated() where x == "--tool" && i + 2 < args.count { print("\(args[i + 1]) ->", (await Tools.call(args[i + 1], args[i + 2], ronin.brain)).prefix(Int(value("--cut") ?? "") ?? 400)) }
+        if args.contains("--job") { Knowhow.end() }
         for (i, x) in args.enumerated() where x == "--ask" && i + 1 < args.count {
             print("YOU:", args[i + 1]); let t = Date(); ronin.hits = []; ronin.reply = ""; await ronin.work(args[i + 1])
             print("RONIN (\(ronin.by)):", ronin.reply); if let p = ronin.brain.pid { print("  helper process", memoryMB(p), "MB") }; ronin.hits.prefix(3).forEach { print("   -", $0.title, "|", $0.isFile ? "file" : $0.target) }; print(String(format: "  (%.2fs)", Date().timeIntervalSince(t)))
@@ -188,7 +193,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
             await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(600))
         }
         if let f = value("--live") { let t0 = Date(); ronin.beginLive(file: URL(filePath: f)); while ronin.live, Date().timeIntervalSince(t0) < (Double(value("--for") ?? "") ?? 40) { try? await Task.sleep(for: .milliseconds(100)) }; await ronin.finished(); print("RONIN (\(ronin.by)):", ronin.reply.prefix(600)) }
-        Screen.rest(); Servers.quit(); ronin.brain.quitLogins(); exit(0)
+        await Knowhow.saved(); Screen.rest(); Servers.quit(); ronin.brain.quitLogins(); exit(0)
     }
     /// Which brains a test uses: only the ones it names, in this order. `--config` reads another settings file, `--minds` a list of brains, `--keys` made-up keys for them.
     func brains() async {

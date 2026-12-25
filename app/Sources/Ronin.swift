@@ -151,13 +151,14 @@ import SwiftUI
     /// Does the whole job; also used by the headless test mode.
     func work(_ text: String) async {
         smile?.cancel(); glad = false
+        if let s = Knowhow.teach(text) { tell(s); return }
         if let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); tell(done); return }
         guard hasBrain else {
             tell((cfg.minds.isEmpty ? "I don't have a brain to think with yet. Pick one in Settings, Brain." : "All my brains are switched off in Settings.") + " I can still open apps and sites, search the web, find files, set reminders, take notes, and control sound."); return
         }
         do {
-            try await brain.answer(text, cfg) { [weak self] c in self?.stream(c) }
-            try Task.checkCancellation(); flush(); if reply.trimmed.isEmpty { tell("Done.") }; if brain.acted { pleased() }
+            try await brain.answer(text + Knowhow.begin(text), cfg) { [weak self] c in self?.stream(c) }
+            try Task.checkCancellation(); Knowhow.end(); flush(); if reply.trimmed.isEmpty { tell("Done.") }; if brain.acted { pleased() }
         } catch is CancellationError {} catch {
             if Task.isCancelled { return }
             unsaid = ""

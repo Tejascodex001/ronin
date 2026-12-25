@@ -26,6 +26,12 @@ Open Settings, Brain, and click "Add a brain…". The first one in the list answ
 - **Keys** are kept in the macOS Keychain, and only sent over https, or to your own Mac, home network or Tailscale. After an update of Ronin, macOS asks once for each key whether he may still use it. Click "Allow".
 - **Ask me before he acts** can be set for each brain.
 
+## Know-how
+
+When a job needed a few tries, Ronin notes the way that worked and starts with it next time. The notes are short text files in `~/Library/Application Support/Ronin/knowhow`: one per app or kind of job. Read them, or delete one to make him forget it. He builds them only from fixed words (programs, options, kinds of files, keys, an app's own button names), never from what a page or file says, and never with your file names or typed text.
+
+You can also teach him: "remember how to do the weekly report: open the sales sheet, then…", or explain something and then say "learn this".
+
 ## Build
 
 Needs macOS 26 on Apple silicon and Xcode's command line tools.
@@ -53,6 +59,7 @@ Needs macOS 26 on Apple silicon and Xcode's command line tools.
 | `Ear.swift`, `Voice.swift` | Hearing and speaking |
 | `Web.swift`, `Research.swift`, `Report.swift` | Search, reading pages, research reports |
 | `T3.swift` | Handing coding jobs to T3 Code |
+| `Knowhow.swift` | What worked in earlier jobs, and how-tos you teach him |
 
 `app/bench/providers/run.py app/build-01` tests the brains against a pretend server. It needs no key or login.
 

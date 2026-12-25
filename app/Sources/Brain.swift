@@ -286,7 +286,7 @@ import Foundation
     }
     private static func words(_ s: String) -> [String] { s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count > 2 } }
     /// The user's own part of a request: a scheduled job also carries notes of the app and text of a page.
-    private static func own(_ t: String) -> String { t.lowercased().replacing(regex: "<(page|last)>[\\s\\S]*?</\\1>|\\(the app:[^)]*\\)", with: " ") }
+    private static func own(_ t: String) -> String { t.lowercased().replacing(regex: "<(page|last)>[\\s\\S]*?</\\1>|\\(the app:[^)]*\\)|\\n\\(the app's own record[\\s\\S]*", with: " ") }
     static let notYours = "Not saved: the user didn't say this or ask for it. If it is worth keeping, ask them in your answer."
     /// The user spoke of this site: its whole name, or the part people say ("example.com" for api.example.com).
     func named(_ host: String) -> Bool {
