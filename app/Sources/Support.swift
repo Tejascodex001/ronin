@@ -77,7 +77,7 @@ final class Buffer: @unchecked Sendable {
     var text: String { lock.withLock { String(decoding: d, as: UTF8.self) } }
 }
 
-struct Ran: Sendable { var code: Int32; var out: String; var err = ""; var timedOut = false }
+struct Ran: Sendable { var code: Int32; var out: String; var err = ""; var timedOut = false; var left = false }
 
 let searchPath = "/opt/homebrew/bin:/usr/local/bin:\(NSHomeDirectory())/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 /// Only the basics, so nothing left over from whatever started Ronin can change how `claude` or `t3` behave.
@@ -87,7 +87,7 @@ func cleanEnvironment() -> [String: String] {
 }
 
 /// Starts a program with a list of arguments. Nothing goes through a shell unless the program is one.
-func run(_ exe: String, _ args: [String], cwd: URL? = nil, timeout: Double = 20, cap: Int = 60_000, input: String? = nil, clean: Bool = false) async -> Ran {
+func run(_ exe: String, _ args: [String], cwd: URL? = nil, timeout: Double = 20, cap: Int = 60_000, input: String? = nil, clean: Bool = false, tidy: Bool = false, env more: [String: String] = [:]) async -> Ran {
     if Task.isCancelled { return Ran(code: -3, out: "Stopped.") }
     let p = Process()
     // Being cut off also ends the program, and whatever it started.
@@ -95,27 +95,39 @@ func run(_ exe: String, _ args: [String], cwd: URL? = nil, timeout: Double = 20,
         let pipe = Pipe(), buf = Buffer(), once = Once(), errPipe = Pipe(), errs = Buffer(), feed = Pipe()
         p.executableURL = URL(filePath: exe); p.arguments = args; p.currentDirectoryURL = cwd
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = searchPath
+        env["PATH"] = searchPath; env.merge(more) { $1 }
         // A clean run keeps what the program prints as its answer apart from its warnings.
         p.environment = clean ? cleanEnvironment() : env; p.standardOutput = pipe; p.standardError = clean ? errPipe : pipe; p.standardInput = input == nil ? FileHandle.nullDevice : feed
         if clean { errPipe.fileHandleForReading.readabilityHandler = { h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil } else { errs.add(d, cap: 8000) } } }
         pipe.fileHandleForReading.readabilityHandler = { h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil } else { buf.add(d, cap: cap) } }
         p.terminationHandler = { q in
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.08) { if once.first() { c.resume(returning: Ran(code: q.terminationStatus, out: buf.text, err: errs.text)) } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.08) {
+                // `tidy`: nothing the program left running in the background outlives it.
+                let left = tidy && kill(-q.processIdentifier, 0) == 0; if left { end(group: q.processIdentifier) }
+                if once.first() { c.resume(returning: Ran(code: q.terminationStatus, out: buf.text, err: errs.text, left: left)) }
+            }
         }
         do { try p.run() } catch { if once.first() { c.resume(returning: Ran(code: -1, out: error.localizedDescription)) }; return }
         if let input { let w = feed.fileHandleForWriting; _ = fcntl(w.fileDescriptor, F_SETNOSIGPIPE, 1); DispatchQueue.global().async { try? w.write(contentsOf: Data(input.utf8)); try? w.close() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
             guard p.isRunning else { return }
-            p.terminate(); DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
+            end(p)
             if once.first() { c.resume(returning: Ran(code: -2, out: buf.text, err: errs.text, timedOut: true)) }
         }
     } } onCancel: { end(p) }
 }
-func end(_ p: Process) {
-    guard p.isRunning else { return }; let k = Process(); k.executableURL = URL(filePath: "/usr/bin/pkill"); k.arguments = ["-TERM", "-P", "\(p.processIdentifier)"]
-    if (try? k.run()) != nil { k.waitUntilExit() }; if p.isRunning { p.terminate() }
+/// Ends a program and everything it started. A program started here leads its own group, and children that made a group of their own are looked up.
+func end(_ p: Process) { if p.isRunning { end(group: p.processIdentifier) } }
+func end(group pid: Int32) {
+    guard pid > 1 else { return }
+    func family(_ p: Int32) -> [Int32] {
+        var l = [Int32](repeating: 0, count: 512); let n = proc_listchildpids(p, &l, Int32(l.count * 4)); return n > 0 ? l.prefix(Int(n)).filter { $0 > 1 }.flatMap { [$0] + family($0) } : []
+    }
+    let all = [pid] + family(pid); kill(-pid, SIGTERM); all.forEach { kill($0, SIGTERM) }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 2) { kill(-pid, SIGKILL); all.forEach { if getpgid($0) == pid || getppid(of: $0) != nil { kill($0, SIGKILL) } } }
 }
+/// The parent of a program, or nil when it is gone.
+private func getppid(of pid: Int32) -> Int32? { var i = proc_bsdinfo(); return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &i, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 ? Int32(i.pbi_ppid) : nil }
 
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -13,6 +13,7 @@ import SwiftUI
     /// The steps the panel shows. `log` also holds the silent ones, so he knows how far he got when cut off.
     @Published var steps: [String] = [] { didSet { if steps.isEmpty { log = [] } } }
     private var log: [String] = []
+    var did: [String] { log.isEmpty ? lastSteps : log }
     @Published var hits: [Hit] = []
     @Published var ask: Ask?
     @Published var choice: Choice?
@@ -65,7 +66,7 @@ import SwiftUI
 
     // MARK: talking to him
     /// Ends whatever he is saying or doing, at once. The talk so far is kept.
-    private func cut() { lastSteps = Array(log.suffix(8)); voice.stop(); unsaid = ""; job?.cancel(); decide(false); pick(nil as String?) }
+    private func cut() { lastSteps = Array(log.suffix(40)); voice.stop(); unsaid = ""; job?.cancel(); decide(false); pick(nil as String?) }
     private var names: [String] { ["Ronin"] + (choice?.options.prefix(40).map(\.title) ?? []) + appNames }
     private func noMic() { hearing = false; live = false; reply = "I can't hear you yet. Allow the microphone for Ronin in System Settings, Privacy & Security."; set(.idle); settle() }
 

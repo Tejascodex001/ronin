@@ -14,7 +14,11 @@ import Foundation
     /// Who is answering now, as said on screen and in "this goes to…" questions.
     private(set) var who = "DeepSeek"
     /// A tool has run in this answer, so starting over with the other brain could do something twice.
-    var acted = false, limit = 45
+    var acted = false
+    /// How many rounds of tools one answer may take.
+    private static let limit = 120
+    /// The talk with DeepSeek while an answer is being made, and the words of the round that is still coming in.
+    private var now: [[String: Any]] = [], piece = ""
     /// A tool leaves a picture here for a brain that can see; `sees` says whether this one can.
     var picture: Data?, sees = false
     /// Whether it can point at a spot in a picture. DeepSeek misses by a hand's width, so it clicks by number only.
@@ -49,7 +53,7 @@ import Foundation
     /// Answers `text`, calling `chunk` with words as they arrive.
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
         if last != .distantPast, Date().timeIntervalSince(last) > 600 { forget() }
-        last = Date(); said += " " + text.lowercased(); acted = false; limit = 45; deep = false; picture = nil; Screen.seen = nil; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
+        last = Date(); said += " " + text.lowercased(); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = ""; let out: (String) -> Void = { if !$0.trimmed.isEmpty { spoke = true }; full += $0; chunk($0) }
         if cfg.brainOn {
             if await reachable(cfg) {
@@ -58,7 +62,7 @@ import Foundation
                     if Task.isCancelled { cutOff(text, full); throw CancellationError() }
                     guard Brain.down(error) else { throw error }
                     up = false; probed = Date()
-                    if acted || spoke { throw Claude.Trouble(text: "I lost DeepSeek halfway. I didn't start over, so nothing gets done twice. Ask me again to continue with \(cfg.claudeBackup ? "Claude" : "it later").") }
+                    if acted || spoke { keep(text, "DeepSeek was lost here, before the job was finished."); throw Claude.Trouble(text: "I lost DeepSeek halfway. I didn't start over, so nothing gets done twice. Ask me again to continue with \(cfg.claudeBackup ? "Claude" : "it later").") }
                 }
             }
             if !cfg.claudeBackup { throw Claude.Trouble(text: "I can't reach DeepSeek on the DGX right now.") }
@@ -72,7 +76,21 @@ import Foundation
     }
     /// Remembers an answer that was cut off, so "go on" and "no, the other one" make sense whichever brain answers next.
     private func cutOff(_ text: String, _ partial: String) {
+        if !now.isEmpty { return keep(text, "The user cut me off here.") }
         let did = ronin.lastSteps; history += [["role": "user", "content": text], ["role": "assistant", "content": (partial.trimmed + (did.isEmpty ? "" : "\n[Steps so far: \(did.joined(separator: "; "))]") + "\n[The user cut me off here.]").trimmed]]; trim()
+    }
+    /// Keeps everything DeepSeek had seen and done in an unfinished job, so "continue" goes on from there and does not start again.
+    private func keep(_ text: String, _ why: String) {
+        var t = now.isEmpty ? history + [["role": "user", "content": text]] : now; now = []; Brain.dropPictures(&t, keep: 0)
+        // Every call needs an answer, or the server refuses the whole talk.
+        for i in t.indices.reversed() {
+            guard let calls = t[i]["tool_calls"] as? [[String: Any]] else { continue }
+            var j = i + 1, have: Set<String> = []; while j < t.count, t[j]["role"] as? String == "tool" { have.insert(t[j]["tool_call_id"] as? String ?? ""); j += 1 }
+            for c in calls { let id = c["id"] as? String ?? ""; if !have.contains(id) { t.insert(["role": "tool", "tool_call_id": id, "content": "Cut off before this finished. Check whether it was done before doing it again."], at: j); j += 1 } }
+        }
+        let did = ronin.did.suffix(40).joined(separator: "; ")
+        t.append(["role": "assistant", "content": (piece.trimmed + (did.isEmpty ? "" : "\n[Steps so far: \(did)]") + "\n[\(why)]").trimmed]); piece = ""
+        Brain.squeeze(&t, over: 40_000, to: 20_000); history = t; trim()
     }
     static func down(_ e: Error) -> Bool { if let u = e as? URLError { return u.code != .cancelled }; if case Trouble.status(let c, _) = e { return c >= 500 || c == 404 }; return false }
     /// A quick knock on the door, so a DGX that is off costs three seconds once and not a minute each time.
@@ -112,19 +130,65 @@ import Foundation
         if let w = warming { _ = try await unlessCut { await w.value; return "" }; warming = nil }
         // The time rides with the message, not in the instructions: those must stay the same, or DeepSeek reads everything again at each step.
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
-        var talk = history + [["role": "user", "content": "(\(f.string(from: Date()))) \(text)"]], turn = 0; defer { picture = nil }
-        while turn <= limit {
-            Brain.shorten(&talk, over: 60_000, keep: 3); let (content, calls) = try await stream(cfg, talk, tools: turn < limit, chunk: chunk); turn += 1; try Task.checkCancellation()
+        now = history + [["role": "user", "content": "(\(f.string(from: Date()))) \(text)"]]; defer { picture = nil }
+        var turn = 0, nudges = 0, seen: [String] = [], stuck = false
+        while true {
+            let last = turn >= Brain.limit || stuck
+            if last { now.append(["role": "user", "content": stuck ? "(The app: you keep doing the same thing with the same result, so the tools are off now. Say in plain words what is done, what is not, and what stopped you.)" : "(The app: you have run out of steps, so the tools are off now. Say in plain words what is done and what is not.)"]) }
+            Brain.shorten(&now, over: 60_000, keep: 3); Brain.squeeze(&now, over: 300_000, to: 100_000); piece = ""
+            let (content, calls, long) = try await stream(cfg, now, tools: !last) { self.piece += $0; chunk($0) }; turn += 1; try Task.checkCancellation()
+            // Arguments that are not whole would make the server refuse the talk from then on, so they are kept as an empty set.
+            let whole = calls.map { Args($0.args) != nil }
             var m: [String: Any] = ["role": "assistant", "content": content]
-            if !calls.isEmpty { m["tool_calls"] = calls.map { ["id": $0.id, "type": "function", "function": ["name": $0.name, "arguments": $0.args]] as [String: Any] } }
-            talk.append(m); if calls.isEmpty { break }
+            if !calls.isEmpty { m["tool_calls"] = zip(calls, whole).map { ["id": $0.id, "type": "function", "function": ["name": $0.name, "arguments": $1 ? $0.args : "{}"]] as [String: Any] } }
+            if !calls.isEmpty || !content.trimmed.isEmpty { now.append(m) }; piece = ""
+            if calls.isEmpty {
+                // Cut off by the length limit, or an empty answer in the middle of a job: go on, instead of ending there.
+                guard long || content.trimmed.isEmpty && turn > 1, !last, nudges < 3 else { break }; nudges += 1
+                now.append(["role": "user", "content": content.trimmed.isEmpty ? "(The app: that answer was empty. Go on with the job, or say the result if it is finished.)" : "(The app: that was cut off because it was too long. Go on exactly where you stopped.)"]); continue
+            }
             chunk("\n")
-            for c in calls { talk.append(["role": "tool", "tool_call_id": c.id, "content": String(try await unlessCut { await Tools.call(c.name, c.args, self) }.prefix(Tools.room(c.name)))]) }
+            for (c, ok) in zip(calls, whole) {
+                var r = ok ? String(try await unlessCut { await Tools.call(c.name, c.args, self) }.prefix(Tools.room(c.name)))
+                    : long ? "Nothing was done: this call was cut off because it was too long. Send it in smaller pieces. For a long file, write_file with the first part, and then write_file with add true for each next part." : "Nothing was done: the arguments were not valid JSON. Send them again."
+                // The same call with the same result again and again leads nowhere.
+                let mark = c.name + c.args + "\n" + r; seen = seen.suffix(15) + [mark]; let n = seen.filter { $0 == mark }.count
+                if n >= 6 { stuck = true } else if n >= 3 { r += "\n(The app: you have now done exactly this \(n) times with the same result. Do something different.)" }
+                now.append(["role": "tool", "tool_call_id": c.id, "content": r])
+            }
             // Pictures are for this answer only: the next message leaves them out again.
-            if let p = picture, sees { talk.append(["role": "user", "content": [["type": "text", "text": "The picture you asked for:"], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + p.base64EncodedString()]]] as [[String: Any]]]) }; picture = nil
+            if let p = picture, sees { now.append(["role": "user", "content": [["type": "text", "text": "The picture you asked for:"], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + p.base64EncodedString()]]] as [[String: Any]]]); Brain.dropPictures(&now, keep: 12) }; picture = nil
         }
-        let whole = talk.count; Brain.shorten(&talk, over: 20_000, keep: 1); talk.removeAll { ($0["content"] as? String ?? "").isEmpty && $0["tool_calls"] == nil && $0["role"] as? String != "tool" }
-        let same = talk.count == whole && !Brain.cutAny; history = talk; let n = history.count; trim(); if !same || history.count != n { warm(cfg) }
+        // Then the talk is made smaller for the next question.
+        var talk = now; now = []; let before = talk.count; Brain.shorten(&talk, over: 20_000, keep: 1); var same = !Brain.cutAny; if Brain.squeeze(&talk, over: 40_000, to: 20_000) { same = false }
+        Brain.dropPictures(&talk, keep: 0); if talk.count != before { same = false }
+        history = talk; let n = history.count; trim(); if !same || history.count != n { warm(cfg) }
+    }
+    /// Old file texts, command output and pages are cut to their first lines once all of them together get too big. The newest stay whole.
+    @discardableResult private static func squeeze(_ talk: inout [[String: Any]], over: Int, to: Int) -> Bool {
+        let all = talk.indices.filter { talk[$0]["role"] as? String == "tool" }; func size(_ i: Int) -> Int { (talk[i]["content"] as? String ?? "").count }
+        // What was written into files counts too; it can be read back from the file.
+        func sent(_ i: Int) -> Int { (talk[i]["tool_calls"] as? [[String: Any]])?.reduce(0) { $0 + ((($1["function"] as? [String: Any])?["arguments"] as? String)?.count ?? 0) } ?? 0 }
+        let calls = talk.indices.filter { sent($0) > 0 }; var total = all.reduce(0) { $0 + size($1) } + calls.reduce(0) { $0 + sent($1) }; guard total > over else { return false }
+        for i in talk.indices where total > to {
+            if sent(i) > 1500, let l = talk[i]["tool_calls"] as? [[String: Any]] {
+                let was = sent(i)
+                talk[i]["tool_calls"] = l.map { c -> [String: Any] in
+                    var c = c; guard var f = c["function"] as? [String: Any], let s = f["arguments"] as? String, s.count > 1500, let a = Args(s) else { return c }
+                    let short = a.raw.mapValues { v -> Any in guard let t = v as? String, t.count > 400 else { return v }; return String(t.prefix(150)) + " " + left }
+                    if let d = try? JSONSerialization.data(withJSONObject: short, options: .sortedKeys) { f["arguments"] = String(decoding: d, as: UTF8.self) }; c["function"] = f; return c
+                }; total -= was - sent(i)
+            }
+            guard talk[i]["role"] as? String == "tool", size(i) > 500 else { continue }
+            let keep = i == all.last ? max(400, min(size(i), to)) : 400, was = size(i); talk[i]["content"] = String((talk[i]["content"] as? String ?? "").prefix(keep)) + (keep < was ? "\n[The rest is left out to save room. Read it again if you need it.]" : ""); total -= was - size(i)
+        }
+        return true
+    }
+    /// Stands in for long text in an old call. A new call that carries it copied the gap, not the text.
+    static let left = "[…the rest of this text is left out here…]"
+    private static func dropPictures(_ talk: inout [[String: Any]], keep: Int) {
+        let l = talk.indices.filter { talk[$0]["content"] is [[String: Any]] }; guard l.count > keep else { return }
+        for i in l.dropLast(keep == 0 ? 0 : 3).reversed() { talk.remove(at: i) }
     }
     private static var cutAny = false
     private static let think = ProcessInfo.processInfo.environment["RONIN_THINK"] ?? "low"
@@ -139,19 +203,20 @@ import Foundation
         var q = URLRequest(url: URL(string: cfg.brainURL + "/chat/completions")!, timeoutInterval: 240)
         q.httpMethod = "POST"; q.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = ["model": cfg.model, "stream": words > 1, "temperature": 0.4, "reasoning_effort": deep ? "medium" : Brain.think, "max_tokens": words, "messages": [["role": "system", "content": system(clock: false)]] + talk]
-        if tools { body["tools"] = Tools.all.map(\.schema) }
+        body["tools"] = Tools.all.map(\.schema); if !tools { body["tool_choice"] = "none" }   // the list itself must stay, or DeepSeek reads everything again
         q.httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
         if ronin.headless, let d = ProcessInfo.processInfo.environment["RONIN_DUMP"] { try? q.httpBody?.write(to: URL(filePath: d + "/\(talk.count).json")) }; return q
     }
-    private func stream(_ cfg: Config, _ talk: [[String: Any]], tools: Bool, chunk: (String) -> Void) async throws -> (String, [Call]) {
+    private func stream(_ cfg: Config, _ talk: [[String: Any]], tools: Bool, chunk: (String) -> Void) async throws -> (String, [Call], Bool) {
         let t0 = Date(); var t1: Date?; defer { if ronin.headless { print(String(format: "  brain: %.1f s to first word, %.1f s in all", (t1 ?? Date()).timeIntervalSince(t0), Date().timeIntervalSince(t0))) } }
-        let (bytes, r) = try await URLSession.shared.bytes(for: try request(cfg, talk, tools: tools, words: 8000))
+        let (bytes, r) = try await URLSession.shared.bytes(for: try request(cfg, talk, tools: tools, words: 16_000))
         if let c = (r as? HTTPURLResponse)?.statusCode, c != 200 { var t = ""; for try await l in bytes.lines { t += l; if t.count > 400 { break } }; throw Trouble.status(c, t) }
-        var full = "", calls: [Int: Call] = [:], thinking = false
+        var full = "", calls: [Int: Call] = [:], thinking = false, long = false
         for try await line in bytes.lines {
             guard line.hasPrefix("data:") else { continue }
             let d = line.dropFirst(5).trimmingCharacters(in: .whitespaces); if d == "[DONE]" { break }
-            guard let j = try? JSONSerialization.jsonObject(with: Data(d.utf8)) as? [String: Any], let delta = ((j["choices"] as? [[String: Any]])?.first?["delta"]) as? [String: Any] else { continue }
+            guard let j = try? JSONSerialization.jsonObject(with: Data(d.utf8)) as? [String: Any], let one = (j["choices"] as? [[String: Any]])?.first else { continue }
+            if one["finish_reason"] as? String == "length" { long = true }; guard let delta = one["delta"] as? [String: Any] else { continue }
             if var c = delta["content"] as? String, !c.isEmpty {
                 if c.contains("<think>") { thinking = true }
                 if thinking { guard let e = c.range(of: "</think>") else { continue }; c = String(c[e.upperBound...]); thinking = false }
@@ -165,7 +230,7 @@ import Foundation
                 calls[i] = c
             }
         }
-        return (full, calls.sorted { $0.key < $1.key }.map { var c = $0.value; if c.id.isEmpty { c.id = "call_\($0.key)" }; return c })
+        return (full, calls.sorted { $0.key < $1.key }.map { var c = $0.value; if c.id.isEmpty { c.id = "call_\($0.key)" }; return c }, long)
     }
 
     /// Links from search results or the user's own words are fine. After private data was read, any other link needs an OK.
