@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State var page: Page? = .general
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var trouble = ""
+    @State private var sure = false
     @State private var facts: [String] = []
     @State private var known: [Words.Word] = Words.all
     @State private var write = ""
@@ -50,6 +51,9 @@ struct SettingsView: View {
         } header: { Text("Starting") }
     }
     @ViewBuilder private var safety: some View {
+        Section { Toggle(isOn: Binding { r.cfg.overdrive } set: { on in if on { sure = true } else { r.cfg.overdrive = false } }) { Text("Overdrive"); Text("He asks nothing and does everything you say.") }.tint(.orange)
+        } footer: { foot(r.cfg.overdrive ? "On, at your own risk. The settings below don't count while it is on. He still never shuts down or restarts the Mac, erases a disk, or deletes macOS or a whole main folder such as Documents." : "For when his questions are in your way. Commands, files, apps, passwords, sending and buying: all without a question, at your own risk.") }
+            .alert("Turn on Overdrive?", isPresented: $sure) { Button("Turn on", role: .destructive) { r.cfg.overdrive = true }; Button("Cancel", role: .cancel) {} } message: { Text("Ronin will run commands, change and delete files, send, buy and read anything on this Mac without asking you. A wrong answer from a brain, or a web page or mail that tricks it, can lose your work or give away your passwords.\n\nOnly shutting down, restarting, erasing disks and deleting macOS or your main folders stay blocked. Those blocks catch the known ways, not every possible one.\n\nWhat happens is at your own risk.") }
         Section { if r.cfg.minds.isEmpty { Text("Pick a brain first, on the Brain page.").foregroundStyle(.secondary) }; ForEach($r.cfg.minds) { $m in ask("While \(m.name) answers", $m.ask) }
         } header: { Text("Ask me before he acts") } footer: { foot("Each brain has its own setting. For one that belongs to a company, asking for serious things is a good start.\n\nSerious things: deleting, sending, buying, replacing files, and commands that change something.\n\nEven with Never, he asks before a serious thing you did not ask for, once he has read a page, mail or file.\n\nWhatever you pick, he always asks before opening a port, sending files away or running code straight from the internet. He never runs commands that could damage macOS, weaken its security or read your passwords.") }
         Section { ForEach(allowed, id: \.name) { p in LabeledContent(p.name) { if p.ok { Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green) } else { Button("Allow…") { p.ask() } } } }

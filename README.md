@@ -7,6 +7,7 @@ A small helper for the Mac. Press **Control+Option+Space**, say or type what you
 - **Many agents at once:** ask "what are all my agents doing?", "what went wrong in the second one?" or "tell that one to go on". He sees T3 Code, Claude Code, Codex, tmux and other work in terminals, and shows you the exact text before he sends anything.
 - **Stop him:** Esc twice from any app, or say "stop".
 - **Safety:** passwords, terminals and privacy settings are off limits or always ask first. Commands run inside a macOS sandbox, and deleting means moving to the Trash. What files and pages say is never taken as your wish: when an act comes from a text he read and not from your words, he asks first.
+- **Overdrive** (Settings, Safety; off unless you switch it on by hand): he asks nothing and runs every command, opens every file and app, and sends and buys without a question, at your own risk. Only shutting down, restarting and logging out, erasing disks, and deleting macOS or a whole main folder stay blocked. Those blocks catch the known ways, not every possible one. An orange label in the panel shows that it is on.
 
 ## Pick your brain
 
@@ -78,6 +79,7 @@ What you ask, and what is in the windows and files he works with, goes to the br
 | `Tools.swift` | Everything he can do |
 | `Screen.swift`, `Windows.swift` | Seeing and using apps, also in the background |
 | `Guard.swift` | What commands may do |
+| `Overdrive.swift` | What stays blocked when all questions are off |
 | `Outside.swift` | Text from files and pages: marks it, and asks before an act that came from it |
 | `Ear.swift`, `Voice.swift` | Hearing and speaking |
 | `Web.swift`, `Research.swift`, `Report.swift` | Search, reading pages, research reports |

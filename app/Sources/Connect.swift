@@ -194,8 +194,8 @@ import Security
     private func asked(_ i: Item, _ q: [String: Any], _ b: Brain) async -> ([String: Any], Int) {
         let t = Clean.text(q["message"] as? String ?? "", 1500), f = (q["requestedSchema"] as? [String: Any])?["properties"] as? [String: Any] ?? [:], no: [String: Any] = ["action": "decline"]
         guard (q["mode"] as? String ?? "form") == "form", !t.isEmpty, f.count < 2 else { return (no, 2) }
-        guard let (k, v) = f.first, let v = v as? [String: Any] else { return await b.ronin.confirm("\(i.name) asks you something. Yes?", t, always: true) ? (["action": "accept", "content": [String: Any]()], 0) : (no, 1) }
-        if v["type"] as? String == "boolean" { return await b.ronin.confirm("\(i.name) asks you something. Yes?", t + "\n" + Clean.line(v["title"] as? String ?? v["description"] as? String ?? "", 300), always: true) ? (["action": "accept", "content": [k: true]], 0) : (no, 1) }
+        guard let (k, v) = f.first, let v = v as? [String: Any] else { return await b.ronin.confirm("\(i.name) asks you something. Yes?", t, always: true, yours: true) ? (["action": "accept", "content": [String: Any]()], 0) : (no, 1) }
+        if v["type"] as? String == "boolean" { return await b.ronin.confirm("\(i.name) asks you something. Yes?", t + "\n" + Clean.line(v["title"] as? String ?? v["description"] as? String ?? "", 300), always: true, yours: true) ? (["action": "accept", "content": [k: true]], 0) : (no, 1) }
         let l = (v["enum"] as? [String])?.map { ($0, $0) } ?? (v["oneOf"] as? [[String: Any]])?.compactMap { o in (o["const"] as? String).map { ($0, o["title"] as? String ?? $0) } } ?? []; guard !l.isEmpty, l.count <= 30 else { return (no, 2) }
         guard let x = await b.ronin.choose("\(i.name) asks: \(Clean.line(t, 200))", l.enumerated().map { .init(id: "\($0.offset)", title: Clean.line($0.element.1, 80)) }), let n = Int(x), l.indices.contains(n) else { return (no, 1) }
         return (["action": "accept", "content": [k: l[n].0]], 0)

@@ -44,6 +44,7 @@ enum Guard {
         let t = c.replacing(regex: "\\\\\\n", with: " ").replacing(regex: "\\s+", with: " ")
         // Looked at twice: as it is written, and the way the shell will read it, so quotes and new lines hide nothing.
         let both = [t, bare(c)]
+        if Overdrive.on { return Overdrive.forbidden(both).map { .block($0) } ?? .run }
         if let r = blocked.first(where: { r in both.contains { $0.groups(r.0) != nil } }) { return .block(r.1) }
         if let r = asked.first(where: { r in both.contains { $0.groups(r.0) != nil } }) { return .ask(r.1) }
         if t.groups("\\bosascript\\b") != nil, !gentle(t) { return .ask("This controls another app with a script.") }
@@ -140,7 +141,11 @@ enum Guard {
           if (( ! only )) && [[ $a == -- ]]; then only=1; continue; fi
           if (( ! only )) && [[ $a == -* ]]; then [[ $a == --force || ( $a != --* && $a == *f* ) ]] && f=1; continue; fi
           p=${a:a}
-          if [[ $p == / || $p == $H || ( ${p:h} == $H && -d $p ) || ( $p != $H/* && $p != /tmp/* && $p != /private/tmp/* && $p != /private/var/folders/* && $p != /var/folders/* ) || $p == $H/Library/* ]]; then print -u2 "refused: $p is a main or system folder"; exit 1; fi
+          if [[ -n $RONIN_FREE ]]; then
+            case $p/ in
+              //|$H/|/(Applications|Library|Users|Volumes|cores|etc|opt|private|private/etc|private/var|tmp|private/tmp|usr|var)/|$H/(Applications|Desktop|Documents|Downloads|Library|Movies|Music|Pictures|Public)/|/(System|bin|sbin|usr/bin|usr/lib|usr/libexec|usr/sbin|usr/share|private/var/db)/*) print -u2 "refused: $p is a main or system folder"; exit 1;;
+            esac
+          elif [[ $p == / || $p == $H || ( ${p:h} == $H && -d $p ) || ( $p != $H/* && $p != /tmp/* && $p != /private/tmp/* && $p != /private/var/folders/* && $p != /var/folders/* ) || $p == $H/Library/* ]]; then print -u2 "refused: $p is a main or system folder"; exit 1; fi
           if [[ -e $p || -L $p ]]; then o+=("$p"); elif (( ! f )); then print -u2 "rm: $a: No such file or directory"; exit 1; fi
         done
         (( $#o )) || exit 0
@@ -163,6 +168,13 @@ enum Guard {
     static func run(_ c: String, agreed: Bool, folder: URL = URL(filePath: NSHomeDirectory()), seconds: Double = 60, project: URL? = nil) async -> Ran {
         if case .block = verdict(c) { return Ran(code: 1, out: "Blocked.") }
         if Config.trial != nil, c.groups("\\bosascript\\b") != nil { return Ran(code: 1, out: "No app scripts in the test bench.") }
+        if Overdrive.on {
+            if Overdrive.script(c) { return await Tools.Ronin_run("/bin/zsh", ["-f", "-c", c], folder, seconds) }
+            var r = await Tools.Ronin_run("/usr/bin/sandbox-exec", ["-p", Overdrive.profile(c), "/bin/zsh", "-c", start + Overdrive.tame(c)], folder, seconds, env: ["RONIN_FREE": "1"])
+            if (r.out + r.err).contains("-10004") { r.out += "\nmacOS refuses app scripts sent this way. Send the whole script as one command, only osascript -e '...', with nothing before or after it." }
+            if (r.out + r.err).contains("sudo: a ") { r.out += "\nsudo wants the user's password, and there is no window to type it in here. Tell the user the exact command to run in Terminal." }
+            return r
+        }
         if let d = direct(c, agreed: agreed) { return await Tools.Ronin_run("/bin/zsh", ["-f", "-c", d], folder, seconds) }
         // Looking at containers is harmless; anything else with Docker asks first.
         let docker = agreed || c.groups("^\\s*docker\\s+(ps|images|logs|version|info|stats|inspect)\\b[\\w\\s.:/=@{}'\"-]*$") != nil

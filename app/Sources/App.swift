@@ -112,6 +112,7 @@ import SwiftUI
         m.addItem(withTitle: "⌃⌥Space: tap to open or stop, hold to talk", action: nil, keyEquivalent: ""); m.addItem(.separator())
         add("Stop", #selector(halt)); add("Type to Ronin…", #selector(type)); add(ronin.live ? "Turn microphone off" : "Turn microphone on", #selector(toggleMic)); add(icon.isVisible ? "Hide Ronin" : "Show Ronin", #selector(toggleShow)); m.addItem(.separator())
         add("Settings…", #selector(openSettings)); for (i, b) in ronin.cfg.minds.enumerated() { add("Use \(b.name)", #selector(toggleBrain(_:)), on: b.on, tag: i) }; add("Speak out loud", #selector(toggleVoice), on: ronin.cfg.speak); add("Show the steps", #selector(toggleSteps), on: ronin.cfg.showSteps)
+        if ronin.cfg.overdrive { add("Turn Overdrive off", #selector(calm), on: true) }
         let v = NSMenu(); for (t, s) in [("A: deepest", 6), ("B: deep", 9), ("C: higher, faster", 7)] { add(t, #selector(pickVoice(_:)), on: ronin.cfg.voice == s, tag: s, to: v) }; v.addItem(.separator()); add("Metallic edge", #selector(toggleMetal), on: ronin.cfg.metallic, to: v)
         let vi = NSMenuItem(title: "Voice", action: nil, keyEquivalent: ""); vi.submenu = v; m.addItem(vi); m.addItem(.separator())
         add("Open settings folder", #selector(folder)); add("Show what he did", #selector(trail)); m.addItem(withTitle: "Quit Ronin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -125,6 +126,7 @@ import SwiftUI
     @objc func toggleShow() { if icon.isVisible { ronin.close(); icon.orderOut(nil) } else { icon.orderFrontRegardless() } }
     @objc func toggleMic() { ronin.live ? ronin.endLive() : ronin.beginLive() }
     @objc func toggleBrain(_ i: NSMenuItem) { if ronin.cfg.minds.indices.contains(i.tag) { ronin.cfg.minds[i.tag].on.toggle() } }
+    @objc func calm() { ronin.cfg.overdrive = false }
     @objc func toggleSteps() { ronin.cfg.showSteps.toggle() }
     @objc func toggleVoice() { ronin.cfg.speak.toggle(); if !ronin.cfg.speak { ronin.voice.stop() } }
     @objc func toggleMetal() { ronin.cfg.metallic.toggle(); ronin.voice.say("This is how I sound now.", ronin.cfg) }
@@ -154,6 +156,7 @@ import SwiftUI
             let u = FileManager.default.temporaryDirectory.appending(path: "ronin-mem.wav"); print("start", memoryMB())
             for _ in 0..<2 { _ = ronin.voice.render("The voice model is loaded, and I am speaking one full sentence.", ronin.cfg, to: u); print("voice loaded", memoryMB(), "+ helper", ronin.voice.hostMB); ronin.voice.dropNow(); print("voice dropped", memoryMB(), "+ helper", ronin.voice.hostMB) }
         }
+        if args.contains("--overdrive") { ronin.cfg.overdrive = true }
         ronin.agree = args.contains("--yes"); ronin.never = value("--no") ?? ""; if let l = value("--asks") { for i in ronin.cfg.minds.indices { ronin.cfg.minds[i].ask = l } }; await Connect.headless(args)
         // Pictures of the settings pages and the panel, drawn without showing a window.
         if let d = value("--pages") {

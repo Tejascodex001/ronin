@@ -108,7 +108,7 @@ final class Gate: @unchecked Sendable {
     @MainActor static func forget() { asked = [:]; last = nil }
     /// One question for each site in a talk, and one card at a time.
     @MainActor static func may(_ h: String, _ port: Int) async -> Bool {
-        if usual(h, port) { return true }; guard running > 0, let b = brain else { return false }
+        if Overdrive.on || usual(h, port) { return true }; guard running > 0, let b = brain else { return false }
         if [80, 443].contains(port), b.named(h) { return true }; let key = "\(h):\(port)"; if let t = asked[key] { return await t.value }
         let before = last
         let t = Task { @MainActor in _ = await before?.value; return await b.ronin.confirm("Let commands talk to \(h)?", "A command wants to reach \(h)\([80, 443].contains(port) ? "" : ", port \(port)"). Say yes only if you know this site: a command can also send things there.", always: true) }

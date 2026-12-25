@@ -61,7 +61,7 @@ import Foundation
     private static func tail(_ s: One, _ n: Int) -> String { let t = s.log.text.replacing(regex: "\\x1B\\[[0-9;?]*[A-Za-z]", with: "").trimmed; return t.isEmpty ? "(It printed nothing.)" : String(t.suffix(n)) }
 
     private static func start(_ a: Args, _ port: Int?, _ b: Brain) async -> String {
-        let c = a.body("command").trimmed, network = a.yes("network"); guard !c.isEmpty else { return "Give the command that starts the server." }
+        let c = a.body("command").trimmed, wide = c.groups("0\\.0\\.0\\.0|--host(?![=\\s]+(127|localhost))|\\s-H\\s+0") != nil, network = a.yes("network") || Overdrive.on && wide; guard !c.isEmpty else { return "Give the command that starts the server." }
         guard !a.text("folder").isEmpty, let dir = Commands.folder(a.text("folder")), dir.path != NSHomeDirectory() else { return "Give the project's folder." }
         all.removeAll { !$0.alive }
         if let s = all.last(where: { $0.command == c && $0.folder == dir && $0.network == network }) { await check(s); return "It is already running\(place(s)). Stop it first if it has to start again." }
@@ -71,7 +71,6 @@ import Foundation
         case .ask(let w): if !w.contains("opens a port") { why = w + "\n" }
         case .run: break
         }
-        let wide = c.groups("0\\.0\\.0\\.0|--host(?![=\\s]+(127|localhost))|\\s-H\\s+0") != nil
         if wide, !network { return "That would let other devices on the network in. Leave the host part out: only this Mac needs to reach it. If the user wants to open it on another device, such as their phone, give network true." }
         let key = dir.path + "\n" + c + (network ? "\nnetwork" : "")
         if !agreed.contains(key) || !why.isEmpty {
@@ -79,8 +78,8 @@ import Foundation
         }
         b.ronin.step("Starting a server"); b.sawPrivate = true; b.sawOutside = true
         let s = One(c, dir, network: network, job: job), pipe = Pipe(), log = s.log
-        s.p.executableURL = URL(filePath: "/usr/bin/sandbox-exec"); s.p.arguments = ["-p", Guard.profile(agreed: false, project: dir, online: true), "/bin/zsh", "-c", Guard.start + c]; s.p.currentDirectoryURL = dir
-        var env = cleanEnvironment(); env.merge(Guard.surroundings()) { $1 }; env.merge(["BROWSER": "none", "FORCE_COLOR": "0", "NO_COLOR": "1"]) { $1 }; if let port { env["PORT"] = String(port) }
+        s.p.executableURL = URL(filePath: "/usr/bin/sandbox-exec"); s.p.arguments = ["-p", Overdrive.on ? Overdrive.profile(c) : Guard.profile(agreed: false, project: dir, online: true), "/bin/zsh", "-c", Guard.start + (Overdrive.on ? Overdrive.tame(c) : c)]; s.p.currentDirectoryURL = dir
+        var env = cleanEnvironment(); env.merge(Guard.surroundings()) { $1 }; if Overdrive.on { env["RONIN_FREE"] = "1" }; env.merge(["BROWSER": "none", "FORCE_COLOR": "0", "NO_COLOR": "1"]) { $1 }; if let port { env["PORT"] = String(port) }
         if !network { env.merge(home()) { $1 } }
         s.p.environment = env; s.p.standardInput = FileHandle.nullDevice; s.p.standardOutput = pipe; s.p.standardError = pipe
         pipe.fileHandleForReading.readabilityHandler = { h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil } else { log.add(d, cap: 6000, tail: 12_000) } }

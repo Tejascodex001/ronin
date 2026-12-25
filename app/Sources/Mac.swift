@@ -83,7 +83,7 @@ enum Mac {
         return nil
     }
     /// Hidden files, app bundles and Library folders can change how the Mac starts or behaves, and only the home folder is his to change.
-    static func mayChange(_ u: URL) -> Bool { let p = u.resolvingSymlinksInPath().path; return p.hasPrefix(NSHomeDirectory() + "/") && !hiddenFromModel(p) && !odd(String(p.dropFirst(NSHomeDirectory().count + 1))) && !p.contains(".app/") && !p.hasPrefix(NSHomeDirectory() + "/Library/") }
+    static func mayChange(_ u: URL) -> Bool { if Overdrive.on { return !Overdrive.vital(u.path) && !Overdrive.inside(u.resolvingSymlinksInPath().path) }; let p = u.resolvingSymlinksInPath().path; return p.hasPrefix(NSHomeDirectory() + "/") && !hiddenFromModel(p) && !odd(String(p.dropFirst(NSHomeDirectory().count + 1))) && !p.contains(".app/") && !p.hasPrefix(NSHomeDirectory() + "/Library/") }
     /// Hidden names, apart from the harmless ones every code project has.
     private static func odd(_ p: String) -> Bool {
         let l = p.components(separatedBy: "/")
@@ -91,6 +91,7 @@ enum Mac {
     }
     /// "token" or "password" in the name of a source file or of a folder in a project (tokenizer.py) says nothing. Anywhere else it does.
     static func hiddenFromModel(_ path: String) -> Bool {
+        if Overdrive.on { return false }
         if path.groups(keyFile) != nil { return true }; if path.groups(privateWord) == nil { return false }
         let u = URL(filePath: path), folder = isFolder(u), root = project(u)
         guard code.contains(u.pathExtension.lowercased()) || folder && root != nil else { return true }

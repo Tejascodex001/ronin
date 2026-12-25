@@ -45,9 +45,9 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     /// These have a terminal or can run scripts, so typing and running there always asks.
     private static let coder = "^(com\\.microsoft\\.vscode|com\\.todesktop|com\\.exafunction|dev\\.zed|com\\.jetbrains|com\\.google\\.android\\.studio|com\\.apple\\.(dt\\.xcode|shortcuts)|com\\.sublimetext|com\\.vscodium|dev\\.kiro|com\\.google\\.antigravity)"
     private static let editor = "^(com\\.apple\\.(textedit|notes|iwork|pages)|com\\.microsoft\\.(word|onenote)|md\\.obsidian|local\\.ronin\\.test)"
-    static func refuses(_ id: String, _ name: String) -> Bool { id.isEmpty || id.groups(never) != nil || name.groups("^(passwords|1password)") != nil }
+    static func refuses(_ id: String, _ name: String) -> Bool { if Overdrive.on { return id.isEmpty || id.groups("^(local\\.ronin\\.assistant|com\\.apple\\.(securityagent|loginwindow|coreauth))") != nil }; return id.isEmpty || id.groups(never) != nil || name.groups("^(passwords|1password)") != nil }
     private static func drafts(_ id: String, _ name: String) -> Bool { id.groups("t3code|t3tools|t3-code|\\.t3\\.") != nil || name.groups("^t3 code\\b") != nil }
-    static func onlyLooks(_ id: String, _ name: String) -> Bool { id.groups(handsOff) != nil || name.groups("^(terminal|t3 code|iterm|warp)\\b") != nil }
+    static func onlyLooks(_ id: String, _ name: String) -> Bool { !Overdrive.on && (id.groups(handsOff) != nil || name.groups("^(terminal|t3 code|iterm|warp)\\b") != nil) }
     /// System Settings: these pages are harmless. On every other one a change always asks, whatever the setting.
     private static let harmless = "^(appearance|displays?|sound|focus|notifications|wallpaper|screen saver|battery|energy|desktop & dock|menu bar|control cent(er|re)|spotlight|keyboard|mouse|trackpad|bluetooth|general|about|storage|language & region|date & time|accessibility|system settings)$"
     private static func guarded(_ s: Seen, _ i: Item?) -> Bool {
@@ -84,7 +84,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             }
             if !r.headless, !Task.isCancelled { r.decide(false) }; return false
         }
-        let ok = r.headless ? await look.value : await withTaskCancellationHandler { await r.confirm("Your turn: \(word)", "Do it in \(s.app). I go on by myself when I see it is done, or press Yes.", always: true) } onCancel: { look.cancel() }
+        let ok = r.headless ? await look.value : await withTaskCancellationHandler { await r.confirm("Your turn: \(word)", "Do it in \(s.app). I go on by myself when I see it is done, or press Yes.", always: true, yours: true) } onCancel: { look.cancel() }
         look.cancel(); Marks.shared.hide(); if Task.isCancelled { return "Stopped by the user." }
         guard ok, !a.isTerminated else { return "The user did not do it. Do not try it yourself. Say what is ready and what is still waiting for them." }
         touched.insert(s.pid); let n = await again(a, s)
@@ -487,7 +487,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             var h: AXUIElement?; if AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(s.pid), Float(p.x), Float(p.y), &h) == .success, let h, let r = read(h) { item = r.item; if useful[r.item.role] == nil, !r.named || r.item.role == "AXWindow" || !actions(h).contains("AXPress") { item = nil } else if !r.named { item!.label = inner(h) } }
         } else { return "Give the number of what to click, or x and y in the picture." }
         if let w = item, w.role == "word" { at = CGPoint(x: w.frame.midX, y: w.frame.midY) }
-        if item?.secure == true { return "That is a password box. The user must fill it in: call wait_for_user." }
+        if item?.secure == true, !Overdrive.on { return "That is a password box. The user must fill it in: call wait_for_user." }
         if item?.human == true || s.human.map({ h in (at ?? item.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }).map(h.contains) == true }) == true { return forUser }
         if let i = item, i.role == "AXPopUpButton", !i.value.isEmpty, webby(s), !right, !front { return "Nothing was clicked: this is a drop-down, now set to \"\(i.value)\". Set it with {\"do\":\"choose\",\"name\":\"\(i.label)\",\"text\":\"the option\"} in do_steps, or type_text with its number; a wrong name answers with the options." }
         let l = item?.label ?? "", what = l.isEmpty ? (item?.text == true ? "the text box" : "") : "\"\(l)\""; let kind = item.flatMap { useful[$0.role] }, code = s.id.groups(coder) != nil
@@ -495,6 +495,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         // Found outside what shows: it is brought into view first, or the click would land beside the window.
         if at == nil, let i = item, i.role != "AXMenuItem", i.role != "AXMenuBarItem", !s.frame.contains(CGPoint(x: i.frame.midX, y: i.frame.midY)) || !s.area.isEmpty && seenOutside(i, s) { AXUIElementPerformAction(i.el, "AXScrollToVisible" as CFString); try? await Task.sleep(for: .milliseconds(150)); if let f = read(i.el)?.item.frame { item!.frame = f } }
         let p = at ?? CGPoint(x: item!.frame.midX, y: item!.frame.midY)
+        if Overdrive.on, Overdrive.noTap(l, menu: item?.role == "AXMenuItem", app: s.id) { return Overdrive.noTapWord }
         if risky, !(item?.role == "AXMenuBarItem") { if near { Ring.shared.show(p) }; defer { Ring.shared.hide() }; guard await ask(b, "Click \(what.isEmpty ? "here" : what) in \(s.app)?", what.isEmpty ? "I can't read what this button is called.\(near ? " The blue ring shows it." : "")" : s.title, always: must) else { return Tools.no } }
         if !front { await show(b, p, s, "\(right ? "Right-click" : double ? "Double-click" : "Click")\(l.isEmpty ? "" : " \(l)")") }
         if let item, !same(item, s) { return await changed(s) }
@@ -595,13 +596,14 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         for down in [true, false] { guard let e = CGEvent(keyboardEventSource: awake?.pid == pid ? session : source, virtualKey: CGKeyCode(code), keyDown: down) else { continue }; e.flags = f; if let s { let u = Array(s.utf16); e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u) }; e.setIntegerValueField(.eventSourceUserData, value: mine); e.postToPid(pid) }
     }
     /// A password box in the app he uses. The Mac's own "someone is typing a password" sign only counts for the app in front.
-    private static func secret(_ s: Seen) -> Bool { focused(s.pid)?.secure == true || (inFront(s.pid) && IsSecureEventInputEnabled()) }
+    private static func secret(_ s: Seen) -> Bool { !Overdrive.on && (focused(s.pid)?.secure == true || (inFront(s.pid) && IsSecureEventInputEnabled())) }
     static func type(_ b: Brain, _ text: String, number: Int?, replace: Bool, front: Bool) async -> String {
         if let n = await ready(b, writes: true) { return n }; guard let s = seen else { return moved }; var f: Item; let text = onlyLooks(s.id, s.app) ? text.replacing(regex: "\\s*[\\r\\n]+\\s*", with: " ") : text
         if let number, number > 0, number <= s.items.count, s.items[number - 1].role == "AXPopUpButton" { return await choose(b, s.items[number - 1], text, s) }
         if let number { guard number > 0, number <= s.items.count, s.items[number - 1].text else { return "[\(number)] is not a text box." }; f = s.items[number - 1] }
         else { guard let g = focused(s.pid), g.text else { return "Nothing was typed: no text box has the cursor. Give the number of one." }; f = g }
-        if f.secure { return "That is a password box. The user must fill it in: call wait_for_user." }; if f.human || s.human?.contains(CGPoint(x: f.frame.midX, y: f.frame.midY)) == true { return forUser }; let replace = replace || f.role == "AXIncrementor"
+        if f.secure, !Overdrive.on { return "That is a password box. The user must fill it in: call wait_for_user." }; if f.human || s.human?.contains(CGPoint(x: f.frame.midX, y: f.frame.midY)) == true { return forUser }; let replace = replace || f.role == "AXIncrementor"
+        if Overdrive.on, s.id.groups(handsOff + "|" + coder) != nil, case .block(let why) = Guard.verdict(text) { return "Not typed, because \(why). That stays shut, also in Overdrive." }
         if s.id.groups(coder) != nil || guarded(s, f) { guard await ask(b, "Type this in \(s.app)?", text, always: true) else { return Tools.no } }
         if number != nil, !same(f, s) { return await changed(s) }
         b.ronin.step("Typing in \(s.app)", quiet: true); watch(b.ronin); let e = f.el, mid = CGPoint(x: f.frame.midX, y: f.frame.midY), was = raw(e), web = webby(s); if !front, !near { await rouse(s) }
@@ -687,6 +689,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         let mods = ["cmd", "ctrl", "alt", "shift"].filter { p.dropLast().contains($0) }, combo = (mods + [last]).joined(separator: "+"), f = focused(s.pid)
         if secret(s) { return "A password box has the cursor. The user must do that part: call wait_for_user." }
         if let h = s.human, let f = focused(s.pid), h.contains(CGPoint(x: f.frame.midX, y: f.frame.midY)) { return forUser }
+        if Overdrive.on, combo.groups("^(?=.*cmd)(?=.*shift).*\\+q$") != nil { return Overdrive.noTapWord }
         var ok = free.contains(combo), why = s.title; let inText = f?.text == true, plain = s.id.groups(editor) != nil && f?.role == "AXTextArea"
         if ["delete", "alt+delete", "space", "shift+left", "shift+right", "shift+up", "shift+down", "cmd+x", "cmd+b", "cmd+i", "cmd+u", "alt+left", "alt+right"].contains(combo) || (mods.isEmpty && last.count == 1) { ok = inText }
         if combo == "cmd+v" { ok = inText && NSPasteboard.general.changeCount == ownCopy; why = "This pastes what you last copied." }

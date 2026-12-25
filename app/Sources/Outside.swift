@@ -97,6 +97,7 @@ import Foundation
     static func weighs(_ name: String) -> Bool { ["write_file", "edit_file", "trash_file", "move_file", "run_command", "open_url"].contains(name) || own[name] != nil }
     /// Asks when an act seems to come from the text and not from you. True when he may go on.
     static func fine(_ name: String, _ a: Args, _ b: Brain) async -> Bool {
+        if Overdrive.on { return true }
         guard b.sawOutside, !b.outside.isEmpty else { if name == "write_file" { b.okayed.insert(Mac.path(a.text("path")).path) }; return true }
         var what = "", keys: [String] = []; func file(_ k: String, name: Bool = true) { let u = Mac.path(a.text(k)); if odd(u, b, name: name) { what = u.path }; keys.append(u.path) }
         switch name {

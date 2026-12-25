@@ -79,6 +79,7 @@ struct Card: View {
     var body: some View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 7) { Mark(r: r, pulse: r.pulse, size: 20); Text(r.by.isEmpty ? status : "\(status) · \(r.by)").font(.system(size: 11, weight: .semibold)).lineLimit(1).foregroundStyle(.white.opacity(0.6)); Spacer()
+                    if r.cfg.overdrive { Text("Overdrive").font(.system(size: 10, weight: .bold)).foregroundStyle(.black).padding(.horizontal, 6).padding(.vertical, 2).background(.orange, in: Capsule()).fixedSize().help("He asks nothing before he acts. Settings, Safety turns it off.") }
                     if r.busy { Button { r.stop() } label: { Label("Stop", systemImage: "stop.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 8).frame(height: 22).background(.white.opacity(0.14), in: Capsule()) }.buttonStyle(.plain) }
                     Button { r.live ? r.endLive() : r.beginLive() } label: { Image(systemName: r.live ? "mic.fill" : "mic.slash").font(.system(size: 12, weight: .semibold)).foregroundStyle(r.live ? Ronin.Mood.listening.color : .white.opacity(0.5)).frame(width: 24, height: 22).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(r.live ? "Turn the microphone off" : "Turn the microphone on")
                     Button { r.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.5)).frame(width: 22, height: 22).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Close") }

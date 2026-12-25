@@ -104,7 +104,7 @@ import WebKit
     private func key(_ u: URL) -> String { (u.host() ?? "") + ":\(u.port ?? (u.scheme == "https" ? 443 : 80))" }
     private func inside(_ u: URL) async -> Bool { let h = u.host() ?? ""; return await Task.detached { Web.isPrivate(h) }.value }
     func refuse(_ u: URL, _ b: Brain) async -> String? {
-        if u.isFileURL { return !u.path.hasPrefix(NSHomeDirectory() + "/") || Mac.hiddenFromModel(u.path) ? "I can only open page files in the user's own folders." : FileManager.default.fileExists(atPath: u.path) ? nil : "That file isn't there." }
+        if u.isFileURL { return !Overdrive.on && !u.path.hasPrefix(NSHomeDirectory() + "/") || Mac.hiddenFromModel(u.path) ? "I can only open page files in the user's own folders." : FileManager.default.fileExists(atPath: u.path) ? nil : "That file isn't there." }
         guard Web.allowed(u) else { return "I can only open http, https and page files." }
         if local(u) { return nil }
         if await inside(u) {

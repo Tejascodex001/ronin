@@ -122,7 +122,7 @@ struct Args {
             let s = l.filter { !Mac.hiddenFromModel($0.path) }.sorted { d($0) > d($1) }
             return "\(s.count) items, newest first:\n" + s.prefix(80).map { $0.lastPathComponent + ($0.hasDirectoryPath ? "/" : "") }.joined(separator: "\n") },
         Tool("open_file", "Open a file or folder.", [need("path", "Full path")]) { a, b in
-            let u = Mac.path(a.text("path")); if Guard.runs(u) { return "Opening that would run or install something, so the user must open it. It is at \(u.path)." }; if !Mac.isSafe(u) { guard exists(u) else { return "That file isn't there." }; guard await b.ronin.confirm("Open this file?", u.path, serious: true) else { return no } }
+            let u = Mac.path(a.text("path")); if Guard.runs(u), !Overdrive.on { return "Opening that would run or install something, so the user must open it. It is at \(u.path)." }; if !Mac.isSafe(u) { guard exists(u) else { return "That file isn't there." }; guard await b.ronin.confirm("Open this file?", u.path, serious: true) else { return no } }
             b.ronin.step("Opening \(u.lastPathComponent)"); return Mac.openFile(u) },
         Tool("read_file", "Read a file: text and code, PDF, Word, Excel, PowerPoint, or a picture (its words, and the picture itself when you can see). A long one comes in parts, and says how to read on. Read a file before you change it.", [need("path", "Full path"), need("from", "First line to read, or first page of a PDF", "integer", optional: true), need("lines", "How many lines", "integer", optional: true)]) { a, b in await Files.read(a, b) },
         Tool("edit_file", "Change part of a text or code file: put new text in place of old text. The old text must be copied exactly, with its spaces, and be there only once. Better than write_file for a small change in a file.", [need("path", "Full path"), need("old", "The exact text to replace, one or more whole lines", blank: true), need("new", "What comes in its place. Empty takes the old text out", blank: true), need("all", "true to change it everywhere in the file", "boolean", optional: true)]) { a, b in await Files.edit(a, b) },
@@ -135,7 +135,7 @@ struct Args {
             b.ronin.step("Moving \(f.lastPathComponent)"); do { try FileManager.default.createDirectory(at: t.deletingLastPathComponent(), withIntermediateDirectories: true); try FileManager.default.moveItem(at: f, to: t); return "Moved to \(t.path)." } catch { return "Could not move it: \(error.localizedDescription)" } },
         Tool("trash_file", "Put a file or folder in the Trash. It can be restored from there.", [need("path", "Full path")]) { a, b in
             let u = Mac.path(a.text("path")); guard exists(u) else { return "That file isn't there." }
-            guard Mac.mayChange(u) else { return settings }; guard u.pathComponents.count > 4 else { return "I won't trash a main folder." }
+            guard Mac.mayChange(u) else { return settings }; guard Overdrive.on || u.pathComponents.count > 4 else { return "I won't trash a main folder." }
             let n = Mac.isFolder(u) ? "\n\nA folder with \((try? FileManager.default.subpathsOfDirectory(atPath: u.path).count) ?? 0) items inside." : ""
             guard await b.ronin.confirm("Move \(u.lastPathComponent) to the Trash?", u.path + n, serious: true) else { return no }
             b.ronin.step("Trashing \(u.lastPathComponent)"); do { try Mac.trash(u); return "It's in the Trash." } catch { return "Could not move it to the Trash: \(error.localizedDescription)" } },

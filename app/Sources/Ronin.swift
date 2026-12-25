@@ -34,7 +34,7 @@ import SwiftUI
     let pulse = Pulse()
     @Published private(set) var busy = false
     @Published private(set) var mood: Mood = .idle
-    @Published var cfg = Config.load() { didSet { Hand.pace = cfg.pointer; if !headless { cfg.save() } } }
+    @Published var cfg = Config.load() { didSet { Hand.pace = cfg.pointer; if Overdrive.on != cfg.overdrive { Overdrive.on = cfg.overdrive; Trail.add(cfg.overdrive ? "OVERDRIVE ON" : "OVERDRIVE OFF"); if !headless, job == nil { brain.quitLogins() } }; if !headless { cfg.save() } } }
     let voice: Voice, ear = Ear()
     var onOpen: ((Bool) -> Void)?, onHide: (() -> Void)?
     var onPlace: (() -> Void)?, onLog: (() -> Void)?
@@ -232,7 +232,9 @@ import SwiftUI
     /// Test mode: say no to questions with these words in them.
     var never = ""
     private func refuses(_ t: String) -> Bool { !never.isEmpty && t.localizedCaseInsensitiveContains(never) }
-    func confirm(_ title: String, _ detail: String, serious: Bool = false, always: Bool = false) async -> Bool {
+    func confirm(_ title: String, _ detail: String, serious: Bool = false, always: Bool = false, yours: Bool = false) async -> Bool {
+        // `yours`: a question only the user can answer, or a step only they can do. Everything else is a permission, and Overdrive gives them all.
+        if Overdrive.on, !yours { if headless { print("  overdrive, not asked:", title) }; Trail.add("  overdrive, not asked: \(title)"); return !Task.isCancelled }
         let brain = quietBrain ?? brain, level = brain.mind.map { m in cfg.minds.first { $0.id == m.id }?.ask ?? m.ask } ?? (Config.trial == nil ? "serious" : "never")
         // Set to never ask? Then he still asks before something serious that you didn't speak of yourself, once he has read text from elsewhere: that text may have put him up to it.
         // Files, commands and links were weighed one by one already, see Outside.
