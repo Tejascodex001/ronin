@@ -54,7 +54,14 @@ struct Args {
     static func exists(_ u: URL) -> Bool { FileManager.default.fileExists(atPath: u.path) }
 
     /// A single command that only looks something up, so it is not a serious one.
-    static func plain(_ c: String) -> Bool { c.trimmed.groups("^(?:ls|date|cal|df|du|uptime|whoami|sw_vers|say|which|wc|pwd|hostname|top -l 1|pmset -g|system_profiler|defaults read|ps)(?: [^;|&><`$\\n\\\\]*)?$") != nil }
+    static func plain(_ c: String) -> Bool { looks(c) || c.trimmed.groups("^(?:ls|date|cal|df|du|uptime|whoami|sw_vers|say|which|wc|pwd|hostname|top -l 1|pmset -g|system_profiler|defaults read|ps)(?: [^;|&><`$\\n\\\\]*)?$") != nil }
+    /// Several reading commands in a row or behind pipes are no more serious than reading a file. Nothing in them writes, runs other code or is still to be worked out by the shell.
+    private static func looks(_ c: String) -> Bool {
+        let t = c.replacing(regex: "\\s*(?:2>&1|2>\\s*/dev/null)", with: "").replacing(regex: "'[^']*'", with: "'q'").replacing(regex: "\"[^\"$`\\\\]*\"", with: "'q'"); if t.contains(where: { "$`<>\\\"(){}".contains($0) }) { return false }
+        return t.replacing(regex: "&&|\\|\\||[;|\\n]", with: "\u{1}").components(separatedBy: "\u{1}").map(\.trimmed).filter { !$0.isEmpty }.allSatisfy {
+            !$0.contains("&") && $0.groups("^(?:(?:cat|grep|egrep|rg|ls|head|tail|wc|diff|cmp|cd|echo|pwd|stat|file|uniq|cut|tr|nl|which|date|du|df|tree)(?: .*)?|sort(?!.* (?:-o|--output|--compress-program)).*|sed -n '?[\\d,$]*p?'? .*|sed -n 'q'(?! .*-(?:i|-in-place)) .*|find (?!.*-(?:delete|exec|ok|fprint|fls)).*|git (?:status|log|show|diff|branch|ls-files|blame)(?!.*(?:--output|--ext-diff|--textconv| -[dDmMcCf]\\b)).*)$") != nil && $0.groups("^rg .*--(?:pre|hostname-bin)") == nil
+        }
+    }
 
     /// How much of a tool's answer the brain gets to see.
     static func room(_ name: String) -> Int { ["gather": 30_000, "read_file": 24_000, "search_files": 22_000, "run_command": 14_000, "test_site": 20_000][name] ?? 12_000 }

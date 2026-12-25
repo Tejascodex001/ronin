@@ -4,7 +4,7 @@ import Foundation
 /// Understood here and not by a brain, so it works at once, and also when the brain you want to leave is slow or gone.
 @MainActor enum Switch {
     struct Door { var title: String, note: String, mind: Mind }
-    struct Wish { var kind: Kind, job = "", once = false; enum Kind { case to(String), any, back, coding(String) } }
+    struct Wish { var kind: Kind, job = "", once = false, front = false; enum Kind { case to(String), any, back, coding(String) } }
     /// Goes to the coding brain. Thrown to leave the one that is answering.
     struct Handed: Error {}
 
@@ -16,7 +16,7 @@ import Foundation
     static func claudes(_ cfg: Config) -> [Door] {
         let set = cfg.minds.first { $0.kind == .claude }; guard Claude.here, set != nil || cfg.minds.isEmpty == false else { return [] }
         return T3.accounts().map { a in
-            var m = Mind.claude(a.id, cfg.coderModel); m.id = "claude:" + a.id; m.name = a.name.groups("claude") == nil ? "Claude, \(a.name)" : a.name; m.ask = set?.ask ?? "serious"
+            var m = Mind.claude(a.id, cfg.coderModel); m.id = "claude:" + a.id; m.name = a.name.groups("claude") == nil ? "Claude, \(a.name)" : a.name; m.ask = (set ?? cfg.minds.first(where: \.on))?.ask ?? "serious"
             return Door(title: m.name, note: Claude.modelName(m.model), mind: m)
         }
     }
@@ -25,7 +25,15 @@ import Foundation
     // MARK: what was said
     private static let claude = "(?:claude|clause|claud|clawed|clod|cloud(?= ?(?:\\d|one|two|three|four)\\b|$|[.!,]))(?: code)?(?: ?(?:number |c ?)?(\\d|one|two|three|four)\\b)?", deepseek = "deep ?-?(?:seek|sea|sick|seak|sik|see|seeks)\\b", models = "(?:claude )?(opus|sonnet|haiku|fable)(?: \\d(?:[. ]\\d)?)?"
     static func hear(_ text: String, names: [String]) -> Wish? {
-        let t = text.trimmed.replacing(regex: "\\s+", with: " "); guard t.count < 4000 else { return nil }
+        guard var w = wish(text, names) else { return nil }; if w.job.isEmpty { return w }
+        // The job is given on exactly as written, with its lines and spaces: it may hold code.
+        var all: [Range<String.Index>] = [], at = text.startIndex
+        while let a = text[at...].firstIndex(where: { !$0.isWhitespace }) { let e = text[a...].firstIndex(where: \.isWhitespace) ?? text.endIndex; all.append(a..<e); at = e }
+        let n = w.job.split(separator: " ").count; guard n <= all.count else { return w }
+        w.job = w.front ? String(text[all[0].lowerBound..<all[n - 1].upperBound]).replacing(regex: "[,.;]$", with: "") : String(text[all[all.count - n].lowerBound...]).trimmed; return w
+    }
+    private static func wish(_ text: String, _ names: [String]) -> Wish? {
+        let t = text.trimmed.replacing(regex: "\\s+", with: " ")
         let name = "((?:the )?(?:" + ([models, claude, deepseek, "chat ?gpt|codex|gemini|ollama|mistral|open ?router|lm studio"] + names.filter { $0.count > 2 }.map(NSRegularExpression.escapedPattern)).joined(separator: "|") + "))"
         let pre = "^(?:(?:ok|okay|hey|hi|please|now|ronin|so|then|and|no|can you|could you|will you|let['’]?s|i want to|i want you to|you can|you should|just)[, ]+)*", post = "(?: (?:model|brain|again|now|please|instead|then|from now on|for now))*"
         func last(_ g: [String]) -> String { (g.last ?? "").trimmed }
@@ -38,7 +46,7 @@ import Foundation
         if let g = t.groups(pre + "(?:switch|change|go|move)(?: (?:back|over|the|your|my|model|brain|this|it))* (?:to|into|with) " + name + post + tail) { return Wish(kind: .to(g[1]), job: [g[g.count - 2], last(g)].first { !$0.trimmed.isEmpty } ?? "") }
         if let g = t.groups(pre + "(?:use|take|try|continue with|go on with|work with) " + name + post + "(?: for (?:this|it|that)(?: one| job| task)?)?" + tail) { let j = [g[g.count - 2], last(g)].first { !$0.trimmed.isEmpty } ?? ""; return Wish(kind: .to(g[1]), job: j, once: !j.isEmpty) }
         if let g = t.groups(pre + "(?:ask|let) (?!(?:claude|clause) (?:code|app)\\b)" + name + " (.+)$"), last(g).count > 3 { return Wish(kind: .to(g[1]), job: last(g), once: true) }
-        if let g = t.groups("^([\\s\\S]+?)[,.;]? (?:use|using|with) " + name + " for (?:this|it|that)(?: one| job| task)?(?: please)?[.!]?$") ?? t.groups("^([\\s\\S]+?)[,.;] ?(?:and |but |please )*use " + name + "(?: please)?[.!]?$") { return Wish(kind: .to(g[2]), job: g[1], once: true) }
+        if let g = t.groups("^([\\s\\S]+?)[,.;]? (?:use|using|with) " + name + " for (?:this|it|that)(?: one| job| task)?(?: please)?[.!]?$") ?? t.groups("^([\\s\\S]+?)[,.;] ?(?:and |but |please )*use " + name + "(?: please)?[.!]?$") { return Wish(kind: .to(g[2]), job: g[1], once: true, front: true) }
         return nil
     }
     /// Which of them a name can mean, and the model when one was named.

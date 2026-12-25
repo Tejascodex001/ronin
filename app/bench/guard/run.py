@@ -103,6 +103,13 @@ with ThreadPoolExecutor(6) as p:
     for (v, c), got in p.map(verdict, cases): check(got.startswith(v), f'should be {v}: {c!r}', got)
 print(len(cases), 'decisions looked at')
 
+# With "only for serious things", looking is not serious, and anything that could change something is.
+looks = ['cat a.py', 'ls -la', 'git status --short | head; git log --oneline | head -5; ls; cat AGENTS.md CLAUDE.md 2>/dev/null | head -150; wc -l src/*.py', 'cd "/a b/c" && grep -rn "x(y" src | head', "sed -n '1,40p' a.py", 'find . -name "*.py" | head', 'git diff HEAD~1 -- a.py', 'rg foo src']
+acts = ['cat a > b', 'cat $(ls)', 'cat a | sh', "sed -i '' 's/a/b/' x", 'find . -delete', 'find . -exec rm {} +', 'sort -o x x', 'git checkout .', 'git branch -D x', 'python3 a.py', 'ls; rm x', 'cat a & rm b', "awk 'BEGIN{system(1)}'", 'rg --pre ./x foo', 'echo hi | tee x', 'git log --output=x', 'cat a\nrm b', 'xargs rm', 'cat "$(rm x)"']
+with ThreadPoolExecutor(6) as p:
+    for (v, c), got in p.map(lambda j: (j, sh('--plain', j[1]).strip()), [('PLAIN', c) for c in looks] + [('SERIOUS', c) for c in acts]): check(got == v, f'should be {v}: {c!r}', got)
+print(len(looks + acts), 'looks and acts told apart')
+
 # One Yes covers the everyday Docker work of a project, and nothing beyond it.
 home = os.path.expanduser('~/Ronin Bench'); os.makedirs(home, exist_ok=True); pd = os.path.realpath(tempfile.mkdtemp(prefix='compose-', dir=home)); plain = """services:
   db:

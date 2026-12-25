@@ -136,7 +136,7 @@ import Foundation
         let q = m["params"] as? [String: Any] ?? [:]
         switch m["method"] as? String ?? "" {
         case "initialize": reply(["protocolVersion": q["protocolVersion"] ?? "2025-06-18", "capabilities": ["tools": [String: Any]()], "serverInfo": ["name": "ronin", "version": "1"]])
-        case "tools/list": reply(["tools": Tools.all.map(\.mcp)]); ready = true; if let t = turn { speak(t) }
+        case "tools/list": reply(["tools": Tools.all.filter { $0.name != "coding_brain" }.map(\.mcp)]); ready = true; if let t = turn { speak(t) }
         case "tools/call":
             func answer(_ s: String, _ picture: Data? = nil) { reply(["content": [["type": "text", "text": String(s.prefix(Tools.room(q["name"] as? String ?? "")))]] + (picture.map { [["type": "image", "data": $0.base64EncodedString(), "mimeType": "image/jpeg"]] } ?? [])]) }
             guard let t = turn else { return answer("Stopped by the user.") }
