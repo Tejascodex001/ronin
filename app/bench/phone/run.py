@@ -83,7 +83,7 @@ def _():
 def _():
     evil = 'हिंदी; $(reboot) "\'`id`\\ &|é'; o = go(app([type_('Remarks', evil), click('Send remarks'), {'do': 'scroll', 'direction': 'top'}])); has(o, 'Remarks: ' + evil); hasnt(o, 'not what was typed')
     o = go(('list_folder', {'path': tmp}), app([type_('Remarks', 'my secret')])); has(o, 'asks: Type this into the app?', 'my secret', 'The user said no')
-    hasnt(go(('list_folder', {'path': tmp}), app([click('Say hello')])), 'asks:')
+    o = go(('list_folder', {'path': tmp}), app([click('Say hello'), type_('Apples', '-5')]), *[app(name=None, device=None)] * 5); hasnt(o, 'asks:'); has(o, '(Call 6 for this app. Problems the phone showed so far: '); hasnt(o, '(Call 5')
 @test('leaves the emulator as it was', on)
 def _():
     s = serial(on)

@@ -5,6 +5,8 @@ import AppKit
 @MainActor final class Phone {
     static let shared = Phone()
     private var hands: Hands?, app = App(), shown: [String] = [], places: [Box] = [], told: Set<String> = [], bad: [(String, Int)] = [], brief: [String] = [], gone = false, own = false, busy = false, drop: Task<Void, Never>?, tapped = Box([]), froze = "", blank = false
+    /// What this talk found in which app, over all calls: a brain that forgets it goes on trying for ever.
+    private var tried = (app: "", calls: 0, all: [String]())
     /// Real phones and unknown apps the user said Yes to in this talk.
     private var agreed: Set<String> = []
     struct App: Equatable { var id = "", start = "", name = "" }
@@ -14,8 +16,9 @@ import AppKit
         return await shared.go(a, b)
     }
     /// A new talk: the app is let go, and an emulator he started stays warm for the rest of its 15 minutes.
-    func rest() { hands?.close(); hands = nil; app = App(); shown = []; told = []; bad = []; agreed = []; gone = false }
-    private func close() { rest(); Droid.off(); Pod.off() }
+    func rest() { tried = ("", 0, []); letGo() }
+    private func letGo() { hands?.close(); hands = nil; app = App(); shown = []; told = []; bad = []; agreed = []; gone = false }
+    private func close() { letGo(); Droid.off(); Pod.off() }
     /// For when Ronin himself quits: there is no later.
     static func quit() { shared.drop?.cancel(); shared.hands?.close(); Droid.quit(); Pod.quit() }
 
@@ -32,7 +35,8 @@ import AppKit
             }
             guard let h = hands else { return "Stopped by the user." }
             b.sawOutside = true; if own { b.sawPrivate = true }
-            if !own, b.sawPrivate, steps.contains(where: { s in let d = s.text("do").lowercased(); return d == "type" || d == "select" || d == "press" && (s.text("keys") + s.text("text")).count == 1 }) {
+            // Numbers and other texts of up to three letters can't give anything away, and testing needs many of them.
+            if !own, b.sawPrivate, steps.contains(where: { s in let d = s.text("do").lowercased(); return (d == "type" || d == "select") && s.body("text").count > 3 || d == "press" && (s.text("keys") + s.text("text")).count == 1 }) {
                 guard await b.ronin.confirm("Type this into the app?", "In \(app.name) on \(h.name):\n" + steps.filter { !$0.body("text").isEmpty }.map { "\($0.text("name").isEmpty ? $0.text("number") : $0.text("name")): \($0.body("text").prefix(200))" }.joined(separator: "\n"), always: true) else { return Tools.no }
             }
             if steps.count > 25 { steps = Array(steps.prefix(25)); said += "(Only the first 25 steps.)\n" }
@@ -53,7 +57,7 @@ import AppKit
     private func open(_ want: String, _ on: String, _ b: Brain) async throws -> String {
         let f = try file(want); var ios = f?.pathExtension.lowercased() == "app" || on.groups("iphone|ipad|\\bios\\b") != nil || f == nil && on.isEmpty && ((hands as AnyObject?) is Droid) == false && hands != nil
         if !ios, f == nil, !on.isEmpty { ios = await Pod.knows(on) }   // a simulator can have any name
-        rest(); own = f.map { Mac.project($0) != nil } ?? false
+        letGo(); own = f.map { Mac.project($0) != nil } ?? false
         let h: Hands = ios ? try await Pod.find(on, b) : try await Droid.find(on, f == nil ? want : "", b, ask: { [self] id, text in
             if agreed.contains(id) { return true }; guard await b.ronin.confirm("Use your real phone?", text, always: true) else { return false }; agreed.insert(id); return true })
         hands = h; try await h.wake(); var said = ""
@@ -120,14 +124,15 @@ import AppKit
     }
     private func report(_ s: PhoneScreen, _ h: Hands, _ did: Bool) -> String {
         let l = s.controls(); shown = PhoneScreen.keys(l, s); places = l.map(\.box)
-        let bad = self.bad.map { $0.0 + ($0.1 > 1 ? " (\($0.1) times)" : "") }; self.bad = []; brief = []
+        let bad = self.bad.map { $0.0 + ($0.1 > 1 ? " (\($0.1) times)" : "") }; if tried.app != app.id { tried = (app.id, 0, []) }; tried.calls += 1; for (p, _) in self.bad where !tried.all.contains(p) { tried.all.append(p) }; self.bad = []; brief = []
+        let sofar = tried.calls < 6 ? "" : "\n(Call \(tried.calls) for this app. Problems the phone showed so far: \(tried.all.isEmpty ? "none" : tried.all.prefix(15).map { String($0.prefix(140)) }.joined(separator: " | ")). Unless a main part of the app is still untried, stop now and tell the user everything that is wrong, wrong results too.)"
         let front = s.front == app.id || s.front.isEmpty ? app.name : "\(s.front), another app"
         let list = l.prefix(90).enumerated().map { "\($0.offset + 1) \(s.kind($0.element)) \"\(s.name($0.element))\"\(s.state($0.element))" } + (l.count > 90 ? ["… and \(l.count - 90) more"] : []), text = s.text
         let head = "\nScreen: \(gone ? "the app is closed" : front) (\(h.name), \(s.wide ? "on its side" : "upright"), \(s.size.r) by \(s.size.b))\n"
         let fine = "No crash, freeze or cut-off text was seen\(did ? " during these steps" : ""). That says nothing about whether it does the right thing: compare what it shows with what it should show.\n"
-        let wrong = bad.isEmpty ? fine : "Problems seen:\n" + bad.prefix(25).map { "- \($0)" }.joined(separator: "\n") + "\n"; if gone { return head + wrong }
+        let wrong = bad.isEmpty ? fine : "Problems seen:\n" + bad.prefix(25).map { "- \($0)" }.joined(separator: "\n") + "\n"; if gone { return head + wrong + sofar }
         let words = text.isEmpty ? "(The screen shows no text.)" : text.count > 5000 ? text.prefix(5000) + "\n… (\(text.count - 5000) more characters)" : text
-        return head + wrong + "\nControls:\n" + (list.isEmpty ? "(none)" : list.joined(separator: "\n")) + (s.more ? "\n(There is more when you scroll.)" : "") + "\n\nText:\n" + words
+        return head + wrong + "\nControls:\n" + (list.isEmpty ? "(none)" : list.joined(separator: "\n")) + (s.more ? "\n(There is more when you scroll.)" : "") + "\n\nText:\n" + words + sofar
     }
 
     // MARK: one step
