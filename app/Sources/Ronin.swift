@@ -22,6 +22,10 @@ import SwiftUI
     @Published var by = ""
     @Published var draft = ""
     @Published var open = false
+    /// A job was just finished: he looks pleased for a moment.
+    @Published private(set) var glad = false
+    private var smile: Task<Void, Never>?
+    private func pleased() { glad = true; smile?.cancel(); smile = Task { try? await Task.sleep(for: .seconds(3)); if !Task.isCancelled { glad = false } } }
     @Published var typing = false
     /// Hands-free: the microphone stays on and a short silence ends each sentence.
     @Published private(set) var live = false
@@ -68,7 +72,7 @@ import SwiftUI
     // MARK: talking to him
     /// Ends whatever he is saying or doing, at once. The talk so far is kept.
     private func cut() { lastSteps = Array(log.suffix(40)); voice.stop(); unsaid = ""; job?.cancel(); decide(false); pick(nil as String?) }
-    private var names: [String] { ["Ronin"] + (choice?.options.prefix(40).map(\.title) ?? []) + appNames }
+    private var names: [String] { ["Ronin"] + Words.hints + (choice?.options.prefix(40).map(\.title) ?? []) + appNames }
     private func noMic() { hearing = false; live = false; reply = "I can't hear you yet. Allow the microphone for Ronin in System Settings, Privacy & Security."; set(.idle); settle() }
 
     /// Hold to talk. Pressing also cuts him off, unless he is waiting for your Yes, No or choice.
@@ -84,7 +88,7 @@ import SwiftUI
     }
     func endListening() {
         guard hearing else { return }; hearing = false; set(.thinking)
-        Task { let t = await ear.stop(); heard = ""; if t.isEmpty { if waiting { set(.asking) } else { reply = "I didn't catch that."; settle() } } else { handle(t) } }
+        Task { let t = Words.fix(await ear.stop()); heard = ""; if t.isEmpty { if waiting { set(.asking) } else { reply = "I didn't catch that."; settle() } } else { handle(t) } }
     }
     func cancelListening() { hearing = false; heard = ""; Task { _ = await ear.stop() }; set(waiting ? .asking : .idle) }
 
@@ -105,7 +109,7 @@ import SwiftUI
         if job != nil, t.groups("^(?:(?:no|hey|ronin|ok|okay)[,. ]+)*(stop|wait|hold on|cancel)\\b") != nil { cut(); job = nil; set(.listening) }
     }
     private func sentence(_ t: String) {
-        guard live else { return }; heard = ""
+        guard live else { return }; heard = ""; let t = Words.fix(t)
         if headless { print("  heard:", t) }
         guard draft.trimmed.isEmpty, t.contains(where: \.isLetter) else { return }   // you are typing, or it was only noise
         handle(t)
@@ -144,13 +148,14 @@ import SwiftUI
     func finished() async { while job != nil || voice.busy { try? await Task.sleep(for: .milliseconds(50)) } }
     /// Does the whole job; also used by the headless test mode.
     func work(_ text: String) async {
+        smile?.cancel(); glad = false
         if let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); tell(done); return }
         guard hasBrain else {
             tell("Both my brains are switched off in Settings. I can still open apps and sites, search the web, find files, set reminders, take notes, and control sound."); return
         }
         do {
             try await brain.answer(text, cfg) { [weak self] c in self?.stream(c) }
-            try Task.checkCancellation(); flush(); if reply.trimmed.isEmpty { tell("Done.") }
+            try Task.checkCancellation(); flush(); if reply.trimmed.isEmpty { tell("Done.") }; if brain.acted { pleased() }
         } catch is CancellationError {} catch {
             if Task.isCancelled { return }
             unsaid = ""

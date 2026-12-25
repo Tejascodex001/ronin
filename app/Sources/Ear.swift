@@ -2,9 +2,11 @@ import AVFoundation
 import Speech
 
 /// Hearing: Apple's on-device recogniser. Sound never leaves the Mac.
+/// The main one is the best at plain sentences, also in a noisy room, but it can't be told which names to expect. The dictation one can,
+/// so when you have words of your own it listens along, and only those names are taken from it.
 final class Ear: @unchecked Sendable {
     enum Problem: Error { case noMic, noSpeech }
-    private var engine: AVAudioEngine?, feed: AsyncStream<AnalyzerInput>.Continuation?, analyzer: SpeechAnalyzer?, words: Task<String, Error>?, clock: Task<Void, Never>?
+    private var engine: AVAudioEngine?, feed: AsyncStream<AnalyzerInput>.Continuation?, analyzer: SpeechAnalyzer?, words: Task<String, Error>?, clock: Task<Void, Never>?, side: Task<Void, Never>?, names = Names()
     var onLevel: (@Sendable (Float) -> Void)?
 
     /// Starts listening. `hints` are names he should recognise, such as your apps.
@@ -19,6 +21,13 @@ final class Ear: @unchecked Sendable {
         guard from.sampleRate > 0, let conv = AVAudioConverter(from: from, to: fmt) else { throw Problem.noMic }
         input.installTap(onBus: 0, bufferSize: 2048, format: from) { [onLevel] b, _ in onLevel?(talk.level(b)); if let o = Ear.convert(b, conv, fmt) { push.yield(AnalyzerInput(buffer: o)) } }
         e.prepare(); try e.start(); engine = e
+    }
+
+    /// What the dictation recogniser heard since the last finished sentence.
+    private final class Names: @unchecked Sendable {
+        private let lock = NSLock(); private var done = "", soft = ""
+        func add(_ s: String, final: Bool) { lock.withLock { if final { done += s + " "; soft = "" } else { soft = s } } }
+        func take() -> String { lock.withLock { defer { done = ""; soft = "" }; return (done + soft).trimmed } }
     }
 
     /// What has been said since the last finished sentence, and how loud the room is.
@@ -46,7 +55,7 @@ final class Ear: @unchecked Sendable {
         clock = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(80)); if Task.isCancelled { return }
-                if talk.over { try? await self?.analyzer?.finalize(through: nil); try? await Task.sleep(for: .milliseconds(60)); if Task.isCancelled { return }; let t = talk.take(); if !t.isEmpty { sentence(t) } }
+                if talk.over { try? await self?.analyzer?.finalize(through: nil); try? await Task.sleep(for: .milliseconds(60)); if Task.isCancelled { return }; let t = talk.take(), n = self?.names.take() ?? ""; if !t.isEmpty { sentence(Words.borrow(n, into: t, hints)) } }
                 if talk.still > 180 { return quiet() }
             }
         }
@@ -68,8 +77,8 @@ final class Ear: @unchecked Sendable {
         engine?.inputNode.removeTap(onBus: 0); engine?.stop(); engine = nil
         feed?.finish(); feed = nil
         try? await analyzer?.finalizeAndFinishThroughEndOfInput(); analyzer = nil
-        defer { words = nil }
-        return ((try? await words?.value) ?? "").trimmed
+        defer { words = nil; side = nil }
+        let t = ((try? await words?.value) ?? "").trimmed; await side?.value; return Words.borrow(names.take(), into: t, Words.hints)
     }
 
     /// The same path as the microphone, fed from a sound file (used by `--hear`).
@@ -87,8 +96,16 @@ final class Ear: @unchecked Sendable {
     private func open(hints: [String], news: @escaping @Sendable (String, Bool) -> Void) async throws -> (AVAudioFormat, AsyncStream<AnalyzerInput>.Continuation) {
         let t = SpeechTranscriber(locale: Locale(identifier: "en-IN"), preset: .progressiveTranscription)
         if let r = try await AssetInventory.assetInstallationRequest(supporting: [t]) { try await r.downloadAndInstall() }
-        guard let fmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [t]) else { throw Problem.noSpeech }
-        let a = SpeechAnalyzer(modules: [t]), ctx = AnalysisContext(); ctx.contextualStrings[.general] = hints; try await a.setContext(ctx)
+        names = Names(); let also = names; var parts: [any SpeechModule] = [t]; side = nil
+        if !Words.hints.isEmpty {
+            let d = DictationTranscriber(locale: Locale(identifier: "en-IN"), contentHints: [], transcriptionOptions: [], reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [])
+            // Not on this Mac yet: it is fetched for the next time, and nobody waits for it now.
+            if await AssetInventory.status(forModules: [d]) == .installed {
+                parts.append(d); side = Task { do { for try await r in d.results { also.add(String(r.text.characters), final: r.isFinal) } } catch {} }
+            } else { Task.detached { try? await AssetInventory.assetInstallationRequest(supporting: [d])?.downloadAndInstall() } }
+        }
+        guard let fmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: parts) else { throw Problem.noSpeech }
+        let a = SpeechAnalyzer(modules: parts), ctx = AnalysisContext(); ctx.contextualStrings[.general] = hints; try await a.setContext(ctx)
         words = Task {
             var done = ""
             for try await r in t.results { let s = String(r.text.characters); if r.isFinal { done += s }; news(s, r.isFinal) }

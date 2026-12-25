@@ -4,9 +4,9 @@ import SwiftUI
 /// The settings window: a list of pages on the left, one short page at a time on the right.
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
-        case general = "General", brain = "Brain", safety = "Safety", voice = "Voice", coding = "Coding", memory = "Memory"
+        case general = "General", brain = "Brain", safety = "Safety", voice = "Voice", words = "Words", coding = "Coding", memory = "Memory"
         var id: String { rawValue }
-        var icon: String { switch self { case .general: "gearshape"; case .brain: "brain"; case .safety: "hand.raised"; case .voice: "waveform"; case .coding: "chevron.left.forwardslash.chevron.right"; case .memory: "book.closed" } }
+        var icon: String { switch self { case .general: "gearshape"; case .brain: "brain"; case .safety: "hand.raised"; case .voice: "waveform"; case .words: "character.book.closed"; case .coding: "chevron.left.forwardslash.chevron.right"; case .memory: "book.closed" } }
     }
     @ObservedObject var r: Ronin
     @State var page: Page? = .general
@@ -15,6 +15,10 @@ struct SettingsView: View {
     @State private var link = ""
     @State private var checking = false
     @State private var facts: [String] = []
+    @State private var known: [Words.Word] = Words.all
+    @State private var write = ""
+    @State private var heard = ""
+    @State private var wrong = ""
     @State private var allowed: [Screen.Permission] = Screen.permissions()
     let accounts = T3.accounts()
 
@@ -22,7 +26,7 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             List(Page.allCases, selection: $page) { Label($0.rawValue, systemImage: $0.icon).tag($0) }.listStyle(.sidebar).frame(width: 170)
             Divider()
-            Form { switch page ?? .general { case .general: general; case .brain: brain; case .safety: safety; case .voice: voice; case .coding: coding; case .memory: memory } }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Form { switch page ?? .general { case .general: general; case .brain: brain; case .safety: safety; case .voice: voice; case .words: words; case .coding: coding; case .memory: memory } }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
         }.frame(width: 680, height: 500)
             // A permission is given in System Settings, so look again when the user comes back.
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in allowed = Screen.permissions(); login = SMAppService.mainApp.status == .enabled }
@@ -61,6 +65,19 @@ struct SettingsView: View {
             Picker("Voice", selection: $r.cfg.voice) { Text("A: deepest").tag(6); Text("B: deep").tag(9); Text("C: higher, faster").tag(7) }; row("Metallic edge", "", $r.cfg.metallic)
             LabeledContent("Try it") { Button("Hear it") { r.voice.stop(); r.voice.say("This is how I sound now.", r.cfg) } } }
         Section { row("Microphone on when I open him", "", $r.cfg.listen) } header: { Text("Listening") } footer: { foot("Hands-free, he hears everything said near the Mac until you close him, and shows answers instead of speaking. Speech is turned into text on this Mac.") }
+    }
+    @ViewBuilder private var words: some View {
+        Section { TextField("Word", text: $write, prompt: Text("NOCA")); TextField("Sounds like", text: $heard, prompt: Text("noka, nokia (you can leave this empty)")).onSubmit(teach)
+            HStack { if !wrong.isEmpty { Text(wrong).font(.callout).foregroundStyle(.red) }; Spacer(); Button("Add", action: teach).disabled(write.trimmed.isEmpty) }
+        } header: { Text("Teach him a word") } footer: { foot("For names and terms he keeps mishearing. You can also just tell him: \"when I say noka, write NOCA\".") }
+        Section { if known.isEmpty { Text("No words yet.").foregroundStyle(.secondary) }
+            ForEach(known, id: \.write) { w in HStack(alignment: .firstTextBaseline) { VStack(alignment: .leading, spacing: 2) { Text(w.write); if !w.heard.isEmpty { Text("Sounds like " + w.heard.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary) } }
+                Spacer(); Button { wrong = Words.remove(w.write) ?? ""; known = Words.all } label: { Image(systemName: "trash") }.buttonStyle(.borderless).accessibilityLabel("Remove \(w.write)") } }
+        } header: { Text("Your words") }.onAppear { known = Words.all }
+    }
+    private func teach() {
+        guard !write.trimmed.isEmpty else { return }
+        wrong = Words.add(write, heard: heard.components(separatedBy: ",")) ?? ""; if wrong.isEmpty { write = ""; heard = "" }; known = Words.all
     }
     @ViewBuilder private var coding: some View {
         Section { who("Account", $r.cfg.coder); model($r.cfg.coderModel) } header: { Text("New threads in T3 Code") } footer: { foot("Big coding jobs go to T3 Code. An existing thread keeps its own account. Ronin always asks which project and thread.") }

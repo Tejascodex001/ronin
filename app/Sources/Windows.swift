@@ -4,36 +4,6 @@ import SwiftUI
 /// How loud you or he is right now. Kept apart, so only the mark redraws with it.
 @MainActor final class Pulse: ObservableObject { @Published var level: Float = 0 }
 
-extension Ronin.Mood {
-    var color: Color { switch self { case .idle: .white; case .listening: Color(red: 0.36, green: 0.9, blue: 0.55); case .thinking, .working, .speaking: Color(red: 0.45, green: 0.72, blue: 1); case .asking: Color(red: 1, green: 0.76, blue: 0.3) } }
-}
-
-/// His mark: one wave. Ronin means "wave person". It moves with the sound while someone talks, and runs while he works.
-struct Mark: View {
-    @ObservedObject var r: Ronin; @ObservedObject var pulse: Pulse; var size: CGFloat
-    private var still: Bool { r.mood == .idle || r.mood == .asking }
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { t in
-            let s = still ? 0 : t.date.timeIntervalSinceReferenceDate, talk = r.mood == .listening || r.mood == .speaking
-            Wave(phase: s * (r.mood == .working ? 7 : talk ? 5 : 4), swell: talk ? 0.09 + 0.3 * Double(pulse.level) : 0.17)
-                .stroke(r.mood.color, style: StrokeStyle(lineWidth: size * 0.1, lineCap: .round, lineJoin: .round)).frame(width: size, height: size)
-        }.accessibilityHidden(true)
-    }
-}
-struct Wave: Shape {
-    var phase: Double, swell: Double
-    func path(in b: CGRect) -> Path {
-        Path { p in for i in 0...40 { let x = Double(i) / 40, y = 0.5 - sin(x * 2 * .pi + phase) * swell * (0.45 + 0.55 * sin(x * .pi)); let q = CGPoint(x: b.minX + b.width * (0.16 + 0.68 * x), y: b.minY + b.height * y); i == 0 ? p.move(to: q) : p.addLine(to: q) } }
-    }
-}
-struct Icon: View {
-    @ObservedObject var r: Ronin
-    var body: some View {
-        Circle().fill(Color(red: 0.07, green: 0.075, blue: 0.09)).overlay(Circle().strokeBorder(r.mood.color.opacity(r.mood == .idle ? 0.22 : 0.85), lineWidth: 1.5)).overlay(Mark(r: r, pulse: r.pulse, size: 32)).padding(2)
-            .accessibilityElement().accessibilityLabel("Ronin").accessibilityAddTraits(.isButton)
-    }
-}
-
 /// The small round icon. Click it to talk or type, drag it anywhere, right-click for the menu.
 @MainActor final class IconPanel: NSPanel {
     var onClick: (() -> Void)?, onMove: (() -> Void)?, onDrop: (() -> Void)?; private var from = NSPoint.zero, start = NSPoint.zero, moved = false

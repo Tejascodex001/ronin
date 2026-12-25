@@ -22,7 +22,7 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ n: Notification) {
         ronin = Ronin(resources: res); Ring.on = ronin.cfg.showRing
-        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--fix", "--borrow"].contains($0) }) { Task { await headless() }; return }
         if !args.contains("--demo"), NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").count > 1 { NSApp.terminate(nil); return }
         ronin.voice.silent = args.contains("--quiet")
         menus()
@@ -90,7 +90,7 @@ import SwiftUI
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength); item.button?.image = Delegate.menuMark(); let m = NSMenu(); m.delegate = self; item.menu = m
     }
     static func menuMark() -> NSImage {
-        let i = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { r in guard let c = NSGraphicsContext.current?.cgContext else { return false }; c.addPath(Wave(phase: 0, swell: 0.24).path(in: r).cgPath); c.setLineWidth(2); c.setLineCap(.round); c.strokePath(); return true }
+        let i = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { r in guard let c = NSGraphicsContext.current?.cgContext else { return false }; let k = r.width / 100 * 1.12; c.translateBy(x: r.midX - 50 * k, y: r.midY - 51 * k); c.scaleBy(x: k, y: k); c.addPath(Face.hat.cgPath); c.addPath(Face.eyes(.narrow).cgPath); c.fillPath(); return true }
         i.isTemplate = true; i.accessibilityDescription = "Ronin"; return i
     }
     func menuNeedsUpdate(_ m: NSMenu) {
@@ -122,13 +122,16 @@ import SwiftUI
     // MARK: test modes
     func headless() async {
         setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; Trail.off = true; ronin.cfg.brainOn = false; ronin.cfg.claudeBackup = false
+        if let f = value("--words") { Words.file = URL(filePath: f) }
         if let c = value("--claude") { ronin.cfg.claude = c; ronin.cfg.claudeBackup = true; ronin.cfg.claudeModel = value("--model") ?? "claude-haiku-5-5" }
         if let t = value("--t3") { T3.cli = t }
         ronin.picks = value("--pick")?.components(separatedBy: "|") ?? []
         if args.contains("--lists") { for a in T3.accounts() { print("account", a.id, "|", a.name) }; for p in T3.projects().prefix(5) { print("project", p.title, "|", p.path) } }
         if let b = value("--brain") { ronin.cfg.brainURL = b; ronin.cfg.brainOn = true }
         if let t = value("--say"), let o = value("--out") { let took = ronin.voice.render(t, ronin.cfg, to: URL(filePath: o)); print("made in", took ?? -1) }
-        if let f = value("--hear") { do { print("heard:", try await ronin.ear.hear(file: URL(filePath: f), hints: ["Ronin"] + Mac.apps().map(\.name))) } catch { print("hearing failed:", error) } }
+        if let f = value("--hear") { do { let h = try await ronin.ear.hear(file: URL(filePath: f), hints: ["Ronin"] + Words.hints + Mac.apps().map(\.name)); print("heard:", h); if Words.fix(h) != h { print("fixed:", Words.fix(h)) } } catch { print("hearing failed:", error) } }
+        if let a = value("--borrow")?.components(separatedBy: "|"), a.count == 2 { print(Words.borrow(a[0], into: a[1], Words.hints)) }
+        for (i, x) in args.enumerated() where x == "--fix" && i + 1 < args.count { print(Words.fix(args[i + 1])) }
         if args.contains("--memory") {
             let u = FileManager.default.temporaryDirectory.appending(path: "ronin-mem.wav"); print("start", memoryMB())
             for _ in 0..<2 { _ = ronin.voice.render("The voice model is loaded, and I am speaking one full sentence.", ronin.cfg, to: u); print("voice loaded", memoryMB(), "+ helper", ronin.voice.hostMB); ronin.voice.dropNow(); print("voice dropped", memoryMB(), "+ helper", ronin.voice.hostMB) }
@@ -140,6 +143,12 @@ import SwiftUI
             for p in SettingsView.Page.allCases { await draw(SettingsView(r: ronin, page: p).background(Color(nsColor: .windowBackgroundColor)), 680, 500, "settings-\(p.rawValue.lowercased())") }
             ronin.you = "Tidy my Downloads folder"; ronin.steps = ["Listing Downloads", "Running a command"]; ronin.reply = "Done: 42 files in four folders."
             for on in [true, false] { ronin.cfg.showSteps = on; await draw(Card(r: ronin), 330, 170, on ? "panel-steps" : "panel-plain") }
+            // His face in every mood, at the size it has on screen and larger, and the app's own picture.
+            let moods: [(Ronin.Mood, Bool)] = [(.idle, false), (.listening, false), (.thinking, false), (.working, false), (.speaking, false), (.asking, false), (.idle, true)]
+            await draw(VStack(spacing: 14) { ForEach([44.0, 22.0, 110.0], id: \.self) { z in HStack(spacing: 14) { ForEach(moods.indices, id: \.self) { i in
+                IconFrame(ring: moods[i].1 ? Ronin.Mood.listening.color : moods[i].0.color.opacity(moods[i].0 == .idle ? 0.22 : 0.85)) { MarkPicture(mood: moods[i].0, glad: moods[i].1, level: 0.4, t: 1).frame(width: z * 0.77, height: z * 0.77) }.frame(width: z, height: z) } } }
+                HStack(spacing: 20) { Image(nsImage: Delegate.menuMark()); Image(nsImage: Delegate.menuMark()).resizable().frame(width: 72, height: 72) }.foregroundStyle(.white) }.padding(20), 940, 340, "moods")
+            await draw(AppPicture(), 1024, 1024, "app-icon")
         }
         for (i, x) in args.enumerated() where x == "--guard" && i + 1 < args.count { print({ switch Guard.verdict($0) { case .run: "RUNS "; case .ask: "ASKS "; case .block: "BLOCK" } }(args[i + 1]), args[i + 1]) }
         if args.contains("--tools"), let d = try? JSONSerialization.data(withJSONObject: Tools.all.map(\.schema), options: [.prettyPrinted, .sortedKeys]) { print(String(decoding: d, as: UTF8.self)) }
