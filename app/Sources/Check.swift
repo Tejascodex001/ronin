@@ -18,18 +18,26 @@ enum Check {
     static func open(_ did: [Did]) -> [String] {
         var bad: [String: String] = [:], order: [String] = []
         for d in did where acted(d) {
-            let first = d.result.components(separatedBy: "\n")[0], key = d.name == "run_command" ? "run_command" : d.name + (Args(d.args)?.text("path") ?? "")
+            let first = d.result.components(separatedBy: "\n")[0], a = Args(d.args), line = a?.text("command") ?? "", tool = program(line), key = d.name == "run_command" ? "run_command " + tool : d.name + (a?.text("path") ?? "")
+            // These end with 1 to say "nothing found" or "not the same", which is an answer and no failure.
+            if ["grep", "rg", "diff", "cmp", "test", "[", "pgrep"].contains(tool), first.groups("^(?:It )?(?:failed|stopped|ended) with[^0-9]*1\\b|^Exit code 1\\b") != nil { continue }
             let failed = first.hasPrefix("Nothing was done") || first.groups("^(?:It )?(?:failed|stopped|ended) (?:with|after)|^Exit code [1-9]|^The arguments were not") != nil
             if failed { if bad[key] == nil { order.append(key) }; bad[key] = "\(d.name): \(first.prefix(160))" } else { bad[key] = nil }
         }
         return order.compactMap { bad[$0] }
+    }
+    /// The program a command line really runs, so that a later `ls` that works does not hide a test that failed.
+    static func program(_ line: String) -> String {
+        let parts = line.components(separatedBy: CharacterSet(charactersIn: ";&|\n")).map(\.trimmed).filter { !$0.isEmpty }
+        let main = parts.first { $0.groups("^(?:cd|export|set|source|mkdir|echo)\\b|^[A-Za-z_]+=\\S*$") == nil } ?? parts.first ?? ""
+        return (main.split(separator: " ").first { !$0.contains("=") }.map(String.init) ?? "").components(separatedBy: "/").last ?? ""
     }
     /// Asked in the same talk. Everything before it is already read, so this costs little.
     static func look(_ asked: String, _ did: [Did]) -> String {
         let bad = open(did)
         return """
         (The app: the user has not seen that answer yet. First check it against the request, word for word: "\(asked.prefix(2000))"
-        Go through every single thing it asks for or forbids: names, places, formats, numbers, order, what must stay as it was. For each one, is there a tool result AFTER your last change that shows it is right? What you meant to do, or a command that only ran without an error, is no proof. Look out for total rows, near-duplicates, odd names, cut-off lists, and later text that changes earlier text.\(bad.isEmpty ? "" : "\nThese steps failed and were not done again: " + bad.joined(separator: "; "))
+        Go through every single thing it asks for or forbids: names, places, formats, numbers, order, what must stay as it was. For each one, is there a tool result AFTER your last change that shows it is right? What you meant to do, or a command that only ran without an error, is no proof. Look out for total rows, near-duplicates, odd names, cut-off lists, and later text that changes earlier text.\(bad.isEmpty ? "" : "\nThese steps failed, and nothing after them shows that the same thing worked: " + bad.joined(separator: "; "))
         If something is wrong, missing or not proven, call tools now to look and put it right. If everything is proven, reply with only: OK)
         """
     }

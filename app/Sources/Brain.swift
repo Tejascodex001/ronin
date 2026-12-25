@@ -134,7 +134,7 @@ import Foundation
         // The time rides with the message, not in the instructions: those must stay the same, or DeepSeek reads everything again at each step.
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         now = history + [["role": "user", "content": "(\(f.string(from: Date()))) \(text)"]]; defer { picture = nil }
-        var turn = 0, nudges = 0, seen: [String] = [], stuck = false, did: [Check.Did] = [], checks = 0, held = "", upTo = -1
+        var turn = 0, nudges = 0, seen: [String] = [], stuck = false, did: [Check.Did] = [], checks = 0, held = "", upTo = -1, from = 0, blank = 0
         while true {
             let last = turn >= Brain.limit || stuck
             if last { now.append(["role": "user", "content": stuck ? "(The app: you keep doing the same thing with the same result, so the tools are off now. Say in plain words what is done, what is not, and what stopped you.)" : "(The app: you have run out of steps, so the tools are off now. Say in plain words what is done and what is not.)"]) }
@@ -150,12 +150,14 @@ import Foundation
             if calls.isEmpty {
                 // Cut off by the length limit, or an empty answer in the middle of a job: go on, instead of ending there.
                 if !held.isEmpty, !long {
+                    // Silence is no proof: ask once more, and if there is still nothing, say that it was not checked.
+                    if content.trimmed.isEmpty, !last, blank < 2 { blank += 1; now.append(["role": "user", "content": "(The app: that was empty. Check now: reply with only OK if everything is proven, or go on with the tools.)"]); continue }
                     // The look back is over. All fine: the answer that waited is given, and the look itself leaves the talk.
-                    if Check.fine(content) || content.trimmed.isEmpty { now.removeLast(content.trimmed.isEmpty ? 1 : 2); chunk(held) } else { chunk(content) }; held = ""; break
+                    if Check.fine(content) || content.trimmed.isEmpty { now.removeSubrange(from...); chunk(held + (content.trimmed.isEmpty ? "\nI couldn't double-check this one." : "")) } else { chunk(content) }; held = ""; break
                 }
                 if hold, !long, !content.trimmed.isEmpty {
                     checks += 1; upTo = did.count; ronin.step("Checking that it's all done", quiet: true)
-                    held = content; now.append(["role": "user", "content": Check.look(text, did)])
+                    held = content; from = now.count; blank = 0; now.append(["role": "user", "content": Check.look(text, did)])
                     continue
                 }
                 guard long || content.trimmed.isEmpty, !last, nudges < 3 else { if hold || !held.isEmpty { chunk(content.trimmed.isEmpty ? held : content) }; break }; nudges += 1
