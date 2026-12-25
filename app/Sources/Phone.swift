@@ -98,7 +98,7 @@ import AppKit
         // An app that is busy on its own screen thread does not answer. A person would wait, so we do too.
         while s.stuck, Date().timeIntervalSince(t0) < 25, !Task.isCancelled { stuck = true; s = try await h.screen() }
         let took = Date().timeIntervalSince(t0) + s.slow, secs = Int(took.rounded())
-        if stuck, took < 5, !s.stuck { froze = " The app didn't answer for \(secs) seconds after it."; note("The app didn't answer for about \(secs) seconds. On a busy Mac that can be the emulator; if it comes back at the same step, it is the app.") }
+        if stuck, took < 2, !s.stuck {} else if stuck, took < 5, !s.stuck { froze = " The app didn't answer for \(secs) seconds after it."; note("The app didn't answer for about \(secs) seconds. On a busy Mac that can be the emulator; if it comes back at the same step, it is the app.") }
         else if stuck { froze = " The app FROZE after it."; note("The app froze: for about \(secs) seconds it didn't answer\(s.stuck ? ", and it still doesn't" : ""). After five, Android tells people that it is not responding.") }
         for t in s.toasts { brief.append(t) }
         for f in await h.faults(app) { note(f.text); if f.fatal { gone = true } }
@@ -153,11 +153,13 @@ import AppKit
             let was = try await hide(h).mark; try await h.back(); let n = try await settle(h); if gone { return (false, "Going back made the app CRASH.") }
             if n.home { gone = true; return (true, "Back closed the app." + told()) }; return (true, "Went back." + (n.mark == was ? " NOTHING on the screen changed after it." : "") + told())
         case "home", "rotate":
-            let old = try await look(h); var r = ""
+            let old = try await look(h); var r = "", to = old.wide
             if what == "home" { try await h.key(3); try? await Task.sleep(for: .seconds(Double(min(20, max(1, a.int("seconds") ?? 1))))); _ = try await h.launch(app, fresh: false); r = "Left the app and came back." }
-            else { let side = text.lowercased(), to = side.isEmpty ? !old.wide : side.groups("land|side") != nil; try await h.rotate(to); r = "Turned the phone \(to ? "on its side" : "upright")." }
-            let n = try await settle(h); if gone { return (false, r + " The app CRASHED.") }
-            if what == "rotate", n.wide == old.wide, r.contains(old.wide ? "upright" : "on its side") { r += " The app doesn't turn with it." }
+            else { let side = text.lowercased(); to = side.isEmpty ? !old.wide : side.groups("land|side") != nil; try await h.rotate(to); r = "Turned the phone \(to ? "on its side" : "upright")." }
+            var n = try await settle(h)
+            for _ in 0..<5 where !gone && n.wide != to { try? await Task.sleep(for: .milliseconds(600)); n = try await settle(h) }   // a busy Mac turns it late
+            if gone { return (false, r + " The app CRASHED.") }
+            if what == "rotate", n.wide != to { r += " The app doesn't turn with it." }
             let lost = old.lost(in: n); if !lost.isEmpty { let p = "\(what == "home" ? "After leaving the app and coming back" : "After turning the phone"), this was lost: \(lost.joined(separator: ", "))."; note(p); r += " " + p }
             return (true, r + told())
         case "scroll": return try await scroll(a, h)
@@ -633,7 +635,7 @@ final class Line: @unchecked Sendable {
 /// The iPhone simulator, with what comes with Xcode. simctl starts and installs; seeing and tapping is a user interface test that never ends by itself (`eyes`), so no window is needed and none comes up.
 @MainActor final class Pod: Hands {
     let name: String, limits = " (On an iPhone simulator I can't tell where in the code an app hangs.)", cant: [String: String] = [:]
-    private let id: String; private var line: Line?, app = "", exe = "", state = 0, since = Date(), said = false
+    private let id: String; private var line: Line?, app = "", exe = "", state = 0, since = Date(), said = false, owed: Date?, used: Set<String> = []
     /// The simulator he started himself, and what turns it off when Ronin is gone.
     private static var mine: (id: String, watch: Process?)?
     private init(_ i: String, _ n: String) { id = i; name = n }
@@ -736,17 +738,20 @@ final class Line: @unchecked Sendable {
     }
     func launch(_ a: Phone.App, fresh: Bool) async throws -> Double? { app = a.id; exe = a.start; since = Date(); said = false; let j = try await ask("app", a.id, fresh ? 1 : 0); return fresh ? j["took"] as? Double : nil }
 
-    /// macOS writes a report for a crash in the simulator too, a few seconds later.
+    /// macOS writes a report for a crash in the simulator too: mostly after six seconds, on a busy Mac after half a minute. One that is late is told at a later look.
     func faults(_ a: Phone.App) async -> [Fault] {
-        guard state == 1, !said else { return [] }; said = true; let d = NSHomeDirectory() + "/Library/Logs/DiagnosticReports", m = FileManager.default
-        for _ in 0..<50 {   // six seconds mostly, more on a busy Mac
-            for f in (try? m.contentsOfDirectory(atPath: d)) ?? [] where f.hasPrefix(exe) && f.hasSuffix(".ips") {
-                guard let t = (try? m.attributesOfItem(atPath: d + "/" + f))?[.modificationDate] as? Date, t > since, let s = try? String(contentsOfFile: d + "/" + f, encoding: .utf8), let cut = s.firstIndex(of: "\n"), let j = Pod.object(String(s[cut...])), (j["procPath"] as? String ?? "").contains(id) else { continue }
-                return [.init(text: "CRASH: " + Pod.cause(j, exe), fatal: true)]
-            }
-            if Task.isCancelled { break }; try? await Task.sleep(for: .milliseconds(400))
+        if let o = owed, let c = report(o) { owed = nil; return [.init(text: "CRASH, from the report about the time before: " + c, fatal: false)] }
+        guard state == 1, !said else { return [] }; said = true
+        for _ in 0..<50 { if let c = report(since) { return [.init(text: "CRASH: " + c, fatal: true)] }; if Task.isCancelled { break }; try? await Task.sleep(for: .milliseconds(400)) }
+        owed = since; return [.init(text: "CRASH, or the app closed itself: macOS has written no report about it yet. If one comes, you get it with a later call.", fatal: true)]
+    }
+    private func report(_ after: Date) -> String? {
+        let d = NSHomeDirectory() + "/Library/Logs/DiagnosticReports", m = FileManager.default
+        for f in (try? m.contentsOfDirectory(atPath: d)) ?? [] where f.hasPrefix(exe) && f.hasSuffix(".ips") && !used.contains(f) {
+            guard let t = (try? m.attributesOfItem(atPath: d + "/" + f))?[.modificationDate] as? Date, t > after, let s = try? String(contentsOfFile: d + "/" + f, encoding: .utf8), let cut = s.firstIndex(of: "\n"), let j = Pod.object(String(s[cut...])), (j["procPath"] as? String ?? "").contains(id) else { continue }
+            used.insert(f); return Pod.cause(j, exe)
         }
-        return [.init(text: "The app closed itself, and macOS wrote no crash report.", fatal: true)]
+        return nil
     }
     private static func cause(_ j: [String: Any], _ exe: String) -> String {
         let e = j["exception"] as? [String: Any] ?? [:], notes = ((j["asi"] as? [String: Any])?.values.compactMap { ($0 as? [String])?.joined(separator: " ") } ?? []).filter { !$0.isEmpty }.joined(separator: ". "), images = j["usedImages"] as? [[String: Any]] ?? []
@@ -785,7 +790,12 @@ final class Eyes: XCTestCase {
         case "tap": at(1).tap()
         case "swipe": at(1).press(forDuration: 0.02, thenDragTo: at(3), withVelocity: 900, thenHoldForDuration: 0.1)
         case "home": XCUIDevice.shared.press(.home)
-        case "rotate": XCUIDevice.shared.orientation = a[1] == "1" ? .landscapeLeft : .portrait
+        case "rotate":
+            // An app that only just came to the front misses the turn, so it is sent again until it shows.
+            for _ in 0..<3 {
+                XCUIDevice.shared.orientation = a[1] == "1" ? .landscapeLeft : .portrait; let t = Date()
+                while Date().timeIntervalSince(t) < 1.5 { if let f = try? app.snapshot().frame, f.width > f.height == (a[1] == "1") { return ["ok": true] }; usleep(60_000) }
+            }
         case "chars": let t = Date(); while !app.keyboards.firstMatch.exists { if Date().timeIntervalSince(t) > 1.5 { return ["ok": false] }; usleep(50_000) }; app.typeText(text().replacingOccurrences(of: "\u{8}", with: XCUIKeyboardKey.delete.rawValue))
         case "clear": app.typeKey("a", modifierFlags: .command); app.typeText(XCUIKeyboardKey.delete.rawValue)
         case "audit": var l: [String] = []; try? app.performAccessibilityAudit(for: [.textClipped]) { i in l.append(i.element?.label ?? ""); return true }; return ["clipped": l]

@@ -39,7 +39,7 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | A coding job through T3 Code, from question to checked result | once | |
 | Try out an app or page and report what is broken | once | |
 | Try out a phone app on an Android emulator: 8 built-in faults | ok | `bench/phone/run.py`, Android 9 and 16, without a model |
-| The same on the iPhone simulator: 6 built-in faults | ok | same test, iOS 27 |
+| The same on the iPhone simulator: 6 built-in faults | once | same test, iOS 27: all 6 found once; later runs on a very busy Mac missed a late crash report or a turn. Both mended since, not run again yet |
 | "Test my phone app", the whole job with the model | bad | 25 December, 3 runs, no answer: one tried on for 24 minutes and was stopped, two ended when the busy server failed. In one of them the answer was written already and got lost in the last check |
 | Phone apps made with Flutter, React Native or Compose; a real phone | no | the question before using a real phone was tried with a pretend one |
 | Jobs at a set time, also after sleep | once | 52 checks with a pretend clock; no real sleep yet |

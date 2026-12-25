@@ -4,7 +4,7 @@
    app/bench/phone/run.py app/build-ph --on NAME --start NAME2     other emulators: the first is used as it is, the second is started and ended by Ronin
    app/bench/phone/run.py app/build-ph faults                      only the tests with that word in their name
 The faults are in app/Main.java and app/Main.swift, each marked FAULT. The last lines say which of them Ronin found."""
-import json, os, re, shutil, signal, subprocess, sys, tempfile, time
+import glob, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 sys.dont_write_bytecode = True; here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, here); import build
 a = sys.argv[1:]; opt = lambda n, d: (a.pop(a.index(n) + 1), a.remove(n))[0] if n in a else d
@@ -108,14 +108,18 @@ def _():
     if '/Xcode' not in subprocess.run(['xcode-select', '-p'], capture_output=True, text=True).stdout: return print('   (left out: no Xcode)')
     shop = tmp + '/it\'s $(touch pwned) "x"/Shop.app'; build.ios(shop); sim = lambda *x: subprocess.run(['xcrun', 'simctl', *x], capture_output=True, text=True).stdout.strip(); name = f'Ronin bench {os.getpid()}'
     kind = [l for l in sim('list', 'devicetypes').split('\n') if l.startswith('iPhone')]; u = next((x for k in kind[-1:] + kind[::-1] if (x := sim('create', name, re.search(r'\((com\.[^)]+)\)', k)[1]))), ''); assert u, 'no simulator could be made'
+    reports = os.path.expanduser('~/Library/Logs/DiagnosticReports')
     try:
-        o = go(app([type_('Apples', '2'), type_('Pears', '3'), click('Add up')], name=shop, device=name), app([click('Use voucher'), click('Ask me'), click('Yes, empty it'), {'do': 'press', 'keys': 'enter'}, type_('Remarks', 'é; $(x) "hi"'), {'do': 'press', 'keys': 'enter'}, click('Send remarks'), {'do': 'scroll', 'direction': 'top'}, {'do': 'home'}, {'do': 'rotate'}, {'do': 'rotate'}, click('Order'), {'do': 'back'}], name=None, device=None), app([{'do': 'wait', 'seconds': 1}], name=None, device=None), wait=400)
+        o = go(app([type_('Apples', '2'), type_('Pears', '3'), click('Add up')], name=shop, device=name), app([click('Use voucher'), click('Ask me'), click('Yes, empty it'), {'do': 'press', 'keys': 'enter'}, type_('Remarks', 'é; $(x) "hi"'), {'do': 'press', 'keys': 'enter'}, click('Send remarks'), {'do': 'scroll', 'direction': 'top'}, {'do': 'home'}, {'do': 'rotate'}, {'do': 'rotate'}, click('Order'), {'do': 'back'}], name=None, device=None), ('run_command', {'command': f'for i in $(seq 55); do grep -qs {u} {reports}/Shop-*.ips && break; sleep 2; done', 'seconds': 115}), app([{'do': 'wait', 'seconds': 1}], name=None, device=None), more=['--yes'], wait=500)   # on a very busy Mac the crash report takes over a minute
         first, second, third = o.split('test_app -> ')[1:]; p = bad(o); every = '\n'.join(p); print(f'   from nothing to the first screens and through the app: {", ".join(re.findall("test_app: ([0-9.]+) s", o))} s');
         for k, v in {'wrong sum': 'Total: 6' in first, 'crash': 'CRASH: ' in every and 'Main.swift:' in every and 'Clicked "Order". The app CRASHED' in second, 'dead button': '"Use voucher". NOTHING on the screen changed' in second, 'cut-off text': 'larger letters: "Orders placed before noon' in every, 'nameless button': 'A button has no name' in every, 'keyboard covers a box': 'covers the box "Remarks"' in every}.items(): found['iPhone: ' + k] = v
         has(second, 'Clicked "Use voucher". NOTHING', 'Clicked "Ask me".\n', 'Left the app and came back.\n', 'Turned the phone on its side.\n', '1 steps not done'); has(third, 'I opened it again'); odd = [x for x in p if not re.search('CRASH|cut off|has no name|keyboard covers', x)]; assert not odd, odd
         t = time.time()
         while 'Shutdown' not in next(l for l in sim('list', 'devices').split('\n') if u in l): assert time.time() - t < 30, 'he left the simulator on'; time.sleep(.5)
-    finally: sim('shutdown', u); sim('delete', u)
+    finally:
+        sim('shutdown', u); sim('delete', u)
+        for f in glob.glob(reports + '/Shop-*.ips'):
+            if u in open(f, errors='replace').read(): os.remove(f)
 
 def one(name, f):
     t = time.time()
