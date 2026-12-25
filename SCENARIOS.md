@@ -38,6 +38,9 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | Pages that are down, slow, behind a login or wrong | once | failed lookups are said, not guessed |
 | A coding job through T3 Code, from question to checked result | once | |
 | Try out an app or page and report what is broken | once | |
+| Try out a phone app on an Android emulator: 8 built-in faults | ok | `bench/phone/run.py`, Android 9 and 16, without a model |
+| The same on the iPhone simulator: 6 built-in faults | ok | same test, iOS 27 |
+| Phone apps made with Flutter, React Native or Compose; a real phone | no | the question before using a real phone was tried with a pretend one |
 | Jobs at a set time, also after sleep | once | 52 checks with a pretend clock; no real sleep yet |
 | How-to notes from one job help the next | once | with commands; not yet in real apps |
 

@@ -51,7 +51,8 @@ import AppKit
     }
     /// Finds the phone, puts the app on it when it is a file, and starts it afresh.
     private func open(_ want: String, _ on: String, _ b: Brain) async throws -> String {
-        let f = try file(want), ios = f?.pathExtension.lowercased() == "app" || on.groups("iphone|ipad|\\bios\\b") != nil || f == nil && on.isEmpty && ((hands as AnyObject?) is Droid) == false && hands != nil
+        let f = try file(want); var ios = f?.pathExtension.lowercased() == "app" || on.groups("iphone|ipad|\\bios\\b") != nil || f == nil && on.isEmpty && ((hands as AnyObject?) is Droid) == false && hands != nil
+        if !ios, f == nil, !on.isEmpty { ios = await Pod.knows(on) }   // a simulator can have any name
         rest(); own = f.map { Mac.project($0) != nil } ?? false
         let h: Hands = ios ? try await Pod.find(on, b) : try await Droid.find(on, f == nil ? want : "", b, ask: { [self] id, text in
             if agreed.contains(id) { return true }; guard await b.ronin.confirm("Use your real phone?", text, always: true) else { return false }; agreed.insert(id); return true })
@@ -92,7 +93,9 @@ import AppKit
         var s = try await h.screen(); let t0 = Date(); var stuck = false
         // An app that is busy on its own screen thread does not answer. A person would wait, so we do too.
         while s.stuck, Date().timeIntervalSince(t0) < 25, !Task.isCancelled { stuck = true; s = try await h.screen() }
-        if stuck { froze = " The app FROZE after it."; note("The app froze: for about \(Int((Date().timeIntervalSince(t0) + s.slow).rounded())) seconds it didn't answer\(s.stuck ? ", and it still doesn't" : ""). After five, Android tells people that it is not responding.") }
+        let took = Date().timeIntervalSince(t0) + s.slow, secs = Int(took.rounded())
+        if stuck, took < 5, !s.stuck { froze = " The app didn't answer for \(secs) seconds after it."; note("The app didn't answer for about \(secs) seconds. On a busy Mac that can be the emulator; if it comes back at the same step, it is the app.") }
+        else if stuck { froze = " The app FROZE after it."; note("The app froze: for about \(secs) seconds it didn't answer\(s.stuck ? ", and it still doesn't" : ""). After five, Android tells people that it is not responding.") }
         for t in s.toasts { brief.append(t) }
         for f in await h.faults(app) { note(f.text); if f.fatal { gone = true } }
         // Android's own "keeps stopping" and "isn't responding" questions: said, and answered like somebody with patience.
@@ -107,7 +110,7 @@ import AppKit
     /// Waits until the screen stops changing, and a little longer while a loading circle turns.
     @discardableResult private func settle(_ h: Hands, _ most: Double = 4) async throws -> PhoneScreen {
         try await h.quiet(250, Int(most * 1000), 150); var s = try await look(h); let t0 = Date()
-        while s.loading || s.empty && !blank && Date().timeIntervalSince(t0) < 2.5, Date().timeIntervalSince(t0) < 6, !Task.isCancelled { try await h.quiet(250, 700, 400); s = try await look(h) }
+        while !gone, s.loading || s.empty && !blank && Date().timeIntervalSince(t0) < 2.5, Date().timeIntervalSince(t0) < 6, !Task.isCancelled { try await h.quiet(250, 700, 400); s = try await look(h) }
         blank = s.empty; return s
     }
     /// Puts the keyboard away with the back key. That key would close the app when the keyboard is only just sliding out by itself, so it is looked at twice.
@@ -179,7 +182,7 @@ import AppKit
         // Slow answers come without a sign that something is going on, so "nothing" is only said after a second look.
         if now.mark == was, brief.isEmpty { try await h.quiet(300, 1500, 900); now = try await look(h); if gone { return (false, "Clicked \(who). The app CRASHED after it.") } }
         var r = "Clicked \(who)\(more)."
-        if now.mark == was, brief.isEmpty { let a = try await h.glance(); r += seen != nil && a != nil && Phone.differ(seen!, a!, s.size, [tapped, n.box]) ? " Only the picture on the screen changed after it, no text or control." : " NOTHING on the screen changed after it." }
+        if now.mark == was, brief.isEmpty { let a = try await h.glance(); r += seen != nil && a != nil && Phone.differ(seen!, a!, s.size, [tapped, n.box], [s.keys, now.keys]) ? " Only the picture on the screen changed after it, no text or control." : " NOTHING on the screen changed after it." }
         if now.home { gone = true; r += " The app closed itself." } else if now.front != s.front, now.front != app.id { r += now.front.groups("permissioncontroller|packageinstaller|springboard") != nil ? " The phone now asks whether the app may do something." : " That opened another app: \(now.front)." }
         return (true, r + told())
     }
@@ -259,14 +262,14 @@ import AppKit
         // What lies behind the keyboard is not found, however far the page scrolls.
         if s.keys != nil { s = try await hide(h); if let n = hit(s) { return n } }
         for way in ["down", "up"] {
-            for _ in 0..<12 { let m = s.mark; if Task.isCancelled || gone { return nil }; guard try await swipe(way, s, nil, h) else { return nil }; s = try await settle(h, 1.5); if let n = hit(s) { return n }; if s.mark == m { break } }
+            var still = 0; for _ in 0..<12 { let m = s.mark; if Task.isCancelled || gone { return nil }; guard try await swipe(way, s, nil, h) else { return nil }; s = try await settle(h, 1.5); if let n = hit(s) { return n }; still = s.mark == m ? still + 1 : 0; if still > 1 { break } }   // twice: a slow phone may not have moved yet
         }
         return nil
     }
     private static func json(_ s: String) -> String { (try? JSONSerialization.data(withJSONObject: s, options: .fragmentsAllowed)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\"" }
-    /// Two small grey pictures, 32 by 62 without the top bar: is more than a blinking cursor different? A button that lights up under the finger doesn't count, nor the one before it.
-    private static func differ(_ a: Data, _ b: Data, _ z: Box, _ lit: [Box]) -> Bool {
-        let w = max(1, z.w / 32), h = max(1, z.h / 64), lit = lit.filter { $0.area < z.area / 4 }
+    /// Two small grey pictures, 32 by 62 without the top bar: is more than a blinking cursor different? A button that lights up under the finger doesn't count, nor the one before it, nor the keyboard with its suggested words.
+    private static func differ(_ a: Data, _ b: Data, _ z: Box, _ lit: [Box], _ keys: [Box?]) -> Bool {
+        let w = max(1, z.w / 32), h = max(1, z.h / 64), lit = lit.filter { $0.area < z.area / 4 } + keys.compactMap { $0 }
         return a.count == b.count && zip(a, b).enumerated().filter { i, p in abs(Int(p.0) - Int(p.1)) > 12 && !lit.contains { b in let x = i % 32 * w, y = (i / 32 + 2) * h; return x > b.l - 2 * w && x < b.r + w && y > b.t - 2 * h && y < b.b + h } }.count > 8
     }
 }
@@ -409,7 +412,11 @@ final class Line: @unchecked Sendable {
             into = FileHandle(fileDescriptor: i, closeOnDealloc: true); from = FileHandle(fileDescriptor: o, closeOnDealloc: true); p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice
         } else { into = to.fileHandleForWriting; from = out.fileHandleForReading; p.standardInput = to; p.standardOutput = out }
         feed = into; _ = fcntl(into.fileDescriptor, F_SETNOSIGPIPE, 1); source = from
-        from.readabilityHandler = { [weak self] h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil }; self?.got(d) }; if d != nil { p.terminationHandler = { [weak self] _ in self?.got(Data()) } }; try p.run()
+        if d != nil {
+            // macOS never reports a line of 60 KB in such a pipe as readable, so a thread waits for it. An empty line of our own wakes it at the end.
+            p.terminationHandler = { [weak self] _ in self?.got(Data()); try? from.write(contentsOf: Data([10])) }; try p.run()
+            Thread.detachNewThread { [weak self] in var b = [UInt8](repeating: 0, count: 65536); while true { let n = read(from.fileDescriptor, &b, b.count); guard n > 0, let me = self, !me.lock.withLock({ me.over }) else { break }; me.got(Data(b[0..<n])) } }
+        } else { from.readabilityHandler = { [weak self] h in let d = h.availableData; if d.isEmpty { h.readabilityHandler = nil }; self?.got(d) }; try p.run() }
     }
     private let source: FileHandle
     var alive: Bool { p.isRunning && !lock.withLock { over } }
@@ -427,7 +434,7 @@ final class Line: @unchecked Sendable {
     private func giveUp(_ t: Int?) { lock.lock(); var c: CheckedContinuation<String?, Never>?; if t == nil || t == turn { c = waits; waits = nil }; lock.unlock(); c?.resume(returning: nil) }
     func all() -> [String] { lock.withLock { let l = lines; lines = []; return l } }
     func send(_ s: String) { try? feed.write(contentsOf: Data((s + "\n").utf8)) }
-    func stop() { source.readabilityHandler = nil; got(Data()); try? feed.close(); if p.isRunning { p.terminate() } }
+    func stop() { if p.standardOutput is Pipe { source.readabilityHandler = nil }; got(Data()); try? feed.close(); if p.isRunning { p.terminate() } }
 }
 
 /// Android, with adb and the emulator from the SDK. Every call names the emulator, because others may be running for somebody else's work.
@@ -621,12 +628,16 @@ final class Line: @unchecked Sendable {
 /// The iPhone simulator, with what comes with Xcode. simctl starts and installs; seeing and tapping is a user interface test that never ends by itself (`eyes`), so no window is needed and none comes up.
 @MainActor final class Pod: Hands {
     let name: String, limits = " (On an iPhone simulator I can't tell where in the code an app hangs.)", cant: [String: String] = [:]
-    private let id: String; private var line: Line?, folder: URL?, app = "", exe = "", state = 0, since = Date(), said = false
+    private let id: String; private var line: Line?, app = "", exe = "", state = 0, since = Date(), said = false
     /// The simulator he started himself, and what turns it off when Ronin is gone.
     private static var mine: (id: String, watch: Process?)?
     private init(_ i: String, _ n: String) { id = i; name = n }
     @discardableResult private static func sim(_ a: [String], _ t: Double = 60) async -> Ran { await run("/usr/bin/xcrun", ["simctl"] + a, timeout: t, cap: 2_000_000, clean: true) }
 
+    static func knows(_ on: String) async -> Bool {
+        guard await run("/usr/bin/xcode-select", ["-p"]).out.trimmed.hasSuffix(".app/Contents/Developer"), let d = object(await sim(["list", "devices", "available", "-j"]).out)?["devices"] as? [String: [[String: Any]]] else { return false }
+        return d.values.joined().contains { $0["udid"] as? String == on || ($0["name"] as? String)?.lowercased() == on.lowercased() }
+    }
     static func find(_ on: String, _ b: Brain) async throws -> Hands {
         // Without Xcode, asking for its tools would open a window that offers to install them.
         let x = await run("/usr/bin/xcode-select", ["-p"]).out.trimmed; guard x.hasSuffix(".app/Contents/Developer"), FileManager.default.fileExists(atPath: x + "/Platforms/iPhoneSimulator.platform") else { throw Trouble("Testing iPhone apps needs Xcode with its iPhone simulator on this Mac.") }
@@ -670,21 +681,22 @@ final class Line: @unchecked Sendable {
     }
     private static let runner = "local.ronin.eyes.xctrunner"
     func wake() async throws {
-        if alive { return }; let m = FileManager.default, from = try await Pod.built(), d = m.temporaryDirectory.appending(path: "ronin-pipes-\(getpid())-\(UInt32.random(in: 0 ... .max))"), x = await run("/usr/bin/xcode-select", ["-p"]).out.trimmed + "/Platforms/iPhoneSimulator.platform/Developer"
+        if alive { return }
+        // A new simulator covers its first keyboard with a tip about swiping. It counts as seen, as it does after the first Continue.
+        await Pod.sim(["spawn", id, "defaults", "write", "com.apple.keyboard.preferences", "DidShowContinuousPathIntroduction", "-bool", "true"], 20)
+        let m = FileManager.default, from = try await Pod.built(), d = m.temporaryDirectory.appending(path: "ronin-pipes-\(getpid())-\(UInt32.random(in: 0 ... .max))"), x = await run("/usr/bin/xcode-select", ["-p"]).out.trimmed + "/Platforms/iPhoneSimulator.platform/Developer"
         do {
             try m.createDirectory(at: d, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]); guard mkfifo(d.path + "/in", 0o600) == 0, mkfifo(d.path + "/out", 0o600) == 0 else { throw Trouble("I couldn't open a way to the phone.") }; try m.copyItem(at: from.appending(path: "Eyes-Runner.app"), to: d.appending(path: "Eyes-Runner.app"))
             let run: [String: Any] = ["__xctestrun_metadata__": ["FormatVersion": 1], "Eyes": ["TestBundlePath": "__TESTHOST__/PlugIns/Eyes.xctest", "TestHostPath": "__TESTROOT__/Eyes-Runner.app", "TestHostBundleIdentifier": Pod.runner, "UseUITargetAppProvidedByTests": true, "IsUITestBundle": true, "IsXCTRunnerHostedTestBundle": true, "ProductModuleName": "Eyes", "SystemAttachmentLifetime": "keepNever", "UserAttachmentLifetime": "keepNever", "TestTimeoutsEnabled": false,
                 "TestingEnvironmentVariables": ["RONIN_PIPES": d.path, "DYLD_FRAMEWORK_PATH": "\(x)/Library/Frameworks:\(x)/Library/PrivateFrameworks", "DYLD_LIBRARY_PATH": x + "/usr/lib"]] as [String: Any]]
             try PropertyListSerialization.data(fromPropertyList: run, format: .xml, options: 0).write(to: d.appending(path: "eyes.xctestrun"))
-            line = try Line("/usr/bin/xcodebuild", ["test-without-building", "-xctestrun", d.path + "/eyes.xctestrun", "-destination", "id=" + id, "-derivedDataPath", d.path + "/out.d"], env: [:], through: d.path); folder = d
+            // The shell around it waits for the end of it, or of Ronin, however that comes, and then clears up: the helper leaves the simulator, and the folder goes.
+            let guarded = "me=$1 id=$2 app=$3 dir=$4; shift 4; bye() { trap '' TERM; kill $p 2>/dev/null; /usr/bin/xcrun simctl uninstall \"$id\" \"$app\"; sleep 1; /bin/rm -rf \"$dir\"; exit; }; trap bye TERM; /usr/bin/xcodebuild \"$@\" & p=$!; while kill -0 $me 2>/dev/null && kill -0 $p 2>/dev/null; do sleep 0.5; done; bye"
+            line = try Line("/bin/sh", ["-c", guarded, "sh", "\(getpid())", id, Pod.runner, d.path, "test-without-building", "-xctestrun", d.path + "/eyes.xctestrun", "-destination", "id=" + id, "-derivedDataPath", d.path + "/out.d"], env: [:], through: d.path)
         } catch let e as Trouble { throw e } catch { throw Trouble("The simulator can't be used: \(error.localizedDescription)") }
         guard await line?.next(90)?.contains("ready") == true else { close(); if Task.isCancelled { throw CancellationError() }; throw Trouble("I can't look into \(name): Xcode's test tool didn't start there.") }
     }
-    func close() {
-        guard let l = line else { return }; line = nil; l.stop(); let d = folder; folder = nil
-        // The helper leaves the simulator again, and with it goes the folder of the pipes.
-        let p = Process(); p.executableURL = URL(filePath: "/bin/sh"); p.arguments = ["-c", "/usr/bin/xcrun simctl uninstall \"$1\" \"$2\"; sleep 1; /bin/rm -rf \"$3\"", "sh", id, Pod.runner, d?.path ?? "/nonexistent"]; p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try? p.run()
-    }
+    func close() { line?.stop(); line = nil }
     @discardableResult private func ask(_ w: Any..., wait: Double = 60) async throws -> [String: Any] {
         guard let line, line.alive else { throw Trouble("The connection to \(name) was lost. Give app again.") }; line.send(w.map { "\($0)" }.joined(separator: "\t"))
         guard let s = await line.next(wait), let j = Pod.object(s) else { close(); if Task.isCancelled { throw CancellationError() }; throw Trouble("\(name) stopped answering for \(Int(wait)) seconds; the app may hang. Give app again.") }; return j
@@ -722,7 +734,7 @@ final class Line: @unchecked Sendable {
     /// macOS writes a report for a crash in the simulator too, a few seconds later.
     func faults(_ a: Phone.App) async -> [Fault] {
         guard state == 1, !said else { return [] }; said = true; let d = NSHomeDirectory() + "/Library/Logs/DiagnosticReports", m = FileManager.default
-        for _ in 0..<24 {
+        for _ in 0..<50 {   // six seconds mostly, more on a busy Mac
             for f in (try? m.contentsOfDirectory(atPath: d)) ?? [] where f.hasPrefix(exe) && f.hasSuffix(".ips") {
                 guard let t = (try? m.attributesOfItem(atPath: d + "/" + f))?[.modificationDate] as? Date, t > since, let s = try? String(contentsOfFile: d + "/" + f, encoding: .utf8), let cut = s.firstIndex(of: "\n"), let j = Pod.object(String(s[cut...])), (j["procPath"] as? String ?? "").contains(id) else { continue }
                 return [.init(text: "CRASH: " + Pod.cause(j, exe), fatal: true)]
@@ -769,7 +781,7 @@ final class Eyes: XCTestCase {
         case "swipe": at(1).press(forDuration: 0.02, thenDragTo: at(3), withVelocity: 900, thenHoldForDuration: 0.1)
         case "home": XCUIDevice.shared.press(.home)
         case "rotate": XCUIDevice.shared.orientation = a[1] == "1" ? .landscapeLeft : .portrait
-        case "chars": guard app.keyboards.firstMatch.waitForExistence(timeout: 1.5) else { return ["ok": false] }; app.typeText(text().replacingOccurrences(of: "\u{8}", with: XCUIKeyboardKey.delete.rawValue))
+        case "chars": let t = Date(); while !app.keyboards.firstMatch.exists { if Date().timeIntervalSince(t) > 1.5 { return ["ok": false] }; usleep(50_000) }; app.typeText(text().replacingOccurrences(of: "\u{8}", with: XCUIKeyboardKey.delete.rawValue))
         case "clear": app.typeKey("a", modifierFlags: .command); app.typeText(XCUIKeyboardKey.delete.rawValue)
         case "audit": var l: [String] = []; try? app.performAccessibilityAudit(for: [.textClipped]) { i in l.append(i.element?.label ?? ""); return true }; return ["clipped": l]
         case "look": let g = draw(CGSize(width: 32, height: 64)).cgImage!, c = CGContext(data: nil, width: 32, height: 64, bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!; c.draw(g, in: CGRect(x: 0, y: 0, width: 32, height: 64)); return ["grey": Data(bytes: c.data! + 64, count: 32 * 62).base64EncodedString()]

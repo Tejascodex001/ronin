@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Tests of test_app without a model, on an Android emulator that is already set up. Opens no window and downloads nothing.
-   app/bench/phone/run.py app/build-ph                             all of it, on Pixel_8_API_36 and Pixel_2_API_28
+"""Tests of test_app without a model, on an Android emulator that is already set up and an iPhone simulator. Opens no window and downloads nothing.
+   app/bench/phone/run.py app/build-ph                             all of it, on Pixel_8_API_36 and Pixel_2_API_28, and a new iPhone simulator that is deleted again
    app/bench/phone/run.py app/build-ph --on NAME --start NAME2     other emulators: the first is used as it is, the second is started and ended by Ronin
    app/bench/phone/run.py app/build-ph faults                      only the tests with that word in their name
-The faults are in app/Main.java, each marked FAULT. The last lines say which of them Ronin found."""
+The faults are in app/Main.java and app/Main.swift, each marked FAULT. The last lines say which of them Ronin found."""
 import json, os, re, shutil, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 sys.dont_write_bytecode = True; here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, here); import build
@@ -92,11 +92,30 @@ def _():
     w = state(); go(app([{'do': 'rotate'}])); time.sleep(1.5); n = state(); assert [x for x in w if 'app_process' not in x] == [x for x in n if 'app_process' not in x], (w, n); assert running(on), 'he ended an emulator that was not his'
 @test('starts an emulator himself, and ends it when he quits or is killed', starts)
 def _():
-    if running(starts): return print(f'   (left out: {starts} is running already, and that one is not his to end)')
+    if running(starts) and not gone(starts, 10): return print(f'   (left out: {starts} is running already, and that one is not his to end)')
     t = time.time(); o = go(app(name='Settings', device=starts)); has(o, 'Starting the emulator', 'Opened Settings'); print(f'   from nothing to the first screen: {re.search("test_app: ([0-9.]+) s", o)[1]} s'); assert gone(starts), 'it is still there'
     p = subprocess.Popen([ronin, '--quiet', '--tool', 'test_app', json.dumps({'app': 'Settings', 'device': starts, 'steps': [{'do': 'wait', 'seconds': 20}] * 3})], stdout=subprocess.DEVNULL); t = time.time()
     while not running(starts) and time.time() - t < 20: time.sleep(.2)
-    time.sleep(6); assert running(starts); p.send_signal(signal.SIGKILL); p.wait(); assert gone(starts), 'it outlived him'
+    time.sleep(6); assert running(starts); t = time.time()
+    while time.time() - t < 40:   # the test app goes too; Android writes that down only after a while
+        s = serial(starts); r = s and subprocess.run([adb, '-s', s, 'shell', 'pm uninstall local.ronin.faulty; pm path android; sync'], capture_output=True, text=True).stdout
+        if r and 'package:' in r: time.sleep(6); subprocess.run([adb, '-s', s, 'shell', 'sync']); break
+        time.sleep(1)
+    p.send_signal(signal.SIGKILL); p.wait(); assert gone(starts), 'it outlived him'
+
+@test('iphone: a whole round through the app, on a simulator made for it', starts)   # after the emulator: starting both at once is too much for a Mac
+def _():
+    if '/Xcode' not in subprocess.run(['xcode-select', '-p'], capture_output=True, text=True).stdout: return print('   (left out: no Xcode)')
+    shop = tmp + '/it\'s $(touch pwned) "x"/Shop.app'; build.ios(shop); sim = lambda *x: subprocess.run(['xcrun', 'simctl', *x], capture_output=True, text=True).stdout.strip(); name = f'Ronin bench {os.getpid()}'
+    kind = [l for l in sim('list', 'devicetypes').split('\n') if l.startswith('iPhone')]; u = next((x for k in kind[-1:] + kind[::-1] if (x := sim('create', name, re.search(r'\((com\.[^)]+)\)', k)[1]))), ''); assert u, 'no simulator could be made'
+    try:
+        o = go(app([type_('Apples', '2'), type_('Pears', '3'), click('Add up')], name=shop, device=name), app([click('Use voucher'), click('Ask me'), click('Yes, empty it'), {'do': 'press', 'keys': 'enter'}, type_('Remarks', 'é; $(x) "hi"'), {'do': 'press', 'keys': 'enter'}, click('Send remarks'), {'do': 'scroll', 'direction': 'top'}, {'do': 'home'}, {'do': 'rotate'}, {'do': 'rotate'}, click('Order'), {'do': 'back'}], name=None, device=None), app([{'do': 'wait', 'seconds': 1}], name=None, device=None), wait=400)
+        first, second, third = o.split('test_app -> ')[1:]; p = bad(o); every = '\n'.join(p); print(f'   from nothing to the first screens and through the app: {", ".join(re.findall("test_app: ([0-9.]+) s", o))} s');
+        for k, v in {'wrong sum': 'Total: 6' in first, 'crash': 'CRASH: ' in every and 'Main.swift:' in every and 'Clicked "Order". The app CRASHED' in second, 'dead button': '"Use voucher". NOTHING on the screen changed' in second, 'cut-off text': 'larger letters: "Orders placed before noon' in every, 'nameless button': 'A button has no name' in every, 'keyboard covers a box': 'covers the box "Remarks"' in every}.items(): found['iPhone: ' + k] = v
+        has(second, 'Clicked "Use voucher". NOTHING', 'Clicked "Ask me".\n', 'Left the app and came back.\n', 'Turned the phone on its side.\n', '1 steps not done'); has(third, 'I opened it again'); odd = [x for x in p if not re.search('CRASH|cut off|has no name|keyboard covers', x)]; assert not odd, odd
+        t = time.time()
+        while 'Shutdown' not in next(l for l in sim('list', 'devices').split('\n') if u in l): assert time.time() - t < 30, 'he left the simulator on'; time.sleep(.5)
+    finally: sim('shutdown', u); sim('delete', u)
 
 def one(name, f):
     t = time.time()
