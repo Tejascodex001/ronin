@@ -216,9 +216,10 @@ import SwiftUI
     var never = ""
     private func refuses(_ t: String) -> Bool { !never.isEmpty && t.localizedCaseInsensitiveContains(never) }
     func confirm(_ title: String, _ detail: String, serious: Bool = false, always: Bool = false) async -> Bool {
-        let brain = quietBrain ?? brain, level = brain.mind.map { m in cfg.minds.first { $0.id == m.id }?.ask ?? m.ask } ?? "serious"
+        let brain = quietBrain ?? brain, level = brain.mind.map { m in cfg.minds.first { $0.id == m.id }?.ask ?? m.ask } ?? (Config.trial == nil ? "serious" : "never")
         // Set to never ask? Then he still asks before something serious that you didn't speak of yourself, once he has read text from elsewhere: that text may have put him up to it.
-        let planted = serious && level == "never" && brain.sawOutside && !brain.told
+        // Files, commands and links were weighed one by one already, see Outside.
+        let planted = serious && level == "never" && brain.sawOutside && !brain.weighed && !brain.told
         if !always, !planted, level == "never" || (level == "serious" && !serious) { if headless { print("  no need to ask:", title) }; return !Task.isCancelled }
         if headless { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree && !refuses(title) ? "-> yes" : "-> refused in test mode"); return agree && !refuses(title) }
         if Task.isCancelled || quietBrain != nil { return false }   // nobody is there to press Yes for a scheduled job

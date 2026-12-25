@@ -8,7 +8,14 @@ import Foundation
     private var history: [[String: Any]] = [], last = Date.distantPast
     /// Once something private has been read, links the model makes up need your OK. Same for saving memories after reading outside text.
     var sawPrivate = false, sawOutside = false
-    private var known: Set<String> = [], said = "", wish = ""
+    private var known: Set<String> = []
+    /// Everything said in this talk; of it only the user's own words, without what the app or a page adds; and of those the last message.
+    private(set) var said = "", wish = "", asked = ""
+    /// The outside text read so far, and the odd acts they said Yes to. See Outside.
+    var outside = "", okayed: Set<String> = []
+    /// Outside has compared the act that is being done now with the user's words, so the rougher rule in `confirm` isn't needed.
+    var weighed = false
+    func hear(_ t: String) { asked = Brain.own(t); said += " " + t.lowercased(); wish += " " + asked }
     unowned let ronin: Ronin
     /// Programs that are signed in already. Only the one that answers is kept running.
     let claude = Claude(), codex = Codex()
@@ -36,7 +43,7 @@ import Foundation
     private var doors: [Mind: (at: Date, up: Bool, eyes: Bool?)] = [:]
     func knockAgain() { doors = [:] }
     init(_ r: Ronin) { ronin = r }
-    func forget() { warming?.cancel(); warming = nil; quitLogins(); Servers.stop(); Tester.shared.close(); Gate.forget(); history = []; known = []; said = ""; wish = ""; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    func forget() { warming?.cancel(); warming = nil; quitLogins(); Servers.stop(); Tester.shared.close(); Gate.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
@@ -63,7 +70,7 @@ import Foundation
     /// Answers `text`, calling `chunk` with words as they arrive.
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
         if last != .distantPast, Date().timeIntervalSince(last) > 600 { forget() }
-        last = Date(); said += " " + text.lowercased(); wish += " " + Brain.own(text); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
+        last = Date(); hear(text); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = ""; let out: (String) -> Void = { if !$0.trimmed.isEmpty { spoke = true }; full += $0; chunk($0) }
         let all = cfg.minds.filter(\.on); var why: [String] = []; mind = nil
         for (i, m) in all.enumerated() {
@@ -280,10 +287,10 @@ import Foundation
     /// Links from search results or the user's own words are fine. After private data was read, any other link needs an OK.
     func mayOpen(_ u: URL) async -> Bool {
         let h = (u.host() ?? "").lowercased(), tail = u.path().count + (u.query() ?? "").count + (u.fragment() ?? "").count
-        if !sawPrivate || known.contains(u.absoluteString) || named(h) || Brain.big.contains(h) && !u.path().hasPrefix("/url") { return true }
+        if !sawPrivate || known.contains(u.absoluteString) || Outside.quoted(u, self) || named(h) || Brain.big.contains(h) && !u.path().hasPrefix("/url") { return true }
         // The address itself can carry private text to a stranger, in any part of it. The bare front page can't.
         if tail <= 1, h.count < 40 { return true }
-        return await ronin.confirm("Open this link?", "I made up this address myself, after reading something of yours:\n\(u.absoluteString)", serious: true, always: true)
+        return await ronin.confirm("Open this link?", (Outside.carries(u, self) ? "The address comes from the text I read, with something added to it:" : "I made up this address myself, after reading something of yours:") + "\n\(u.absoluteString)", serious: true, always: true)
     }
     /// The user asked for something to be done, not only looked up or read.
     var told: Bool { wish.groups("\\b(send|sent|reply|respond|answer (him|her|them)|messag\\w*|text|mail|e-?mail|write|tell|ask|post|publish|share|submit|fill|apply|register|sign|book|reserve|order|buy|pay|purchase|check ?out|add|creat\\w*|make|build|set|chang\\w*|updat\\w*|edit|fix|save|delet\\w*|remov\\w*|clean\\w*|clear|trash|erase|empty|tidy|organi[sz]e|sort|move|rename|install|uninstall|call|ring|join|leave|invite|accept|decline|confirm|approve|forward|comment|follow|unfollow|(un)?subscribe|cancel|log (in|out)|upload|download|click|press|tap|type|merge|push|commit|deploy)\\b") != nil }

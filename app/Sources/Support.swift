@@ -19,7 +19,13 @@ struct Config: Codable {
 
     static let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Ronin")
     static let file = dir.appending(path: "config.json")
-    static let memory = dir.appending(path: "memory.md")
+    /// For the test bench only: memory, notes and old copies go to this folder, and nothing shows on the screen or leaves the Mac. The real app has no such switch.
+    #if RONIN_TEST
+    static let trial: URL? = Set(CommandLine.arguments).isDisjoint(with: ["--ask", "--tool"]) ? nil : ProcessInfo.processInfo.environment["RONIN_TRIAL"].map { URL(filePath: $0) }
+    #else
+    static let trial: URL? = nil
+    #endif
+    static let memory = (trial ?? dir).appending(path: "memory.md")
     /// Settings, memory and words are nobody else's business: other accounts on this Mac can't look into the folder.
     static func lock() { let m = FileManager.default; try? m.createDirectory(at: dir, withIntermediateDirectories: true); try? m.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path) }
     init() {}
@@ -51,7 +57,7 @@ struct Config: Codable {
         b.account = text(.claude) ?? b.account; b.model = text(.claudeModel) ?? b.model; b.on = yes(.claudeBackup) ?? true; b.ask = text(.askClaude) ?? "never"
         return a.url.isEmpty ? [b] : [a, b]
     }
-    static func load(_ f: URL = file) -> Config { (try? JSONDecoder().decode(Config.self, from: Data(contentsOf: f))) ?? Config() }
+    static func load(_ f: URL = file) -> Config { trial != nil ? Config() : (try? JSONDecoder().decode(Config.self, from: Data(contentsOf: f))) ?? Config() }
     func save() {
         try? FileManager.default.createDirectory(at: Config.dir, withIntermediateDirectories: true)
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

@@ -91,7 +91,7 @@ import Vision
     /// Puts a copy of the file as it was in the Trash, once in each answer. The file itself stays, with its rights and links.
     private static func keep(_ u: URL) throws -> Bool {
         if kept.contains(u.path) { return false }; let m = FileManager.default, d = m.temporaryDirectory.appending(path: "ronin-" + UUID().uuidString)
-        try m.createDirectory(at: d, withIntermediateDirectories: true); let c = d.appending(path: u.lastPathComponent); try m.copyItem(at: u, to: c); try m.trashItem(at: c, resultingItemURL: nil); try? m.removeItem(at: d); kept.insert(u.path); return true
+        try m.createDirectory(at: d, withIntermediateDirectories: true); let c = d.appending(path: u.lastPathComponent); try m.copyItem(at: u, to: c); try Mac.trash(c); try? m.removeItem(at: d); kept.insert(u.path); return true
     }
     /// Text put in a file with one of these names would only look like one.
     private static func fake(_ u: URL) -> String? {

@@ -114,7 +114,8 @@ import WebKit
         if ["about", "blob", "data"].contains(s) { return .allow }
         if u.isFileURL { return root.map { Mac.path(u.path(percentEncoded: false)).path.hasPrefix($0.path + "/") } == true && !Mac.hiddenFromModel(Mac.path(u.path(percentEncoded: false)).path) ? .allow : .cancel }
         guard Web.allowed(u) else { note("A link opens another app (\(u.absoluteString.prefix(80))). Not followed here."); return .cancel }
-        if local(u) { return .allow }; if await inside(u) { note("The page wanted to go to \(u.absoluteString.prefix(120)), inside the network. Not followed."); return .cancel }
+        if local(u) { return .allow }; if a.navigationType == .formSubmitted, w.url?.isFileURL == true { note("The form sends what was typed to \(u.host() ?? "another computer"). Not sent from a page file."); return .cancel }
+        if await inside(u) { note("The page wanted to go to \(u.absoluteString.prefix(120)), inside the network. Not followed."); return .cancel }
         return .allow
     }
     func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse) async -> WKNavigationResponsePolicy {

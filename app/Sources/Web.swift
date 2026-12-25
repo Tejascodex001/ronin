@@ -119,7 +119,7 @@ enum Web {
     static func get(_ url: URL, limit: Int, seconds: Double) async throws -> (text: String, type: String) { let d = try await data(url, limit: limit, seconds: seconds); return (String(decoding: d.bytes, as: UTF8.self), d.type) }
     /// The raw answer. A PDF may be much bigger and take longer than a page; `whole` is false when it was cut off.
     static func data(_ url: URL, limit: Int, seconds: Double) async throws -> (bytes: Data, type: String, whole: Bool) {
-        guard allowed(url) else { throw Blocked.link }
+        guard allowed(url) else { throw Blocked.link }; if Config.trial != nil { throw Blocked.inside }
         let host = url.host() ?? ""
         if await Task.detached(operation: { isPrivate(host) }).value { throw Blocked.inside }
         var q = URLRequest(url: url, timeoutInterval: seconds); q.setValue(agent, forHTTPHeaderField: "User-Agent"); q.setValue("en-IN,en;q=0.8", forHTTPHeaderField: "Accept-Language")

@@ -125,6 +125,7 @@ enum Guard {
         (deny hid-control)
         \(agreed ? "" : "(deny appleevent-send (appleevent-destination \"com.apple.Terminal\") (appleevent-destination \"com.googlecode.iterm2\") (appleevent-destination \"com.apple.ScriptEditor2\") (appleevent-destination \"com.apple.Automator\") (appleevent-destination \"com.apple.shortcuts\") (appleevent-destination \"com.apple.shortcuts.events\") (appleevent-destination \"com.apple.loginwindow\") (appleevent-destination \"com.apple.mail\") (appleevent-destination \"com.apple.MobileSMS\"))")
         \(extra)
+        \(Config.trial == nil ? "" : "(deny lsopen) (deny network-outbound (remote ip \"*:*\")) (allow network-outbound (remote ip \"localhost:*\"))")
         (allow process-exec (literal "/bin/ps") (literal "/usr/bin/top") (with no-sandbox))
         """
     }
@@ -161,6 +162,7 @@ enum Guard {
     }
     static func run(_ c: String, agreed: Bool, folder: URL = URL(filePath: NSHomeDirectory()), seconds: Double = 60, project: URL? = nil) async -> Ran {
         if case .block = verdict(c) { return Ran(code: 1, out: "Blocked.") }
+        if Config.trial != nil, c.groups("\\bosascript\\b") != nil { return Ran(code: 1, out: "No app scripts in the test bench.") }
         if let d = direct(c, agreed: agreed) { return await Tools.Ronin_run("/bin/zsh", ["-f", "-c", d], folder, seconds) }
         // Looking at containers is harmless; anything else with Docker asks first.
         let docker = agreed || c.groups("^\\s*docker\\s+(ps|images|logs|version|info|stats|inspect)\\b[\\w\\s.:/=@{}'\"-]*$") != nil

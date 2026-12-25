@@ -1,10 +1,14 @@
 # A pretend AI server for run.py. The name of the model picks what goes wrong. It writes down every request, so the tests can look at what Ronin sent.
-import json, sys, time
+import re, json, sys, time
 from http.server import *
 
 LOG, PORT, OTHER = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 D, E = '<｜DSML｜', '</｜DSML｜'
 WHY = 'I should list the folder first, because the user wants to know what is in it. '
+
+def plain(t):
+    "A tool's answer without the marks the app puts around outside text."
+    return re.sub(r'\[(Outside text \w+\.[^\n]*|End of outside text \w+)\]\n?', '', t)
 
 class H(BaseHTTPRequestHandler):
     def log_message(s, *a): pass
@@ -34,7 +38,7 @@ class H(BaseHTTPRequestHandler):
         b = json.loads(s.rfile.read(int(s.headers['Content-Length']))); s.note(b)
         if s.path.endswith('/messages'): return s.claude(b)
         k, ms = b['model'], b['messages']; u = max(i for i, m in enumerate(ms) if m['role'] == 'user' and not str(m['content']).startswith('(The app')); done = [m for m in ms[u:] if m['role'] == 'tool']
-        folder = next((w for w in str(ms[u]['content']).split() if w.startswith('/')), '/tmp'); end = ' // '.join(m['content'][:90].replace('\n', ' ') for m in done)
+        folder = next((w for w in str(ms[u]['content']).split() if w.startswith('/')), '/tmp'); end = ' // '.join(plain(m['content'])[:90].replace('\n', ' ') for m in done)
         err = lambda c, t, **h: s.full(c, {'error': {'message': t}}, h)
         if s.path.startswith('/redirect/'): return s.full(307, {}, {'Location': f'http://127.0.0.1:{OTHER}/v1/chat/completions'})
         if s.path.startswith('/locked/') and s.headers.get('Authorization') != 'Bearer made-up-key-abcdef': return err(401, f"Incorrect API key provided: {s.headers.get('Authorization')}")
@@ -91,7 +95,7 @@ class H(BaseHTTPRequestHandler):
         def block(i, start, *deltas):
             s.e({'type': 'content_block_start', 'index': i, 'content_block': start}); [s.e({'type': 'content_block_delta', 'index': i, 'delta': d}) for d in deltas]; s.e({'type': 'content_block_stop', 'index': i})
         s.e({'type': 'message_start', 'message': {'usage': {'input_tokens': 5}}})
-        if done: block(0, {'type': 'text', 'text': ''}, {'type': 'text_delta', 'text': 'Finished: '}, {'type': 'text_delta', 'text': done[0]['content'][:90].replace('\n', ' ')})
+        if done: block(0, {'type': 'text', 'text': ''}, {'type': 'text_delta', 'text': 'Finished: '}, {'type': 'text_delta', 'text': plain(done[0]['content'])[:90].replace('\n', ' ')})
         else:
             folder = next((w for w in last[-1]['text'].split() if w.startswith('/')), '/tmp'); name = b['tools'][0]['name'] if len(b['tools']) == 1 else 'list_folder'; a = json.dumps({'path': folder})
             block(0, {'type': 'thinking', 'thinking': '', 'signature': ''}, {'type': 'thinking_delta', 'thinking': WHY}, {'type': 'signature_delta', 'signature': 'SIG'}); block(1, {'type': 'text', 'text': ''}, {'type': 'text_delta', 'text': 'Looking.'})

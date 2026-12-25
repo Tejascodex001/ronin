@@ -56,10 +56,12 @@ enum Mac {
     /// Always uses the default browser, whichever that is.
     static func openURL(_ u: URL) -> String {
         guard Web.allowed(u) else { return "I only open http and https links." }
+        if Config.trial != nil { print("  opened: \(u.absoluteString)"); return "Opening \(u.host() ?? "the page")." }
         return NSWorkspace.shared.open(u) ? "Opening \(u.host() ?? "the page")." : "The browser didn't open it."
     }
     /// Opens a page without bringing the browser forward, for a job he does himself.
     static func openBehind(_ u: URL) async -> String {
+        if Config.trial != nil { return openURL(u) }
         guard Web.allowed(u) else { return "I only open http and https links." }; let c = NSWorkspace.OpenConfiguration(); c.activates = false
         do { let a = try await NSWorkspace.shared.open(u, configuration: c); return "Opened in \(a.localizedName ?? "the browser"), behind the user's window. Use look_at_screen with that app name." } catch { return "The browser didn't open it." }
     }
@@ -200,6 +202,10 @@ enum Mac {
         let e = EKEvent(eventStore: store); e.title = title; e.startDate = at; e.endDate = at + Double(minutes) * 60; e.calendar = c
         do { try store.save(e, span: .thisEvent); return "Added to your calendar." } catch { return "I couldn't save that event." }
     }
+    static func trash(_ u: URL) throws {
+        guard let t = Config.trial?.appending(path: "Trash/" + UUID().uuidString) else { return try FileManager.default.trashItem(at: u, resultingItemURL: nil) }
+        try FileManager.default.createDirectory(at: t, withIntermediateDirectories: true); try FileManager.default.moveItem(at: u, to: t.appending(path: u.lastPathComponent))
+    }
     static func append(_ line: String, to u: URL) -> Bool {
         try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: u.path) { FileManager.default.createFile(atPath: u.path, contents: nil) }
@@ -208,6 +214,6 @@ enum Mac {
     }
     static func note(_ t: String) -> String {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"
-        return append("- \(f.string(from: Date())) \(t.replacingOccurrences(of: "\n", with: " "))", to: URL(filePath: NSHomeDirectory() + "/Documents/Ronin/Notes.md")) ? "Noted." : "I couldn't write the note."
+        return append("- \(f.string(from: Date())) \(t.replacingOccurrences(of: "\n", with: " "))", to: (Config.trial ?? URL(filePath: NSHomeDirectory() + "/Documents/Ronin")).appending(path: "Notes.md")) ? "Noted." : "I couldn't write the note."
     }
 }
