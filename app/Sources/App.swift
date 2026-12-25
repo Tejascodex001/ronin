@@ -98,6 +98,8 @@ import SwiftUI
         let main = NSMenu(), e = NSMenuItem(), edit = NSMenu(title: "Edit"); main.addItem(NSMenuItem()); main.items[0].submenu = NSMenu(); main.addItem(e); e.submenu = edit
         for (t, s, k) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] { edit.addItem(withTitle: t, action: Selector((s)), keyEquivalent: k) }
         NSApp.mainMenu = main
+        // A full menu bar hides the newest icon behind the camera. So it starts out near the clock; once you drag it with ⌘, it stays where you put it.
+        let spot = "NSStatusItem Preferred Position Item-0"; if UserDefaults.standard.object(forKey: spot) == nil { UserDefaults.standard.set(260, forKey: spot) }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength); item.button?.image = Delegate.menuMark(); let m = NSMenu(); m.delegate = self; item.menu = m
     }
     static func menuMark() -> NSImage {
