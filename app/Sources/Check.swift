@@ -43,6 +43,24 @@ enum Check {
         If something is wrong, missing or not proven, call tools now to look and put it right. If everything is proven and that answer is right as it stands, reply with only: OK. If anything in it has to change, write the whole new answer.)
         """
     }
+    /// Tools that only look. Anything else may have made the change he speaks of.
+    private static let looks: Set<String> = ["read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "gather", "look_at_screen", "open_apps", "agents", "calendar_events", "mac_status", "browser_page", "browser_tabs", "read_clipboard", "connections", "scroll", "point_out", "schedules", "start_research"]
+    static func made(_ d: Did) -> Bool {
+        if looks.contains(d.name) || ["Nothing ", "The arguments were not", Tools.no, Outside.no, Tools.settings, Tools.locked].contains(where: d.result.hasPrefix) { return false }
+        // The file tools say so when it worked. Any other answer of theirs is a refusal or a failure.
+        if ["write_file", "edit_file", "move_file", "trash_file"].contains(d.name) { return ["Saved ", "Added to ", "Changed ", "Moved to ", "It's in the Trash"].contains(where: d.result.hasPrefix) }
+        guard d.name == "run_command", let c = Args(d.args)?.body("command") else { return true }
+        // A command that only reads: every program in it does, and nothing goes into a file.
+        if c.replacing(regex: "\\d?>\\s*/dev/null|2>&1", with: "").contains(">") || c.groups("\\bsed\\s+-[a-zA-Z]*i|\\s-(?:delete|exec\\w*)\\b") != nil { return true }
+        return !c.components(separatedBy: CharacterSet(charactersIn: ";|&\n")).map(\.trimmed).filter { !$0.isEmpty }.allSatisfy { $0.groups("^(?:cat|grep|rg|ls|head|tail|wc|diff|cmp|find|sed|awk|cd|echo|pwd|stat|file|sort|uniq|cut|tr|less|nl|test|which|date|jq|od|xxd|du|tree|git (?:status|diff|log|show))\\b") != nil }
+    }
+    /// The user wants something on this Mac to be different afterwards. Something to write or think up can be an answer in words, so that needs a file or folder in it.
+    static func wants(_ asked: String) -> Bool {
+        asked.groups("\\b(?:fix|correct|repair|chang|updat|edit|replac|renam|mov|delet|remov|tidy|clean|sort|install|sav|add)\\w*\\b") != nil && asked.groups("^\\W*(?:how|what|why|when|where|who|which|is|are|was|does|did|has|have)\\b") == nil || asked.groups("[/~][^\\s]+[\\s\\S]*\\b(?:writ|creat|mak|build|put)\\w*|\\b(?:writ|creat|mak|build|put)\\w*[\\s\\S]*[/~][^\\s]+") != nil
+    }
+    /// "Fixed", "I've changed it", "Done": he says that it is different now.
+    static func claims(_ said: String) -> Bool { said.groups("(?:^|[.!\\n]\\s*|\\b(?:i|i['’]ve|i have|it['’]?s|is|are|was|were|has been|have been|all|now)\\s+(?:now |just |also |been )?)(?:done|fixed|corrected|repaired|changed|updated|edited|replaced|renamed|moved|deleted|removed|tidied|cleaned|sorted|installed|saved|added|written|wrote|created|made|built|put|finished)\\b") != nil && said.groups("\\b(?:nothing|not|no|couldn['’]?t|can['’]?t|didn['’]?t|already|without)\\b") == nil }
+    static let unproven = "(The app: the user has not seen that answer yet. It says something was changed, but nothing has been changed since they asked: no file, no window, no setting. If they want a change, make it now with the tools and look at the result. If it isn't needed or can't be done, say that plainly.)"
     static func fine(_ s: String) -> Bool { s.trimmed.groups("^[\"'*(]*ok(?:ay)?[\"'*).!]*$") != nil }
 
 }

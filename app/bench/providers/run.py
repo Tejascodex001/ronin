@@ -75,6 +75,15 @@ def _():
     a, o = play('It is 42.', ['run_command', {'command': 'echo 43'}], 'It is 43.'); assert a == 'It is 43.', o; a, o = play('It is 42.', 'It is 43.'); assert a == 'It is 43.', o
     a, o = play('It is 42.', ['write_file', {'path': box + '/sum.txt', 'text': '43'}], 'OK', 'It is 43 now.'); assert a == 'It is 43 now.', o
     a, o = play('It is 42.', ['run_command', {'command': 'echo 42'}], '', 'OK'); assert a == 'It is 42.', o
+@test('"Fixed" without having changed anything is not believed')
+def _():
+    home = os.path.expanduser('~/Ronin Bench'); os.makedirs(home, exist_ok=True); d = tempfile.mkdtemp(prefix='claims-', dir=home); f = d + '/typo.txt'; ask = lambda q, *l: ronin([mind('script')], q + ' SCRIPT ' + json.dumps(list(l))); doubt = 'nothing was changed'
+    open(f, 'w').write('helo\n'); o = ask(f'Fix the typo in {f}', 'Fixed the typo.', ['edit_file', {'path': f, 'old': 'helo', 'new': 'hello'}], 'It says hello now.'); assert open(f).read() == 'hello\n', o; has(o, doubt, 'It says hello now.'); assert 'Fixed the typo.' not in o.split('RONIN (')[1], o
+    open(f, 'w').write('helo\n'); o = ask(f'Fix the typo in {f}', ['read_file', {'path': f}], 'Fixed the typo.', 'I could not change it.'); has(o, doubt, 'I could not change it.')
+    o = ask(f'Fix the typo in {f}', ['edit_file', {'path': f, 'old': 'not there', 'new': 'hello'}], 'Fixed the typo.', 'I could not change it.'); has(o, doubt, 'I could not change it.')
+    o = ask(f'Fix the typo in {f}', ['edit_file', {'path': f, 'old': 'helo', 'new': 'hello'}], 'Fixed the typo.'); assert doubt not in o, o
+    for q, x in [('Why was the bridge moved?', 'It was moved because of the river.'), (f'Fix the typo in {f}', 'There is no typo in it, so I left it as it is.'), ('Write a short poem about rain', 'I made this: rain, rain.')]: o = ask(q, x); assert doubt not in o, o; has(o, x)
+    shutil.rmtree(d)
 @test('a slow server')
 def _(): has(ronin([mind('slow')], job), found)
 @test('a model without tools')
