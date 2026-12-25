@@ -47,23 +47,23 @@ def _(): o = ronin([mind(id='a', url=f'http://127.0.0.1:{dead}/v1', name='Gone')
 @test('three brains, only the last works')
 def _(): has(ronin([mind('m500', name='A'), mind('m429', name='B'), mind(name='C')], job), 'RONIN (C)', found)
 @test('none can be reached')
-def _(): has(ronin([mind(url=f'http://127.0.0.1:{dead}/v1', name='Gone')], 'hello'), "I can't reach Gone right now."); assert took < 8, took
+def _(): has(ronin([mind(url=f'http://127.0.0.1:{dead}/v1', name='Gone')], 'who are you'), "I can't reach Gone right now."); assert took < 8, took
 @test('a wrong key: plain words, no key, next one takes over')
 def _():
-    o = ronin([mind('m401', locked=True, name='Paid')], 'hello', keys={'m401': KEY}); has(o, "Paid didn't accept the key"); hasnt(o, 'Incorrect')
+    o = ronin([mind('m401', locked=True, name='Paid')], 'who are you', keys={'m401': KEY}); has(o, "Paid didn't accept the key"); hasnt(o, 'Incorrect')
     has(ronin([mind('m401', locked=True, name='Paid'), mind(name='Next')], job, keys={'m401': KEY}), 'RONIN (Next)')
 @test('the right key goes along, and is in no dump')
 def _():
     d = tmp + '/dump'; os.mkdir(d); o = ronin([mind(url=base + '/locked/v1', locked=True)], job, keys={'good': KEY}, env={'RONIN_DUMP': d}); has(o, found); assert all(x['key'] == 'Bearer ' + KEY for x in sent)
     assert os.listdir(d) and not any(KEY in open(f'{d}/{f}').read() for f in os.listdir(d))
 @test('a missing key')
-def _(): has(ronin([mind(locked=True)], 'hello'), 'The key for Fake is missing'); assert not sent
+def _(): has(ronin([mind(locked=True)], 'who are you'), 'The key for Fake is missing'); assert not sent
 @test('no key over plain http to a stranger')
 def _():
-    for u in ('http://example.com/v1', 'http://10.0.0.1.example.com/v1', 'http://100.128.0.1/v1', 'http://myserver/v1'): has(ronin([mind(url=u, locked=True)], 'hello', keys={'good': KEY}), 'I only send a key over https')
+    for u in ('http://example.com/v1', 'http://10.0.0.1.example.com/v1', 'http://100.128.0.1/v1', 'http://myserver/v1'): has(ronin([mind(url=u, locked=True)], 'who are you', keys={'good': KEY}), 'I only send a key over https')
 @test('a redirect is not followed')
 def _():
-    o = ronin([mind(url=base + '/redirect/v1', locked=True, name='Hop')], 'hello', keys={'good': KEY}); has(o, 'Hop sent me on to another address'); assert all(x['port'] == port for x in sent), 'it went to the other server'
+    o = ronin([mind(url=base + '/redirect/v1', locked=True, name='Hop')], 'who are you', keys={'good': KEY}); has(o, 'Hop sent me on to another address'); assert all(x['port'] == port for x in sent), 'it went to the other server'
 @test('a broken line or a server that stumbles in the middle of a job')
 def _(): o = ronin([mind('stumble', name='One')], job, env={'RONIN_HASTE': '.05'}); has(o, 'RONIN (One)', found, 'hello.txt'); assert o.count('step:') == 1, o; assert sum(b.get('stream', False) for b in posts()) == 5, len(posts())
 @test('the very first question arrives only in part')
@@ -119,7 +119,7 @@ def _():
 @test('you switch, and back')
 def _():
     o = two('switch to Claude 2', 'hello there', 'use DeepSeek for this: say hi SCRIPT ["Hi from DeepSeek."]', 'hello again', 'switch back', 'say hi SCRIPT ["Hi again."]'); has(o, 'Claude 2 is answering now', 'Hi from DeepSeek.', 'Hi again.'); has(o, 'RONIN (DeepSeek): Back to DeepSeek.'); assert o.count('RONIN (Claude 2') == 3, o
-    o = two('switch model', 'hello', picks=['Claude 1']); has(o, 'Which brain?', 'Claude 1 is answering now', 'RONIN (Claude 1'); o = two('switch to Claude', 'say hi SCRIPT ["Hi."]'); has(o, 'Which Claude?', 'I stay with DeepSeek', 'RONIN (DeepSeek): Hi.')
+    o = two('switch model', 'who are you', picks=['Claude 1']); has(o, 'Which brain?', 'Claude 1 is answering now', 'RONIN (Claude 1'); o = two('switch to Claude', 'say hi SCRIPT ["Hi."]'); has(o, 'Which Claude?', 'I stay with DeepSeek', 'RONIN (DeepSeek): Hi.')
 @test('Claude is at its limit or signed out: DeepSeek goes on')
 def _():
     o = two(hand, mode='limit', picks=['Claude 2']); has(o, 'RONIN (DeepSeek): I did it myself.'); o = two(hand, mode='halfway', picks=['Claude 2']); has(o, 'has reached its limit, so DeepSeek goes on'); assert 'I did it myself.' in o.split('goes on.')[1], o; assert any('stopped by its limit' in str(b['messages'][-1]['content']) or 'stopped by its limit' in json.dumps(b['messages']) for b in posts()), 'not told'
@@ -127,14 +127,14 @@ def _():
 @test('a slow server')
 def _(): has(ronin([mind('slow')], job), found)
 @test('a model without tools')
-def _(): has(ronin([mind('notools')], 'hello'), "can't use tools"); has(ronin([mind('notools')], more=['--check']), "can't use tools"); has(ronin([mind('lazy')], more=['--check']), "didn't use the tool")
+def _(): has(ronin([mind('notools')], 'who are you'), "can't use tools"); has(ronin([mind('notools')], more=['--check']), "can't use tools"); has(ronin([mind('lazy')], more=['--check']), "didn't use the tool")
 @test('check: works, sees or not')
 def _(): has(ronin([mind()], more=['--check']), 'Works', 'It can see pictures'); has(ronin([mind('sees')], more=['--check']), 'It can see'); has(ronin([mind('slow')], more=['--check']), "can't see pictures")
 @test('a fussy server is learned once')
 def _():
     has(ronin([mind('fussy')], job), found); b = posts(); assert len(b) == 6, len(b); assert b[-1]['max_completion_tokens'] == 8192 and not {'max_tokens', 'temperature', 'reasoning_effort'} & set(b[-1])
 @test('too little room')
-def _(): has(ronin([mind('tiny')], 'hello'), "can't hold enough text")
+def _(): has(ronin([mind('tiny')], 'who are you'), "can't hold enough text")
 @test('thoughts go back during the job and not after it')
 def _():
     has(ronin([mind('reasons')], job, 'and hello'), found); b = [x for x in posts() if x.get('stream') and len(x['tools']) > 1]; a = [m for m in b[1]['messages'] if m.get('tool_calls')]
@@ -158,7 +158,7 @@ def _():
 @test('words about calls stay words')
 def _(): has(ronin([mind('prose')], 'explain'), 'starts with <tool_call> and ends with </tool_call>, that is all.'); o = ronin([mind('fence')], 'explain'); has(o, '`<tool_call>'); hasnt(o, 'list_folder:')
 @test('thoughts in the text are not shown')
-def _(): o = ronin([mind('think')], 'hello'); has(o, 'Hello there.'); hasnt(o, 'secret')
+def _(): o = ronin([mind('think')], 'who are you'); has(o, 'Hello there.'); hasnt(o, 'secret')
 for k in ('comma', 'brace', 'nearname', 'typo'):
     @test('mended: ' + k)
     def _(k=k): has(ronin([mind(k)], job), 'list_folder:', found, 'hello.txt'); c = [m for m in posts()[1]['messages'] if m.get('tool_calls')][0]['tool_calls'][0]['function']; assert c['name'] == 'list_folder'; json.loads(c['arguments'])

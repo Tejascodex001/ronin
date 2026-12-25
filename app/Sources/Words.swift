@@ -50,6 +50,10 @@ enum Words {
     /// For the brain, which can guess the rest: "nokia bench" next to NOCA is clear enough.
     static var note: String { let l = all.prefix(100); return l.isEmpty ? "" : "Names and terms the user uses. Speech recognition may have spelled them wrongly, so read words that sound like one of them that way: " + l.map(\.write).joined(separator: ", ") + "." }
 
+    /// Without the dots, commas and dashes that are left over at the start.
+    static func tidy(_ s: String) -> String { s.trimmed.replacing(regex: "^[\\s.,;:!?…-]+(?=\\S)", with: "").trimmed.replacing(regex: "^[.,;:!?…-]+$", with: "") }
+    /// Whether a sentence sounds as if more is coming.
+    static func unfinished(_ s: String) -> Bool { s.groups("\\b(?:claude|clause|claud|clot|clod|cloud) (?:to|for)$") == nil && s.groups("[a-z]$|,$") != nil && s.groups("(?:\\b(?:and|or|but|so|to|the|a|an|my|your|in|on|of|for|with|from|like|that|if|because|then|is|are|was|i|you|it|can|could|please|want|also|um|uh)|,)$") != nil }
     /// Puts misheard words right in something that was said. Whole words only, everything in one pass, so a fix is never fixed again.
     static func fix(_ s: String, _ words: [Word] = all, common: (String) -> Bool = english) -> String {
         guard !words.isEmpty, !s.isEmpty else { return s }

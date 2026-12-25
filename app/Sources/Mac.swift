@@ -19,7 +19,11 @@ enum Mac {
         return out
     }
     static func key(_ s: String) -> String { String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }) }
+    /// The name of your own browser, looked up once, so the instructions stay the same.
+    static let browserName = app("browser")?.name
     static func app(_ name: String) -> (name: String, url: URL)? {
+        // "My browser" is the one that links open in.
+        if name.groups("^(?:the |my |a |default |web |internet )*browser$") != nil, let id = browser(mine: true), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { return (u.deletingPathExtension().lastPathComponent, u) }
         let k = key(name.replacing(regex: "^(the|my) | app(lication)?$", with: "")); guard k.count > 1 else { return nil }
         let nick = ["vscode": "visualstudiocode", "code": "visualstudiocode", "chrome": "googlechrome", "word": "microsoftword", "excel": "microsoftexcel", "settings": "systemsettings", "calender": "calendar"]
         let all = apps(), want = [k, nick[k]].compactMap { $0 }

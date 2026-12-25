@@ -108,14 +108,28 @@ import SwiftUI
     private func overhear(_ t: String) {
         guard live else { return }; heard = t
         // "Stop" works at once, without waiting for the silence after it.
-        if job != nil, t.groups("^(?:(?:no|hey|ronin|ok|okay)[,. ]+)*(stop|wait|hold on|cancel)\\b") != nil { cut(); job = nil; set(.listening) }
+        if job != nil, Ronin.halts(t, whole: false) { cut(); job = nil; set(.listening) }
     }
     private func sentence(_ t: String) {
         guard live else { return }; heard = ""; let t = Words.fix(t)
         if headless { print("  heard:", t) }
         guard draft.trimmed.isEmpty, t.contains(where: \.isLetter) else { return }   // you are typing, or it was only noise
+        if t.groups("^(?:(?:h+m+|u[hm]+|a+h+|o+h+|e+r+m*)[,.!? ]*)+$") != nil { return }
+        if !waiting, let old = job {
+            if Ronin.halts(t, whole: true) { return stop() }
+            // "Can you hear me?" and a lone "hmm" or "okay" are no new job, so what he is doing goes on.
+            if Ronin.calls(t) { reply = "Yes, I hear you. I'm still on it."; return }
+            if t.groups("^(?:(?:h+m+|u[hm]+|ah|oh|ok|okay|yeah|yes|yep|right|so|and|in|to|the|or|no|well|like|good|nice|great|cool|thanks|thank you)[,.!? ]*){1,3}$") != nil { return }
+            // Nothing was done or said yet, so this belongs to what you said just before: people stop for breath in the middle of a request.
+            if !old.isCancelled, !brain.acted, log.isEmpty, reply.trimmed.isEmpty, Date().timeIntervalSince(asked) < 15, Switch.hear(t, names: []) == nil { return handle(you + " " + t) }
+        }
         handle(t)
     }
+    private var asked = Date.distantPast
+    /// "Stop", also as "okay, can you stop". `whole`: nothing else was said.
+    static func halts(_ t: String, whole: Bool) -> Bool { t.groups("^(?:(?:no|hey|ronin|ok|okay|please|just|can|could|you|now)[,. ]+)*(?:stop|wait|hold on|cancel)\\b" + (whole ? "(?:[,. ]+(?:it|that|this|now|please|there|a (?:second|moment|minute)))*[.!? ]*$" : "")) != nil }
+    /// "Hello?", "can you hear me?", "am I audible?"
+    static func calls(_ t: String) -> Bool { t.groups("^(?:(?:hey|hi|hello|ok|okay|so|ronin|ronan|yo)[,.!? ]*)*(?:(?:can |do |did |are )?you (?:hear|hearing|listening to|there)(?: (?:me|now))?(?: now)?|(?:am i|so i'?m a?|i'?m|i am) (?:audible|loud and clear)|are you (?:there|listening|awake))[.!? ]*$") != nil }
 
     private var waiting: Bool { ask != nil || choice != nil }
     private var hasBrain: Bool { !bare && cfg.minds.contains(where: \.on) }
@@ -125,7 +139,7 @@ import SwiftUI
     func close() { endLive(); stop(); typing = false; draft = ""; show(false) }
 
     func handle(_ raw: String) {
-        let text = raw.trimmed; guard !text.isEmpty else { return }
+        let text = Words.tidy(raw); guard !text.isEmpty else { return }
         if let c = choice {   // say a name, a number or "new thread"
             if text.groups("^(no|nope|cancel|stop|never ?mind)\\b[^a-z]*$") != nil { return pick(nil as String?) }
             if let o = Ronin.match(text, c.options) { return pick(o.id) }
@@ -137,11 +151,13 @@ import SwiftUI
             // Anything longer is a new instruction, so it counts as a no and he does the new thing.
             guard text.split(separator: " ").count > 2 else { return set(.asking) }
         }
-        let old = latest; cut(); show(true); you = text; by = ""; set(.thinking)
+        let old = latest; cut(); log = []; asked = Date(); show(true); you = text; by = ""; set(.thinking)
         job = Task {
             await old?.value   // it leaves at once when cut off, and first writes down how far it got
             if Task.isCancelled { return }
             reply = ""; steps = []; hits = []; unsaid = ""
+            // Nothing from him for a while: say what he is waiting for, so it doesn't look as if he hadn't heard.
+            let dog = Task { try? await Task.sleep(for: .seconds(7)); if !Task.isCancelled, reply.trimmed.isEmpty, log.isEmpty { step("Waiting for \(brain.mind?.name ?? "an answer")", quiet: true) } }; defer { dog.cancel() }
             await work(text); if !Task.isCancelled { job = nil; if voice.busy, mood == .working || mood == .thinking { set(.speaking) }; settle() }
         }
         latest = job
@@ -159,7 +175,7 @@ import SwiftUI
         }
         do {
             try await brain.answer(text + Knowhow.begin(text), cfg) { [weak self] c in self?.stream(c) }
-            try Task.checkCancellation(); Knowhow.end(); flush(); if reply.trimmed.isEmpty { tell("Done.") }; if brain.acted { pleased() }
+            try Task.checkCancellation(); Knowhow.end(); flush(); Trail.add("  SAID \(reply.prefix(300))"); if reply.trimmed.isEmpty { tell("Done.") }; if brain.acted { pleased() }
         } catch is CancellationError {} catch {
             if Task.isCancelled { return }
             unsaid = ""
@@ -272,12 +288,12 @@ import SwiftUI
 
     // MARK: quick commands: instant, and they work with no brain at all
     private func quick(_ raw: String) async -> String? {
-        let t = raw.trimmed.replacing(regex: "^(?:(?:hey|hi|ok|okay|so|um|uh|well|now|alright|all right|ronin|just|please|can you|could you|will you|would you|i want you to|go ahead and)[,.]* +)+", with: "").replacing(regex: "[.!?]+$", with: "").replacing(regex: "(?:,? (?:please|for me|right now|now))+$", with: "").trimmed
+        let t = Words.tidy(raw).replacing(regex: "^(?:(?:hey|hi|ok|okay|so|um|uh|well|now|alright|all right|like|hmm|yeah|then|ronin|just|please|can you|could you|will you|would you|i want you to|go ahead and)[,.]* +)+", with: "").replacing(regex: "[.!?]+$", with: "").replacing(regex: "(?:,? (?:please|for me|right now|now))+$", with: "").trimmed
         // "open Hum and set the volume to 30": every part must be a quick command, otherwise the brain takes all of it.
         var parts = t.replacing(regex: ",? (?:and then|then|and) ", with: "\u{1}").split(separator: "\u{1}").map(String.init)
         // "open WhatsApp and Notes": the second name is an app too.
         if parts.count > 1, parts[0].groups("^(?:open|launch|start) ") != nil { parts = parts.map { !simple($0) && Mac.app($0) != nil ? "open " + $0 : $0 } }
-        guard parts.count > 1, parts.count < 5, parts.allSatisfy({ simple($0) }) else { return await one(t) }
+        guard parts.count > 1, parts.count < 5, parts.allSatisfy({ simple($0) }) else { return await one(t, Words.tidy(raw)) }
         var said: [String] = []; for p in parts { if let r = await one(p) { said.append(r) } }
         return said.joined(separator: " ")
     }
@@ -301,8 +317,10 @@ import SwiftUI
         if light { return Mac.brightness(to ? n : nil, change: to ? nil : sign * (n ?? 15)) }
         let v = to ? n! : await Mac.volumeNow() + sign * (n ?? 15); return await Mac.volume(v)
     }
-    private func one(_ t: String) async -> String? {
+    private func one(_ t: String, _ raw: String = "") async -> String? {
         if t.groups("^(stop|quiet|shut up|be quiet|never ?mind)$") != nil { return "" }
+        if Ronin.calls(t) || Ronin.calls(raw) { return "Yes, I hear you." }
+        if raw.groups("^(?:(?:hey|hi|hello)[,. ]*)+(?:ronin|ronan)?[.!? ]*$") != nil { return "Hello. What can I do?" }
         if t.groups("^(hide|go away|disappear|hide yourself)$") != nil { onHide?(); return "" }
         if t.groups("^(?:(?:quit|exit|close|shut ?down)(?: ronin| yourself)|quit|exit|goodbye|bye|go to sleep)$") != nil { if headless { return "(would quit)" }; NSApp.terminate(nil); return "" }
         if let g = t.groups("^(?:set |start )?(?:a |an )?(?:timer (?:for|of) )?(\\d+(?:\\.\\d+)?|an?) ?-?(second|minute|min|hour)s?(?: timer)?(?: for (.+))?$"), t.groups("timer") != nil {
@@ -341,7 +359,7 @@ import SwiftUI
             guard let h = hits.first else { return "The search came back empty." }
             return "Here's what I found. The top result is \(h.title.components(separatedBy: " | ")[0].components(separatedBy: " - ")[0])."
         }
-        if let g = t.groups("^(?:find|where is|where's|locate) (?:the |my |a )?(?:(?:file|files|document|folder)s? (?:called |named |about )?)?(.+?)(?: files?| documents?| folder)?$"), !hasBrain || t.groups("\\b(file|files|document|folder|pdf)\\b") != nil {
+        if let g = t.groups("^(?:find|where is|where's|locate) (?:the |my |a )?(?:(?:file|files|document|folder)s? (?:called |named |about )?)?(.+?)(?: files?| documents?| folder)?$"), !hasBrain || t.groups("\\b(file|files|document|folder|pdf)\\b") != nil && g[1].groups("\\b(?:newest|latest|last|recent|oldest|biggest|largest|smallest|every|all|in|from|with|that|which|where|on|inside|bigger|older|newer)\\b") == nil {
             step("Finding files: \(g[1])"); found(await Mac.findFiles(g[1])); return hits.isEmpty ? "I found no file for \(g[1])." : hits.count == 1 ? "Found one: \(hits[0].title)." : "Found \(hits.count). The newest is \(hits[0].title)."
         }
         if let g = t.groups("^(?:take a |make a |add a )?note(?: that| down)?[:,]? (.+)$") { step("Writing a note"); return Mac.note(g[1]) }

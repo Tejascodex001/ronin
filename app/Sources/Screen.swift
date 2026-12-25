@@ -46,6 +46,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     private static let coder = "^(com\\.microsoft\\.vscode|com\\.todesktop|com\\.exafunction|dev\\.zed|com\\.jetbrains|com\\.google\\.android\\.studio|com\\.apple\\.(dt\\.xcode|shortcuts)|com\\.sublimetext|com\\.vscodium|dev\\.kiro|com\\.google\\.antigravity)"
     private static let editor = "^(com\\.apple\\.(textedit|notes|iwork|pages)|com\\.microsoft\\.(word|onenote)|md\\.obsidian|local\\.ronin\\.test)"
     static func refuses(_ id: String, _ name: String) -> Bool { id.isEmpty || id.groups(never) != nil || name.groups("^(passwords|1password)") != nil }
+    private static func drafts(_ id: String, _ name: String) -> Bool { id.groups("t3code|t3tools|t3-code|\\.t3\\.") != nil || name.groups("^t3 code\\b") != nil }
     static func onlyLooks(_ id: String, _ name: String) -> Bool { id.groups(handsOff) != nil || name.groups("^(terminal|t3 code|iterm|warp)\\b") != nil }
     /// System Settings: these pages are harmless. On every other one a change always asks, whatever the setting.
     private static let harmless = "^(appearance|displays?|sound|focus|notifications|wallpaper|screen saver|battery|energy|desktop & dock|menu bar|control cent(er|re)|spotlight|keyboard|mouse|trackpad|bluetooth|general|about|storage|language & region|date & time|accessibility|system settings)$"
@@ -271,7 +272,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     private static let browsers = Set(NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!).compactMap { Bundle(url: $0)?.bundleIdentifier?.lowercased() })
     private static func said(_ s: Seen) -> String {
         let others = s.all.filter { !$0.is(s.win) }.prefix(8).map { "\"\($0.title.isEmpty ? "untitled" : String($0.title.prefix(80)))\"" }
-        return "App: \(s.app)\(NSWorkspace.shared.frontmostApplication?.processIdentifier == s.pid ? " (the user is in it)" : " (behind the user's app)")\(onlyLooks(s.id, s.app) ? " (look only, no clicking or typing)" : "")\n"
+        return "App: \(s.app)\(NSWorkspace.shared.frontmostApplication?.processIdentifier == s.pid ? " (the user is in it)" : " (behind the user's app)")\(onlyLooks(s.id, s.app) ? drafts(s.id, s.app) ? " (look only; but what the user tells you to type goes into its message box with type_text and the number of that box, and they send it)" : " (look only, no clicking or typing)" : "")\n"
             + (s.win == nil ? "It has no open window. Its menus still work, for example to make a new window; open_app also opens one.\n" : "Window: \"\(s.title)\"\n") + (others.isEmpty ? "" : "Its other windows: \(others.joined(separator: ", "))\n")
             + (s.human == nil ? "" : "There is a check that a person is there. Leave it alone: fill in everything else, then call wait_for_user.\n")
             + (s.text.isEmpty ? "This window shows nothing to Accessibility. Look again with picture true." : s.text)
@@ -387,11 +388,12 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
 
     // MARK: before and after each action
     /// Nil when he may act now in the window he last looked at.
-    private static func ready(_ b: Brain) async -> String? {
+    private static func ready(_ b: Brain, writes: Bool = false) async -> String? {
         if let no = trusted(b) { return no }
         if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.loginwindow" { return "The Mac is locked, so I can't use the screen." }
         guard let s = seen, let a = NSRunningApplication(processIdentifier: s.pid), !a.isTerminated, a.bundleIdentifier == s.id else { return "Nothing was done: call look_at_screen first, with the name of the app to use." }
-        if onlyLooks(s.id, s.app) { return "I may read \(s.app) but not click or type in it. \(s.app.lowercased().contains("t3") ? "Use code_task for coding work." : "Use run_command for commands.")" }
+        // Into the message box of T3 Code he may write what you dictate. Sending it stays yours: there is no Return and no click.
+        if onlyLooks(s.id, s.app), !(writes && drafts(s.id, s.app) && b.asked.groups("\\b(?:type|typing|write|put|paste|enter|dictate|fill|add)\\b") != nil) { return "I may read \(s.app) but not click or type in it. \(s.app.lowercased().contains("t3") ? "To write in its message box use type_text, which works when the user asked you to type or write something there; they send it themselves. For coding work use code_task." : "Use run_command for commands.")" }
         if let no = await may(a, b) { return no }
         for _ in 0..<100 where b.ronin.userTalking && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(150)) }   // you are talking: hands still
         if Task.isCancelled { return "Stopped by the user." }
@@ -595,7 +597,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     /// A password box in the app he uses. The Mac's own "someone is typing a password" sign only counts for the app in front.
     private static func secret(_ s: Seen) -> Bool { focused(s.pid)?.secure == true || (inFront(s.pid) && IsSecureEventInputEnabled()) }
     static func type(_ b: Brain, _ text: String, number: Int?, replace: Bool, front: Bool) async -> String {
-        if let n = await ready(b) { return n }; guard let s = seen else { return moved }; var f: Item
+        if let n = await ready(b, writes: true) { return n }; guard let s = seen else { return moved }; var f: Item; let text = onlyLooks(s.id, s.app) ? text.replacing(regex: "\\s*[\\r\\n]+\\s*", with: " ") : text
         if let number, number > 0, number <= s.items.count, s.items[number - 1].role == "AXPopUpButton" { return await choose(b, s.items[number - 1], text, s) }
         if let number { guard number > 0, number <= s.items.count, s.items[number - 1].text else { return "[\(number)] is not a text box." }; f = s.items[number - 1] }
         else { guard let g = focused(s.pid), g.text else { return "Nothing was typed: no text box has the cursor. Give the number of one." }; f = g }

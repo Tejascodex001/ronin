@@ -10,7 +10,7 @@ import Foundation
 
     /// Everything that can be switched to: the brains in Settings, and each Claude login by itself.
     static func doors(_ cfg: Config) -> [Door] {
-        let l = cfg.minds.filter { $0.on && $0.kind != .claude }.map { Door(title: $0.name, note: $0.isLogin ? $0.maker ?? "" : $0.mine ? "your own server" : $0.maker ?? "", mind: $0) }
+        let l = cfg.minds.filter { $0.kind != .claude }.sorted { $0.on && !$1.on }.map { Door(title: $0.name, note: !$0.on ? "switched off in Settings" : $0.isLogin ? $0.maker ?? "" : $0.mine ? "your own server" : $0.maker ?? "", mind: $0) }
         return l + claudes(cfg)
     }
     static func claudes(_ cfg: Config) -> [Door] {
@@ -23,9 +23,13 @@ import Foundation
     static func same(_ a: Mind, _ b: Mind) -> Bool { a.id == b.id || a.kind == .claude && b.kind == .claude && a.account == b.account }
 
     // MARK: what was said
-    private static let claude = "(?:claude|clause|claud|clawed|clod|cloud(?= ?(?:\\d|one|two|three|four)\\b|$|[.!,]))(?: code)?(?: ?(?:number |c ?)?(\\d|one|two|three|four)\\b)?", deepseek = "deep ?-?(?:seek|sea|sick|seak|sik|see|seeks)\\b", models = "(?:claude )?(opus|sonnet|haiku|fable)(?: \\d(?:[. ]\\d)?)?"
+    private static let claude = "(?:claude|clause|claud|clawed|clod|clot|cloth|plot(?= ?(?:\\d|one|two|three|four)\\b)|cloud(?= ?(?:\\d|one|two|three|four)\\b|$|[.!,]))(?: code)?(?: ?(?:number |c ?)?(\\d|one|two|three|four|(?:to|too|for|won|tree|free)(?=[.!?, ]*$))\\b)?", deepseek = "deep ?-?(?:seek|sea|sick|seak|sik|see|seeks)\\b", models = "(?:claude )?(opus|sonnet|haiku|fable)(?: \\d(?:[. ]\\d)?)?"
     static func hear(_ text: String, names: [String]) -> Wish? {
-        guard var w = wish(text, names) else { return nil }; if w.job.isEmpty { return w }
+        guard var w = wish(text, names) else {
+            // "No, I mean the default model. I want to change to Claude 2.": the last sentence says it all.
+            let l = text.trimmed.replacing(regex: "([.!?])\\s+", with: "$1\u{1}").components(separatedBy: "\u{1}"); guard l.count > 1, text.count < 300, let w = wish(l.last!, names), w.job.isEmpty, text.groups("\\b(?:model|brain|claude|deep ?seek)\\b") != nil else { return nil }; return w
+        }
+        if w.job.isEmpty { return w }
         // The job is given on exactly as written, with its lines and spaces: it may hold code.
         var all: [Range<String.Index>] = [], at = text.startIndex
         while let a = text[at...].firstIndex(where: { !$0.isWhitespace }) { let e = text[a...].firstIndex(where: \.isWhitespace) ?? text.endIndex; all.append(a..<e); at = e }
@@ -33,9 +37,9 @@ import Foundation
         w.job = w.front ? String(text[all[0].lowerBound..<all[n - 1].upperBound]).replacing(regex: "[,.;]$", with: "") : String(text[all[all.count - n].lowerBound...]).trimmed; return w
     }
     private static func wish(_ text: String, _ names: [String]) -> Wish? {
-        let t = text.trimmed.replacing(regex: "\\s+", with: " ")
+        let t = Words.tidy(text).replacing(regex: "\\s+", with: " ")
         let name = "((?:the )?(?:" + ([models, claude, deepseek, "chat ?gpt|codex|gemini|ollama|mistral|open ?router|lm studio"] + names.filter { $0.count > 2 }.map(NSRegularExpression.escapedPattern)).joined(separator: "|") + "))"
-        let pre = "^(?:(?:ok|okay|hey|hi|please|now|ronin|so|then|and|no|can you|could you|will you|let['’]?s|i want to|i want you to|you can|you should|just)[, ]+)*", post = "(?: (?:model|brain|again|now|please|instead|then|from now on|for now))*"
+        let pre = "^(?:(?:ok|okay|hey|hi|please|now|ronin|so|then|and|no|or|like|i mean|can(?=,)|can you|could you|will you|let['’]?s|i want(?:ed)?(?: you)? to|you can|you should|just)[, ]+)*", post = "(?: (?:model|brain|again|now|please|instead|then|from now on|for now|always|by default|as (?:the |my )?default|for good|permanently))*"
         func last(_ g: [String]) -> String { (g.last ?? "").trimmed }
         // "use Claude 3 for coding": a setting, not a job.
         if let g = t.groups(pre + "(?:use|take|switch to|set) " + name + " (?:model )?(?:for|to do) (?:all |any |my |the )*(?:coding|code|programming)(?: jobs?| tasks?| work| things)?(?: from now on| always| please)*[.!]?$") { return Wish(kind: .coding(g[1])) }
@@ -43,7 +47,7 @@ import Foundation
         if t.groups(pre + "(?:switch|change)(?: (?:the|your|to|a|another|different|other))* (?:model|brain|ai)s?(?: to (?:something|another|a different|some other|the other)\\b[\\w ]*)?(?: please)?[.!? ]*$") != nil { return Wish(kind: .any) }
         // "switch to Claude 2 and fix the tests": from now on. "use DeepSeek to read my mail": for this one.
         let tail = "(?:[.!?]*$|\\s*[,.:;]\\s+(?:and |then )?(.+)$| (?:to|and|then) (.+)$)"
-        if let g = t.groups(pre + "(?:switch|change|go|move)(?: (?:back|over|the|your|my|model|brain|this|it))* (?:to|into|with) " + name + post + tail) { return Wish(kind: .to(g[1]), job: [g[g.count - 2], last(g)].first { !$0.trimmed.isEmpty } ?? "") }
+        if let g = t.groups(pre + "(?:switch|change|go|move)(?: (?:back|over|the|your|my|default|usual|model|brain|this|it|yourself|from (?:claude|clot|deep ?seek)(?: (?:\\d|one|two|three|four))?|(?:claude|clause|claud|clot|clod) ?(?:\\d|one|two|three|four)?))* (?:to|into|with) " + name + post + tail) { return Wish(kind: .to(g[1]), job: [g[g.count - 2], last(g)].first { !$0.trimmed.isEmpty } ?? "") }
         if let g = t.groups(pre + "(?:use|take|try|continue with|go on with|work with) " + name + post + "(?: for (?:this|it|that)(?: one| job| task)?)?" + tail) { let j = [g[g.count - 2], last(g)].first { !$0.trimmed.isEmpty } ?? ""; return Wish(kind: .to(g[1]), job: j, once: !j.isEmpty) }
         if let g = t.groups(pre + "(?:ask|let) (?!(?:claude|clause) (?:code|app)\\b)" + name + " (.+)$"), last(g).count > 3 { return Wish(kind: .to(g[1]), job: last(g), once: true) }
         if let g = t.groups("^([\\s\\S]+?)[,.;]? (?:use|using|with) " + name + " for (?:this|it|that)(?: one| job| task)?(?: please)?[.!]?$") ?? t.groups("^([\\s\\S]+?)[,.;] ?(?:and |but |please )*use " + name + "(?: please)?[.!]?$") { return Wish(kind: .to(g[2]), job: g[1], once: true, front: true) }
@@ -55,7 +59,7 @@ import Foundation
         if let g = s.groups("^\(models)$") { let id = Claude.models.first { $0.0.contains(g[1]) }?.0; return (cl.map { d in var d = d; if let id { d.mind.model = id; d.note = Claude.modelName(id) }; return d }, id) }
         if let d = l.first(where: { $0.title.lowercased() == s }) { return ([d], nil) }
         if let g = s.groups("^\(claude)$") {
-            guard let n = ["one": 1, "two": 2, "three": 3, "four": 4][g[1]] ?? Int(g[1]) else { return (cl, nil) }
+            guard let n = ["one": 1, "won": 1, "two": 2, "to": 2, "too": 2, "three": 3, "tree": 3, "free": 3, "four": 4, "for": 4][g[1]] ?? Int(g[1]) else { return (cl, nil) }
             let hit = cl.filter { $0.title.groups("\\b\(n)\\b") != nil }; return (hit.isEmpty ? (cl.indices.contains(n - 1) ? [cl[n - 1]] : cl) : hit, nil)
         }
         if s.groups("^\(deepseek)") != nil { return (l.filter { ($0.title + $0.mind.model).groups("deep ?seek") != nil }, nil) }
@@ -85,8 +89,23 @@ extension Brain {
         case .to(let n):
             let (l, _) = Switch.find(n, all); guard !l.isEmpty else { return w.job.isEmpty ? (Brain.none(n), "") : (nil, text) }
             guard let d = await one(l, "Which Claude?") else { return ("I stay with \(now).", "") }
+            // "The default model", "from now on", "always": this one is asked first from now on, also tomorrow.
+            if !w.once, text.groups("\\b(?:default|always|from now on|permanently|for good)\\b") != nil { return (first(d), w.job) }
             if w.once { once = d.mind } else { chosen = d.mind }; ronin.by = d.mind.by; return w.job.isEmpty ? (Brain.now(d), "") : (nil, w.job)
         }
+    }
+    /// Puts a brain at the top of the list in Settings.
+    private func first(_ d: Switch.Door) -> String {
+        chosen = nil; var l = ronin.cfg.minds, m = d.mind
+        if let i = l.firstIndex(where: { Switch.same($0, m) }) { m = l.remove(at: i) } else if m.kind == .claude { m.id = UUID().uuidString; if let c = l.first(where: { $0.kind == .claude }) { m.model = c.model } }
+        m.on = true; l.insert(m, at: 0); ronin.cfg.minds = l; ronin.by = m.by; return "From now on I ask \(d.title) first. You can change it in Settings, Brain."
+    }
+    /// The same when a brain understood what you want and the rules above didn't. It counts from your next message on.
+    func change(to name: String, always: Bool) async -> String {
+        guard asked.groups("\\b(?:switch|change|use|using|model|brain|claude|clot|deep ?seek|gemini|gpt|codex)\\b") != nil, ronin.quietBrain == nil else { return "The user did not ask for another brain, so nothing changed." }
+        let all = Switch.doors(ronin.cfg), l = Switch.find(name, all).doors; guard !l.isEmpty else { return "There is no brain called \(name). There are: \(all.map(\.title).joined(separator: ", "))." }
+        var d = l[0]; if l.count > 1 { guard let id = await ronin.choose("Which one?", l.map { .init(id: $0.mind.id, title: $0.title, note: $0.note) }), let x = l.first(where: { $0.mind.id == id }) else { return "The user picked none, so nothing changed." }; d = x }
+        if always { return first(d) }; chosen = d.mind; return "Done: from the next message on \(d.title) answers, until this talk ends."
     }
     private static func now(_ d: Switch.Door) -> String { "\(d.title) is answering now" + (d.mind.kind == .claude ? ", with \(Claude.modelName(d.mind.model))" : "") + ". It stays like this until this talk ends or you switch again." }
     private static func none(_ n: String) -> String { "I have no brain called \(n). You can add one in Settings, Brain." }

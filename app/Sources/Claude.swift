@@ -33,9 +33,9 @@ import Foundation
     func ask(_ text: String, earlier: String, account: T3.Account, model: String, effort: String = "low", system: String, brain: Brain, chunk: @escaping (String) -> Void) async throws {
         idle?.cancel()
         // The answer before this one was cut off: Claude needs a moment to put it down.
-        let since = Date(); while winding, pid != nil, Date().timeIntervalSince(since) < 4 { try await Task.sleep(for: .milliseconds(15)) }
+        let since = Date(), k = account.id + "|" + model + "|" + effort + "|" + Connect.mark; while winding, k == key, pid != nil, Date().timeIntervalSince(since) < 4 { try await Task.sleep(for: .milliseconds(15)) }
         try Task.checkCancellation()
-        let k = account.id + "|" + model + "|" + effort + "|" + Connect.mark, fresh = k != key || pid == nil || winding; if fresh { quit(); try start(account, model, effort, system); key = k }
+        let fresh = k != key || pid == nil || winding; if fresh { quit(); try start(account, model, effort, system); key = k }
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         let t = Turn(brain, "[Now: \(f.string(from: Date()))]\n" + (fresh && !earlier.isEmpty ? "[Earlier in this conversation]\n\(earlier)\n[New message]\n" : "") + text)
         turn = t; heard = Date()
@@ -116,6 +116,7 @@ import Foundation
         case "control_request": control(j)
         case "stream_event":
             if let t = turn, let x = (j["event"] as? [String: Any])?["delta"] as? [String: Any], x["type"] as? String == "text_delta", let w = x["text"] as? String { t.any = true; t.out.yield(w) }
+        case "system" where j["subtype"] as? String == "api_retry": turn?.brain.ronin.step("\(name) doesn't answer, trying again\((j["attempt"] as? Int).map { " (\($0))" } ?? "")", quiet: true); Trail.add("  \(name) tries again: \("\(j["error_status"] ?? j["error"] ?? "")".prefix(80))")
         case "result":
             if winding { winding = false; return }
             guard let t = turn else { return }; turn = nil; let r = j["result"] as? String ?? ""
