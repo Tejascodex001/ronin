@@ -8,7 +8,7 @@ import Foundation
     private var history: [[String: Any]] = [], last = Date.distantPast
     /// Once something private has been read, links the model makes up need your OK. Same for saving memories after reading outside text.
     var sawPrivate = false, sawOutside = false
-    private var known: Set<String> = [], said = ""
+    private var known: Set<String> = [], said = "", wish = ""
     unowned let ronin: Ronin
     /// Programs that are signed in already. Only the one that answers is kept running.
     let claude = Claude(), codex = Codex()
@@ -36,7 +36,7 @@ import Foundation
     private var doors: [Mind: (at: Date, up: Bool, eyes: Bool?)] = [:]
     func knockAgain() { doors = [:] }
     init(_ r: Ronin) { ronin = r }
-    func forget() { warming?.cancel(); warming = nil; quitLogins(); Servers.stop(); Tester.shared.close(); Gate.forget(); history = []; known = []; said = ""; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    func forget() { warming?.cancel(); warming = nil; quitLogins(); Servers.stop(); Tester.shared.close(); Gate.forget(); history = []; known = []; said = ""; wish = ""; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
@@ -62,7 +62,7 @@ import Foundation
     /// Answers `text`, calling `chunk` with words as they arrive.
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
         if last != .distantPast, Date().timeIntervalSince(last) > 600 { forget() }
-        last = Date(); said += " " + text.lowercased(); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
+        last = Date(); said += " " + text.lowercased(); wish += " " + Brain.own(text); acted = false; deep = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = ""; let out: (String) -> Void = { if !$0.trimmed.isEmpty { spoke = true }; full += $0; chunk($0) }
         let all = cfg.minds.filter(\.on); var why: [String] = []; mind = nil
         for (i, m) in all.enumerated() {
@@ -277,14 +277,16 @@ import Foundation
         return await ronin.confirm("Open this link?", "I made up this address myself, after reading something of yours:\n\(u.absoluteString)", serious: true, always: true)
     }
     /// The user asked for something to be done, not only looked up or read.
-    var told: Bool { said.groups("\\b(send|sent|reply|respond|answer (him|her|them)|messag\\w*|text|mail|e-?mail|write|tell|ask|post|publish|share|submit|fill|apply|register|sign|book|reserve|order|buy|pay|purchase|check ?out|add|creat\\w*|make|build|set|chang\\w*|updat\\w*|edit|fix|save|delet\\w*|remov\\w*|clean\\w*|clear|trash|erase|empty|tidy|organi[sz]e|sort|move|rename|install|uninstall|call|ring|join|leave|invite|accept|decline|confirm|approve|forward|comment|follow|unfollow|(un)?subscribe|cancel|log (in|out)|upload|download|click|press|tap|type|merge|push|commit|deploy)\\b") != nil }
+    var told: Bool { wish.groups("\\b(send|sent|reply|respond|answer (him|her|them)|messag\\w*|text|mail|e-?mail|write|tell|ask|post|publish|share|submit|fill|apply|register|sign|book|reserve|order|buy|pay|purchase|check ?out|add|creat\\w*|make|build|set|chang\\w*|updat\\w*|edit|fix|save|delet\\w*|remov\\w*|clean\\w*|clear|trash|erase|empty|tidy|organi[sz]e|sort|move|rename|install|uninstall|call|ring|join|leave|invite|accept|decline|confirm|approve|forward|comment|follow|unfollow|(un)?subscribe|cancel|log (in|out)|upload|download|click|press|tap|type|merge|push|commit|deploy)\\b") != nil }
     /// Whether something to keep for good comes from the user: they asked him to remember, or said it themselves. A page can't plant it.
     func owns(_ fact: String) -> Bool {
-        if said.groups("\\b(remember|memori[sz]e|don'?t forget|keep in mind|note that|from now on|learn|teach|spell\\w*|mishear\\w*|misheard|pronounc\\w*|call me|i mean|i meant|it'?s called)\\b") != nil { return true }
-        let mine = Set(Brain.words(said)), w = Brain.words(fact).filter { !["user", "users", "their", "they", "that", "have", "with", "wants", "likes", "prefers"].contains($0) }
+        if wish.groups("\\b(remember|memori[sz]e|don'?t forget|keep in mind|note that|from now on|learn|teach|spell\\w*|mishear\\w*|misheard|pronounc\\w*|call me|i mean|i meant|it'?s called)\\b") != nil { return true }
+        let mine = Set(Brain.words(wish)), w = Brain.words(fact).filter { !["user", "users", "their", "they", "that", "have", "with", "wants", "likes", "prefers"].contains($0) }
         return !w.isEmpty && Double(w.filter(mine.contains).count) >= Double(w.count) * 0.6
     }
     private static func words(_ s: String) -> [String] { s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count > 2 } }
+    /// The user's own part of a request: a scheduled job also carries notes of the app and text of a page.
+    private static func own(_ t: String) -> String { t.lowercased().replacing(regex: "<(page|last)>[\\s\\S]*?</\\1>|\\(the app:[^)]*\\)", with: " ") }
     static let notYours = "Not saved: the user didn't say this or ask for it. If it is worth keeping, ask them in your answer."
     /// The user spoke of this site: its whole name, or the part people say ("example.com" for api.example.com).
     func named(_ host: String) -> Bool {

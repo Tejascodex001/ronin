@@ -197,7 +197,7 @@ struct Args {
             b.ronin.found([Hit(title: a.text("title"), target: u.path, note: "Report in Documents, Ronin Research", isFile: true)])
             if !b.ronin.headless { _ = Mac.openFile(u) }
             return "Saved and opened: \(u.path)" + (h.gone > 0 ? "\n\(h.gone) link\(h.gone == 1 ? "" : "s") to pages you never read \(h.gone == 1 ? "was" : "were") taken out." : "") + (h.kept == 0 ? "\nThe report links to no page that was read, so tell the user it is not backed by sources." : "") },
-    ]
+    ] + Schedules.tools
     /// `Tool` has its own `run`, so the program starter is reached by this name here.
     static func Ronin_run(_ e: String, _ a: [String], _ d: URL, _ t: Double, tidy: Bool = false, env: [String: String] = [:]) async -> Ran { await run(e, a, cwd: d, timeout: t, cap: 4000, tail: 7500, tidy: tidy, env: Guard.surroundings().merging(env) { $1 }) }
 
@@ -206,6 +206,7 @@ struct Args {
         guard let a = Args(json) else { return "The arguments were not valid JSON. Send them again." }
         if Task.isCancelled { return "Stopped by the user." }
         if a.gap { return "Nothing was done: \"\(Brain.left)\" is only a mark for text that was left out of an old message. Send the real text; read the file again if you need it." }
+        if name == "wait_for_user", b !== b.ronin.brain { return "This is a scheduled job, so the user is not here. Leave that part out and say so." }
         b.acted = true
         let missing = t.needs.filter { !$0.optional && !a.has($0.name) && !($0.blank && a.raw[$0.name] != nil) }.map(\.name)
         let t0 = Date(), r = missing.isEmpty ? await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
