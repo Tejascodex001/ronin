@@ -23,7 +23,7 @@ import SwiftUI
     func applicationDidFinishLaunching(_ n: Notification) {
         Config.lock(); ronin = Ronin(resources: res); Ring.on = ronin.cfg.showRing
         #if RONIN_TEST
-        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--job", "--pretend"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--job", "--pretend", "--connections"].contains($0) }) { Task { await headless() }; return }
         #endif
         #if RONIN_TEST
         let shown = args.contains("--demo")
@@ -56,7 +56,7 @@ import SwiftUI
     }
     /// Opening the app again, from Spotlight or the Dock, brings him back and opens the panel.
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if card != nil { type() }; return false }
-    func applicationWillTerminate(_ n: Notification) { Servers.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
+    func applicationWillTerminate(_ n: Notification) { Servers.quit(); Connect.shared.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
     /// The icon sits where you left it, or in the bottom right corner. The panel opens towards the free side.
     func place() {
         let z = CGFloat(44), main = NSScreen.main?.visibleFrame ?? .zero; var p = NSPoint(x: main.maxX - z - 16, y: main.minY + 16)
@@ -150,7 +150,7 @@ import SwiftUI
             let u = FileManager.default.temporaryDirectory.appending(path: "ronin-mem.wav"); print("start", memoryMB())
             for _ in 0..<2 { _ = ronin.voice.render("The voice model is loaded, and I am speaking one full sentence.", ronin.cfg, to: u); print("voice loaded", memoryMB(), "+ helper", ronin.voice.hostMB); ronin.voice.dropNow(); print("voice dropped", memoryMB(), "+ helper", ronin.voice.hostMB) }
         }
-        ronin.agree = args.contains("--yes"); ronin.never = value("--no") ?? ""
+        ronin.agree = args.contains("--yes"); ronin.never = value("--no") ?? ""; if let l = value("--asks") { for i in ronin.cfg.minds.indices { ronin.cfg.minds[i].ask = l } }; await Connect.headless(args)
         // Pictures of the settings pages and the panel, drawn without showing a window.
         if let d = value("--pages") {
             func draw<V: View>(_ v: V, _ w: CGFloat, _ h: CGFloat, _ n: String) async { let x = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled], backing: .buffered, defer: false), c = NSHostingView(rootView: v); x.appearance = NSAppearance(named: args.contains("--light") ? .aqua : .darkAqua); x.isReleasedWhenClosed = false; x.contentView = c; c.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(400)); if let p = c.bitmapImageRepForCachingDisplay(in: c.bounds) { c.cacheDisplay(in: c.bounds, to: p); try? p.representation(using: .png, properties: [:])?.write(to: URL(filePath: "\(d)/\(n).png")) } }
@@ -163,6 +163,7 @@ import SwiftUI
             await brain("new", 560, BrainPage(r: ronin, step: .edit, m: paid, word: .init(ok: false, text: Wire.Trouble.status(401, "", paid).localizedDescription)))
             ronin.cfg.minds = [own, paid]; await brain("found", 640, BrainPage(r: ronin, found: [.init(url: "http://127.0.0.1:11434/v1", name: "Ollama", place: "This Mac", models: ["qwen-x:8b", "llama-x:8b"]), .init(url: "http://100.64.0.9:8000/v1", name: "vLLM", place: "workshop", models: ["big-model"])]))
             await brain("change", 480, BrainPage(r: ronin, step: .edit, m: own, word: .init(ok: true, text: "Works, answers in 40 ms. It can't see pictures, so he works from the words on the screen."))); ronin.cfg.minds = kept
+            await draw(Form { ConnectView(open: "google-gmail") }.formStyle(.grouped).background(Color(nsColor: .windowBackgroundColor)), 510, 2100, "connections-whole")
             ronin.you = "Tidy my Downloads folder"; ronin.steps = ["Listing Downloads", "Running a command"]; ronin.reply = "Done: 42 files in four folders."
             for on in [true, false] { ronin.cfg.showSteps = on; await draw(Card(r: ronin), 330, 170, on ? "panel-steps" : "panel-plain") }
             // His face in every mood, at the size it has on screen and larger, and the app's own picture.
@@ -193,7 +194,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
             await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(600))
         }
         if let f = value("--live") { let t0 = Date(); ronin.beginLive(file: URL(filePath: f)); while ronin.live, Date().timeIntervalSince(t0) < (Double(value("--for") ?? "") ?? 40) { try? await Task.sleep(for: .milliseconds(100)) }; await ronin.finished(); print("RONIN (\(ronin.by)):", ronin.reply.prefix(600)) }
-        await Knowhow.saved(); Screen.rest(); Servers.quit(); ronin.brain.quitLogins(); exit(0)
+        await Knowhow.saved(); Screen.rest(); Servers.quit(); Connect.shared.quit(); ronin.brain.quitLogins(); exit(0)
     }
     /// Which brains a test uses: only the ones it names, in this order. `--config` reads another settings file, `--minds` a list of brains, `--keys` made-up keys for them.
     func brains() async {

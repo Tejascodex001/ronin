@@ -4,9 +4,9 @@ import SwiftUI
 /// The settings window: a list of pages on the left, one short page at a time on the right.
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
-        case general = "General", brain = "Brain", safety = "Safety", voice = "Voice", words = "Words", coding = "Coding", schedules = "Schedules", memory = "Memory"
+        case general = "General", brain = "Brain", safety = "Safety", voice = "Voice", words = "Words", coding = "Coding", schedules = "Schedules", connections = "Connections", memory = "Memory"
         var id: String { rawValue }
-        var icon: String { switch self { case .general: "gearshape"; case .brain: "brain"; case .safety: "hand.raised"; case .voice: "waveform"; case .words: "character.book.closed"; case .coding: "chevron.left.forwardslash.chevron.right"; case .schedules: "calendar.badge.clock"; case .memory: "book.closed" } }
+        var icon: String { switch self { case .general: "gearshape"; case .brain: "brain"; case .safety: "hand.raised"; case .voice: "waveform"; case .words: "character.book.closed"; case .coding: "chevron.left.forwardslash.chevron.right"; case .schedules: "calendar.badge.clock"; case .connections: "link"; case .memory: "book.closed" } }
     }
     @ObservedObject var r: Ronin
     @State var page: Page? = .general
@@ -29,7 +29,7 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             List(Page.allCases, selection: $page) { Label($0.rawValue, systemImage: $0.icon).tag($0) }.listStyle(.sidebar).frame(width: 170)
             Divider()
-            Form { switch page ?? .general { case .general: general; case .brain: BrainPage(r: r); case .safety: safety; case .voice: voice; case .words: words; case .coding: coding; case .schedules: SchedulesPage(); case .memory: memory } }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Form { switch page ?? .general { case .general: general; case .brain: BrainPage(r: r); case .safety: safety; case .voice: voice; case .words: words; case .coding: coding; case .schedules: SchedulesPage(); case .connections: ConnectView(); case .memory: memory } }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
         }.frame(width: 680, height: 500)
             // A permission is given in System Settings, so look again when the user comes back.
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in allowed = Screen.permissions(); login = SMAppService.mainApp.status == .enabled }
@@ -51,7 +51,7 @@ struct SettingsView: View {
     }
     @ViewBuilder private var safety: some View {
         Section { if r.cfg.minds.isEmpty { Text("Pick a brain first, on the Brain page.").foregroundStyle(.secondary) }; ForEach($r.cfg.minds) { $m in ask("While \(m.name) answers", $m.ask) }
-        } header: { Text("Ask me before he acts") } footer: { foot("Each brain has its own setting. For one that belongs to a company, asking for serious things is a good start.\n\nSerious things: deleting, sending, buying, replacing files, and commands that change something.\n\nWhatever you pick, he always asks before opening a port, sending files away or running code straight from the internet. He never runs commands that could damage macOS, weaken its security or read your passwords.") }
+        } header: { Text("Ask me before he acts") } footer: { foot("Each brain has its own setting. For one that belongs to a company, asking for serious things is a good start.\n\nSerious things: deleting, sending, buying, replacing files, and commands that change something.\n\nEven with Never, he asks before a serious thing you did not ask for, once he has read a page, mail or file.\n\nWhatever you pick, he always asks before opening a port, sending files away or running code straight from the internet. He never runs commands that could damage macOS, weaken its security or read your passwords.") }
         Section { ForEach(allowed, id: \.name) { p in LabeledContent(p.name) { if p.ok { Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green) } else { Button("Allow…") { p.ask() } } } }
         } header: { Text("What macOS lets him do") } footer: { foot("He never opens password apps, and only reads Terminal and T3 Code.") }
     }

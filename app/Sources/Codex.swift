@@ -31,7 +31,7 @@ import Foundation
         idle?.cancel()
         let since = Date(); while winding, pid != nil, Date().timeIntervalSince(since) < 4 { try await Task.sleep(for: .milliseconds(15)) }
         try Task.checkCancellation()
-        let k = account.id + "|" + model, fresh = k != key || pid == nil || winding || thread.isEmpty
+        let k = account.id + "|" + model + "|" + Connect.mark, fresh = k != key || pid == nil || winding || thread.isEmpty
         if fresh { quit(); do { try await start(account); try await begin(model, system); key = k } catch { quit(); throw error } }
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         let t = Turn(brain); turn = t; heard = Date()
