@@ -64,8 +64,14 @@ def _():
 @test('a redirect is not followed')
 def _():
     o = ronin([mind(url=base + '/redirect/v1', locked=True, name='Hop')], 'hello', keys={'good': KEY}); has(o, 'Hop sent me on to another address'); assert all(x['port'] == port for x in sent), 'it went to the other server'
+@test('a broken line or a server that stumbles in the middle of a job')
+def _(): o = ronin([mind('stumble', name='One')], job, env={'RONIN_HASTE': '.05'}); has(o, 'RONIN (One)', found, 'hello.txt'); assert o.count('step:') == 1, o; assert sum(b.get('stream', False) for b in posts()) == 5, len(posts())
+@test('the very first question arrives only in part')
+def _(): has(ronin([mind('early', name='One')], job, env={'RONIN_HASTE': '.05'}), 'RONIN (One)', found)
+@test('the line dies in the middle of an answer')
+def _(): has(ronin([mind('breaks', name='One')], job), 'The first half, and the second half.')
 @test('lost halfway: nothing is done twice')
-def _(): o = ronin([mind('dies', name='One'), mind(name='Two')], job); has(o, 'I lost One halfway', 'continue with Two'); assert all(b['model'] == 'dies' for b in posts())
+def _(): o = ronin([mind('dies', name='One'), mind(name='Two')], job, env={'RONIN_HASTE': '.02'}); has(o, 'I lost One halfway', 'continue with Two'); assert all(b['model'] == 'dies' for b in posts())
 @test('busy in the middle: it waits and goes on')
 def _(): has(ronin([mind('busy')], job), found)
 def play(*l): o = ronin([mind('script')], 'SCRIPT ' + json.dumps([['run_command', {'command': f'echo {i}'}] for i in range(3)] + list(l))); return re.search(r'RONIN \(Fake\): ([\s\S]*?)\n  \(', o)[1].strip(), o

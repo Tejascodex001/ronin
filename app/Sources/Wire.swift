@@ -35,6 +35,13 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
         var passOn: Bool { switch self { case .status(let c, _, _): c >= 500 || [401, 402, 403, 404, 408, 429].contains(c) || 300..<400 ~= c; case .noTools, .noKey, .badAddress, .small: true; case .declined: false } }
     }
 
+    #if RONIN_TEST
+    /// The tests don't sit out the whole wait.
+    private static let haste = ProcessInfo.processInfo.environment["RONIN_HASTE"].flatMap(Double.init) ?? 1
+    #else
+    private static let haste = 1.0
+    #endif
+
     // MARK: asking
     static func head(_ m: Mind, _ path: String, wait: Double, key: String? = nil) throws -> URLRequest {
         guard Address.place(m.url) != nil, let u = URL(string: m.url + path) else { throw Trouble.badAddress(m) }
@@ -100,17 +107,27 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
     /// Asks and listens. A refusal that says what was wrong is answered by asking again without that; nothing has happened yet at that point.
     static func say(_ m: Mind, system: String, talk: [[String: Any]], tools: [Tool], use: Bool, words: Int = 16_000, effort: String, patient: Bool = false, key: String? = nil, dump: ((Data) -> Void)? = nil, _ chunk: (String) -> Void) async throws -> Reply {
         var q = Quirks.of(m), tries = 0, waits = 0
+        // In the middle of a job nobody else can take over from here, and an hour of work may hang on it. So a line that breaks, or a server that stumbles or starts again, gets about three minutes.
+        // Not when part of the answer was already shown: it would come twice.
+        var shown = false; let chunk: (String) -> Void = { shown = true; chunk($0) }
+        func hold(_ why: String, _ s: Double? = nil, most: Int = 8) async throws -> Bool {
+            guard patient, !shown, waits < most else { return false }; waits += 1; Trail.add("  \(m.name) stumbled, trying again (\(waits)): \(why.prefix(120))"); try await Task.sleep(for: .seconds(min(30, s ?? 1.5 * pow(2, Double(waits))) * haste)); return true
+        }
         while true {
             let r = try ask(m, q, system: system, talk: talk, tools: tools, use: use, words: words, effort: effort, stream: true, key: key); if let b = r.httpBody { dump?(b) }
             do { let a = try await listen(r, m, tools, use, chunk); if tries > 0 { q.why = q.why ?? Quirks.of(m).why; Quirks.set(q, m) }; return a }
+            catch let e as URLError where e.code != .cancelled { try Task.checkCancellation(); guard try await hold("line \(e.code.rawValue)", most: e.code == .timedOut ? 2 : 8) else { throw e } }
             catch Trouble.status(let c, let t, _) where [400, 404, 413, 422].contains(c) {
                 let l = t.lowercased()
+                // The question itself did not arrive whole. That is the line's fault, so the same question goes out again, also the first one of a job.
+                if c == 400, l.groups("incomplete|truncated|unexpected (?:end|eof)|premature|connection (?:reset|closed)|(?:reading|read) (?:the )?(?:request )?body") != nil {
+                    if try await hold(l) { continue }; if !patient, !shown, waits == 0 { waits = 1; try await Task.sleep(for: .milliseconds(500)); continue }; throw Trouble.status(502, t, m)
+                }
                 if l.groups("tool|function.?call") != nil, l.groups("(?:does ?n[o']t|not|no endpoints? found that|unable to|requires?).{0,40}(?:support|enable|--enable|tool use)") != nil, l.groups("effort") == nil { q.tools = false; Quirks.set(q, m); throw Trouble.noTools(m) }
                 tries += 1; let sent = min(words, q.words ?? .max)
                 guard c != 404, tries < 7, q.learn(t, sent: sent) else { throw l.groups("context.{0,10}(?:length|window|size)") != nil ? Trouble.small(m) : Trouble.status(c, t, m) }
-            } catch Trouble.status(let c, let t, _) where [429, 503, 529].contains(c) && patient && waits < 3 {
-                // In the middle of a job it is worth waiting a little: nobody else can take over from here.
-                waits += 1; try await Task.sleep(for: .seconds(min(30, Double(t.groups("^\\[wait (\\d+)\\]")?[1] ?? "") ?? Double(3 * waits))))
+            } catch Trouble.status(let c, let t, _) where c == 408 || c == 429 && t.groups("credit|billing|insufficient|quota") == nil || c >= 500 {
+                guard try await hold("error \(c)", Double(t.groups("^\\[wait (\\d+)\\]")?[1] ?? "")) else { throw Trouble.status(c, t, m) }
             }
         }
     }
@@ -124,7 +141,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
         }
         var a = Reply(), calls: [Int: Brain.Call] = [:], sieve = Sieve(), blocks: [Int: [String: Any]] = [:]
         func words(_ s: String) { let w = sieve.add(s); if !w.isEmpty { a.text += w; chunk(w) } }
-        for try await line in bytes.lines {
+        do { for try await line in bytes.lines {
             guard line.hasPrefix("data:") else { continue }
             let d = line.dropFirst(5).trimmingCharacters(in: .whitespaces); if d == "[DONE]" { a.whole = true; break }
             guard let j = try? JSONSerialization.jsonObject(with: Data(d.utf8)) as? [String: Any] else { continue }
@@ -141,7 +158,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
                 if let f = t["function"] as? [String: Any] { c.name += f["name"] as? String ?? ""; c.args += f["arguments"] as? String ?? "" }
                 calls[i] = c
             }
-        }
+        } } catch let e as URLError where e.code != .cancelled && !a.text.isEmpty { Trail.add("  \(m.name) broke off in the middle of an answer: \(e.code.rawValue)") }   // what came is kept, and he is asked to go on from there
         // An answer that simply stops was cut off on the way, whatever it looks like.
         if !a.whole { a.long = true }
         a.calls = calls.sorted { $0.key < $1.key }.map { var c = $0.value; if c.id.isEmpty { c.id = "call_\($0.key)" }; return c }

@@ -211,7 +211,8 @@ extension Tester {
         let want = Tester.even(text)
         switch what {
         case "see": let n = Double(s.int("seconds") ?? 5); return (await until(n) { await words().contains(want) }, "\"\(text.prefix(200))\" is not on the page, also not after \(Int(n)) seconds.")
-        case "gone": return (await until(3) { await !words().contains(want) }, "\"\(text.prefix(200))\" is on the page.")
+        case "gone": // It may come a moment later, so its absence has to last.
+            var ok = await until(3) { await !words().contains(want) }; if ok { ok = await !until(1.2) { await words().contains(want) } }; return (ok, "\"\(text.prefix(200))\" is on the page.")
         case "count": var n = 0; let key = Tester.even(name); return (await until(4) { let t = await words() as NSString; n = (try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: key) + "(?![\\p{L}\\p{N}])"))?.numberOfMatches(in: t as String, range: NSRange(location: 0, length: t.length)) ?? 0; return n == Int(text) }, "\"\(name.prefix(200))\" is there \(n) times, not \(text).")
         case "at": let p = s.text("url"); return (await until(5) { guard let u = w.url else { return false }; return u == Site.place(p, base) || Site.name(u) == p || u.path() == p || u.absoluteString == p }, "the page is \(w.url.map(Site.name) ?? "none").")
         case "value":

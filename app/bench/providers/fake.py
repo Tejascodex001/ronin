@@ -45,6 +45,14 @@ class H(BaseHTTPRequestHandler):
         if k == 'm401': return err(401, f"Incorrect API key provided: {s.headers.get('Authorization')}")
         if k == 'm429': return err(429, 'Rate limit reached')
         if k == 'm500' or k == 'dies' and done: return err(500, 'boom')
+        if k in ('stumble', 'early') and (done or k == 'early'):   # half a question, a dead line, a server that starts again
+            H.falls = getattr(H, 'falls', 0) + 1; n = H.falls
+            if n == 1: return err(400, 'incomplete request body')
+            if n == 2 and k == 'stumble': s.close_connection = True; return s.connection.close()
+            if n == 3 and k == 'stumble': return s.full(502, {'error': 'Bad Gateway'})
+        if k == 'breaks' and done and not str(ms[-1]['content']).startswith('(The app'):   # the line dies in the middle of the answer
+            s.send_response(200); s.send_header('Content-Type', 'text/event-stream'); s.send_header('Content-Length', '100000'); s.end_headers(); s.d({'content': 'The first half, '}); s.close_connection = True; time.sleep(.2); return s.connection.shutdown(2)
+        if k == 'breaks' and done: s.sse(); return s.text('and the second half.')
         if k == 'busy' and done and not getattr(H, 'waited', 0): H.waited = 1; return err(429, 'slow down', **{'Retry-After': '1'})
         if k == 'notools': return err(400, 'registry/library/notools does not support tools')
         if k == 'fussy':

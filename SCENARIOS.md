@@ -43,6 +43,8 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | A Next.js shop and a Docker, Bash and Postgres stack that don't work | no | `bench/code/run.py`, being run |
 | Try out an app or page and report what is broken | once | |
 | Test a whole site fast: all pages at two sizes, then all checks from one plan | once | `bench/site`, a small shop with six planted faults: all found, 9 pages in 4 s, 11 checks in 25 s |
+| "Test my project end to end and say where in the code it goes wrong" | once | DeepSeek, the same shop with a README: 5 min 40 s, all six faults with the right line, and three more real ones |
+| A hard bug in a big project (sqlglot, wrong SQL answers) | once | 1,500 random queries: 229 wrong before, 9 after his fix, 26 after the official one; the 254 tests pass. But it took an hour, and a broken line ended it before his report |
 | What are all my agents doing, what went wrong in one, tell it to go on | once | `bench/agents`, made-up sessions; list and read also on the real ones of this Mac. No real tmux yet |
 | Jobs at a set time, also after sleep | once | 52 checks with a pretend clock; no real sleep yet |
 | How-to notes from one job help the next | once | with commands; not yet in real apps |
@@ -51,6 +53,7 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 
 | Scenario | State | How it was tried |
 | --- | --- | --- |
+| The line to the brain breaks, or the server restarts, in the middle of a job | once | ended an hour of work; now he waits up to three minutes and goes on, `bench/providers` |
 | Each kind of brain, wrong key, no network, limit reached, half an answer | once | `bench/providers`, pretend servers |
 | Real Claude login, real DeepSeek server | ok | |
 | Real ChatGPT login, Gemini key, Ollama, LM Studio | no | |
