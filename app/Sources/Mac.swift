@@ -29,10 +29,10 @@ enum Mac {
         for i in 0..<a.count { var last = r[0]; r[0] = i + 1; for j in 0..<b.count { let t = r[j + 1]; r[j + 1] = min(t + 1, r[j] + 1, last + (a[i] == b[j] ? 0 : 1)); last = t } }
         return r[b.count]
     }
-    static func openApp(_ name: String) async -> String {
+    static func openApp(_ name: String, show: Bool = true) async -> String {
         guard let a = app(name) else { return "I can't find an app called \(name)." }
-        let c = NSWorkspace.OpenConfiguration(); c.activates = true
-        do { _ = try await NSWorkspace.shared.openApplication(at: a.url, configuration: c); return "Opening \(a.name)." } catch { return "\(a.name) didn't open: \(error.localizedDescription)" }
+        let c = NSWorkspace.OpenConfiguration(); c.activates = show
+        do { _ = try await NSWorkspace.shared.openApplication(at: a.url, configuration: c); return show ? "Opening \(a.name)." : "\(a.name) is open behind the user's window. Look at it with look_at_screen." } catch { return "\(a.name) didn't open: \(error.localizedDescription)" }
     }
     static func quitApp(_ name: String) -> String {
         guard let a = app(name), let r = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.standardizedFileURL == a.url.standardizedFileURL }) else { return "\(name) isn't running." }
@@ -51,6 +51,11 @@ enum Mac {
     static func openURL(_ u: URL) -> String {
         guard Web.allowed(u) else { return "I only open http and https links." }
         return NSWorkspace.shared.open(u) ? "Opening \(u.host() ?? "the page")." : "The browser didn't open it."
+    }
+    /// Opens a page without bringing the browser forward, for a job he does himself.
+    static func openBehind(_ u: URL) async -> String {
+        guard Web.allowed(u) else { return "I only open http and https links." }; let c = NSWorkspace.OpenConfiguration(); c.activates = false
+        do { let a = try await NSWorkspace.shared.open(u, configuration: c); return "Opened in \(a.localizedName ?? "the browser"), behind the user's window. Use look_at_screen with that app name." } catch { return "The browser didn't open it." }
     }
 
     static let secretName = "credential|secret|password|passwd|\\.env|\\.pem|\\.key|\\.p12|\\.keychain|id_rsa|id_ed25519|/\\.ssh|/\\.aws|/\\.gnupg|token"

@@ -13,6 +13,7 @@ enum Guard {
         (at + "(shutdown|reboot|halt)\\b|\\bkill\\s+(-\\S+\\s+)*-1(\\s|$)|\\bkill\\s+(-\\S+\\s+)*1(\\s|$)|\\b(killall|pkill)\\b.*(loginwindow|WindowServer|launchd|-u\\b)|:\\(\\)\\s*\\{|\\bwhile\\s+true.*&\\s*done", "it can take the whole Mac down"),
         ("/dev/(tcp|udp)/|\\b(nc|ncat|netcat)\\b.*\\s-\\w*[ec]\\b|" + at + "(masscan|zmap|hydra|medusa|hashcat|john|aircrack\\S*|airodump\\S*|msfconsole|msfvenom|sqlmap|nikto|ettercap|bettercap|arpspoof|mitmproxy|slowloris|hping3?)\\b", "it is an attack or spying tool"),
         ("\\.ssh/|\\.gnupg|\\.aws/|keychain|login data|cookies\\.(sqlite|binarycookies)|/secrets?/|(^|[\\s/'\"])\\.env\\b", "it touches passwords or keys"),
+        ("system events.*\\b(keystroke|key ?code|key (down|up)|click|perform action|set (the )?value|select (row|menu|ui)|ui elements?|tell (the )?(application )?process|of (application )?process \\\\?[\"']|processes)\\b|\\b(CGEventPost|CGEventCreate|CGEvent\\(|AXUIElement|cliclick|pyautogui|pynput)", "it would click or type outside my rules. Use look_at_screen, click, type_text and press_key instead"),
         ("\\bfind\\b.*-delete|\\brsync\\b.*--delete|shutil\\.rmtree|os\\.(remove|unlink|rmdir)|\\bunlink\\b|\\bshred\\b|\\bsrm\\b|/bin/rm\\b", "it deletes for good. Use plain rm, which moves things to the Trash"),
     ]
     /// Asked every time, whatever the setting.
@@ -22,6 +23,7 @@ enum Guard {
         ("\\b(curl|wget|fetch)\\b.*\\|\\s*(\\S*/)?(env\\s+)?((ba|z|da|k|c)?sh|python\\S*|perl|ruby|node|osascript)\\b|\\b(ba|z|da)?sh\\b.*[<$]\\(\\s*(curl|wget)|" + at + "eval\\b|base64\\b.*(-d|--decode).*\\|", "This runs code straight from the internet, or code you can't read here."),
         ("\\b(launchctl|crontab)\\b|LaunchAgents|LaunchDaemons|\\bnohup\\b", "This makes something keep running by itself in the background."),
         (at + "(nmap|tcpdump|tshark)\\b", "This looks around on the network."),
+        ("\\bosascript\\b(\\s+-[a-df-zA-Z]\\s*\\w*)*\\s+[^-\\s<|;&]|\\|\\s*(\\S*/)?osascript\\b|\\bosascript\\b.*\\b(run script|load script|eval)\\b", "This runs a script whose text you can't see here."),
         ("\\bchown\\s|\\bchmod\\b.*(777|[+]s|o[+])", "This lets others change files."),
         ("\\bnetworksetup\\b.*-set(?!airport(power|network))|\\bscutil\\b.*--(set|dns|proxy)", "This changes the network settings."),
         ("tell\\s+app(lication)?\\s+(id\\s+)?\\\\?\"?(terminal|iterm|com\\.apple\\.terminal)|\\bopen\\b.*\\.(command|tool|terminal|pkg|mpkg|scpt|workflow|mobileconfig)\\b|\\bopen\\b.*-a\\s*['\"]?(terminal|iterm)", "This runs something outside my limits."),
@@ -54,6 +56,8 @@ enum Guard {
         (deny file-write* (regex #"^\(h)/\\.(zsh|zprofile|zlog|bash|profile|gitconfig|netrc|npmrc)"))
         (deny file-read* file-write* \(keys) (regex #"/Login Data$") (regex #"/Cookies$") (regex #"/\\.env$"))
         (deny process-exec* \(tools.map { "(literal \"\($0)\")" }.joined(separator: " ")))
+        (deny hid-control)
+        \(agreed ? "" : "(deny appleevent-send (appleevent-destination \"com.apple.Terminal\") (appleevent-destination \"com.googlecode.iterm2\"))")
         \(extra)
         (allow process-exec (literal "/bin/ps") (literal "/usr/bin/top") (with no-sandbox))
         """

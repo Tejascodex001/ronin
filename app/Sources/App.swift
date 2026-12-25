@@ -39,6 +39,7 @@ import SwiftUI
         // Esc twice stops him from any app. (Needs Accessibility, like clicking does.)
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in guard e.keyCode == 53, e.cgEvent?.getIntegerValueField(.eventSourceUserData) == 0 else { return }; MainActor.assumeIsolated { self?.farEscape() } }
         place(); icon.orderFrontRegardless(); hotkey()
+        Screen.prepare(); ronin.brain.wake(ronin.cfg)
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.place() } }
         if args.contains("--demo") { Task { await demo() } }
     }
@@ -99,8 +100,9 @@ import SwiftUI
         add("Settings…", #selector(openSettings)); add("Use DeepSeek on the DGX", #selector(toggleBrain), on: ronin.cfg.brainOn); add("Claude as backup", #selector(toggleClaude), on: ronin.cfg.claudeBackup); add("Speak out loud", #selector(toggleVoice), on: ronin.cfg.speak)
         let v = NSMenu(); for (t, s) in [("A: deepest", 6), ("B: deep", 9), ("C: higher, faster", 7)] { add(t, #selector(pickVoice(_:)), on: ronin.cfg.voice == s, tag: s, to: v) }; v.addItem(.separator()); add("Metallic edge", #selector(toggleMetal), on: ronin.cfg.metallic, to: v)
         let vi = NSMenuItem(title: "Voice", action: nil, keyEquivalent: ""); vi.submenu = v; m.addItem(vi); m.addItem(.separator())
-        add("Open settings folder", #selector(folder)); m.addItem(withTitle: "Quit Ronin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        add("Open settings folder", #selector(folder)); add("Show what he did", #selector(trail)); m.addItem(withTitle: "Quit Ronin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
+    @objc func trail() { if FileManager.default.fileExists(atPath: Trail.file.path) { NSWorkspace.shared.open([Trail.file], withApplicationAt: URL(filePath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration()) } }
     @objc func toggleClaude() { ronin.cfg.claudeBackup.toggle() }
     @objc func openSettings() {
         if settings == nil { let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 760), styleMask: [.titled, .closable], backing: .buffered, defer: false); w.title = "Ronin Settings"; w.isReleasedWhenClosed = false; w.center(); settings = w }
@@ -117,7 +119,7 @@ import SwiftUI
 
     // MARK: test modes
     func headless() async {
-        setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; ronin.cfg.brainOn = false; ronin.cfg.claudeBackup = false
+        setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; Trail.off = true; ronin.cfg.brainOn = false; ronin.cfg.claudeBackup = false
         if let c = value("--claude") { ronin.cfg.claude = c; ronin.cfg.claudeBackup = true; ronin.cfg.claudeModel = value("--model") ?? "claude-haiku-5-5" }
         if let t = value("--t3") { T3.cli = t }
         ronin.picks = value("--pick")?.components(separatedBy: "|") ?? []
@@ -132,7 +134,7 @@ import SwiftUI
         ronin.agree = args.contains("--yes")
         for (i, x) in args.enumerated() where x == "--guard" && i + 1 < args.count { print({ switch Guard.verdict($0) { case .run: "RUNS "; case .ask: "ASKS "; case .block: "BLOCK" } }(args[i + 1]), args[i + 1]) }
         if args.contains("--tools"), let d = try? JSONSerialization.data(withJSONObject: Tools.all.map(\.schema), options: [.prettyPrinted, .sortedKeys]) { print(String(decoding: d, as: UTF8.self)) }
-        for (i, x) in args.enumerated() where x == "--tool" && i + 2 < args.count { print("\(args[i + 1]) ->", (await Tools.call(args[i + 1], args[i + 2], ronin.brain)).prefix(400)) }
+        for (i, x) in args.enumerated() where x == "--tool" && i + 2 < args.count { print("\(args[i + 1]) ->", (await Tools.call(args[i + 1], args[i + 2], ronin.brain)).prefix(Int(value("--cut") ?? "") ?? 400)) }
         for (i, x) in args.enumerated() where x == "--ask" && i + 1 < args.count {
             print("YOU:", args[i + 1]); let t = Date(); ronin.hits = []; ronin.reply = ""; await ronin.work(args[i + 1])
             print("RONIN (\(ronin.by)):", ronin.reply); if let p = ronin.brain.claude.pid { print("  claude process", memoryMB(p), "MB") }; ronin.hits.prefix(3).forEach { print("   -", $0.title, "|", $0.isFile ? "file" : $0.target) }; print(String(format: "  (%.2fs)", Date().timeIntervalSince(t)))
@@ -147,7 +149,7 @@ import SwiftUI
             await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(600))
         }
         if let f = value("--live") { let t0 = Date(); ronin.beginLive(file: URL(filePath: f)); while ronin.live, Date().timeIntervalSince(t0) < (Double(value("--for") ?? "") ?? 40) { try? await Task.sleep(for: .milliseconds(100)) }; await ronin.finished(); print("RONIN (\(ronin.by)):", ronin.reply.prefix(600)) }
-        ronin.brain.claude.quit(); exit(0)
+        Screen.rest(); ronin.brain.claude.quit(); exit(0)
     }
     /// Shows him for real and writes pictures of the icon and panel, for checking without anyone at the Mac.
     func demo() async {

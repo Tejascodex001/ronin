@@ -19,7 +19,7 @@ struct SettingsView: View {
                 Button("Hear it") { r.voice.stop(); r.voice.say("This is how I sound now.", r.cfg) } }
             Section { Toggle("Microphone on when I open him", isOn: $r.cfg.listen)
                 ForEach(Screen.permissions(), id: \.name) { p in HStack { Text(p.name); Spacer(); if p.ok { Text("Allowed").foregroundStyle(.secondary) } else { Button("Allow…") { p.ask() } } } }
-            } header: { Text("Hands-free and screen") } footer: { Text("Hands-free: he hears everything said near the Mac until you close him, and shows answers instead of speaking. Accessibility lets him click and type, Screen Recording lets him see pictures.").font(.caption).foregroundStyle(.secondary) }
+            } header: { Text("Hands-free and screen") } footer: { Text("Hands-free: he hears everything said near the Mac until you close him, and shows answers instead of speaking. Accessibility lets him read, click and type in any open app, also behind the one you are using. Screen Recording lets him see pictures. He never opens password apps, and only reads Terminal and T3 Code.").font(.caption).foregroundStyle(.secondary) }
         }.formStyle(.grouped).frame(width: 440, height: 760)
     }
 }

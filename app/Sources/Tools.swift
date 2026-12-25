@@ -21,8 +21,10 @@ struct Args {
     init?(_ json: String) { guard let o = (try? JSONSerialization.jsonObject(with: Data((json.trimmed.isEmpty ? "{}" : json).utf8))) as? [String: Any] else { return nil }; raw = o }
     func text(_ k: String) -> String { (raw[k] as? String ?? (raw[k] as? NSNumber)?.stringValue ?? "").trimmed }
     func body(_ k: String) -> String { raw[k] as? String ?? "" }
-    func int(_ k: String) -> Int? { (raw[k] as? NSNumber)?.intValue ?? Int(text(k)) }
+    func int(_ k: String) -> Int? { let k = k == "number" && raw[k] == nil ? ["item", "index", "id"].first { raw[$0] != nil } ?? k : k; return (raw[k] as? NSNumber)?.intValue ?? Int(text(k)) }
     func yes(_ k: String) -> Bool { (raw[k] as? Bool) ?? (text(k).lowercased() == "true") }
+    /// `show: false`, in the ways a model may write it.
+    var hides: Bool { raw["show"] != nil && !yes("show") }
     func date(_ k: String) -> Date? {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); let s = text(k).replacingOccurrences(of: "T", with: " ")
         for p in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] { f.dateFormat = p; if let d = f.date(from: s) { return d } }
@@ -46,12 +48,11 @@ struct Args {
 
     static let all: [Tool] = [
         // MARK: apps
-        Tool("open_app", "Open an app on the Mac, or bring it to the front.", [need("name", "App name")]) { a, b in b.ronin.step("Opening \(a.text("name"))"); return await Mac.openApp(a.text("name")) },
+        Tool("open_app", "Open an app on the Mac, or bring it to the front.", [need("name", "App name"), need("show", "false when it is only a step in a job you do yourself: then it opens behind the user's window. Leave out when the user wants to see it", "boolean", optional: true)]) { a, b in
+            b.ronin.step("Opening \(a.text("name"))"); return a.hides ? await Screen.behind { await Mac.openApp(a.text("name"), show: false) } : await Mac.openApp(a.text("name")) },
         Tool("quit_app", "Close an app.", [need("name", "App name")]) { a, b in
             await b.ronin.confirm("Close \(a.text("name"))?", "The app will be asked to quit.") ? Mac.quitApp(a.text("name")) : no },
-        Tool("running_apps", "List the apps that are open now, front one first.") { _, b in
-            b.ronin.step("Checking open apps"); let r = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
-            return (r.filter(\.isActive) + r.filter { !$0.isActive }).compactMap(\.localizedName).joined(separator: ", ") },
+        Tool("open_apps", "List every app that is open now and its windows, the user's own one first. Any of them can be used with look_at_screen while the user does something else.") { _, b in b.ronin.step("Checking open apps", quiet: true); return await Screen.list(b) },
         // MARK: web
         Tool("web_search", "Search the web. Returns titles, links and snippets.", [need("query", "Search words")]) { a, b in
             b.ronin.step("Searching: \(a.text("query"))"); let h = await Web.search(a.text("query")); b.sawOutside = true; b.trust(h.map(\.target)); b.ronin.found(h)
@@ -60,11 +61,11 @@ struct Args {
             guard let u = URL(string: a.text("url")), Web.allowed(u) else { return "That is not a web link." }
             guard await b.mayOpen(u) else { return no }; b.ronin.step("Reading \(u.host() ?? "")"); b.sawOutside = true
             do { let t = try await Web.page(u); Research.read.insert(u.absoluteString); return t } catch { return "Could not read it: \(error.localizedDescription)" } },
-        Tool("open_search", "Open a web search in the user's browser, when they want to see the results themselves.", [need("query", "Search words")]) { a, b in
-            let u = Web.resultsPage(a.text("query")); guard await b.mayOpen(u) else { return no }; b.ronin.step("Opening a search"); return Mac.openURL(u) },
-        Tool("open_url", "Open a web page in the user's default browser, for them to see.", [need("url", "Full https link")]) { a, b in
+        Tool("open_search", "Open a web search in the user's browser, when they want to see the results themselves.", [need("query", "Search words"), need("show", "false when it is only a step in a job you do yourself: then it opens behind the user's window. Leave out when the user wants to see it", "boolean", optional: true)]) { a, b in
+            let u = Web.resultsPage(a.text("query")); guard await b.mayOpen(u) else { return no }; b.ronin.step("Opening a search"); return a.hides ? await Screen.behind { await Mac.openBehind(u) } : Mac.openURL(u) },
+        Tool("open_url", "Open a web page in the user's default browser, for them to see or for you to use.", [need("url", "Full https link"), need("show", "false when it is only a step in a job you do yourself: then it opens behind the user's window. Leave out when the user wants to see it", "boolean", optional: true)]) { a, b in
             guard let u = URL(string: a.text("url")), Web.allowed(u) else { return "That is not a web link." }
-            guard await b.mayOpen(u) else { return no }; b.ronin.step("Opening \(u.host() ?? "")"); return Mac.openURL(u) },
+            guard await b.mayOpen(u) else { return no }; b.ronin.step("Opening \(u.host() ?? "")"); return a.hides ? await Screen.behind { await Mac.openBehind(u) } : Mac.openURL(u) },
         Tool("browser_page", "Read the page the user is looking at in their browser right now. Only when they refer to it.") { _, b in
             b.ronin.step("Looking at your browser"); b.sawPrivate = true; b.sawOutside = true
             guard let p = await Mac.currentPage() else { return "Could not read the browser. It may need permission in System Settings, Privacy & Security, Automation, or this browser may not support it." }
@@ -73,15 +74,16 @@ struct Args {
             b.ronin.step("Listing your tabs"); b.sawPrivate = true; b.sawOutside = true
             guard let t = await Mac.tabs() else { return "Could not list tabs. It may need permission in System Settings, Privacy & Security, Automation, or this browser may not support it." }
             b.trust(t.components(separatedBy: "\n").compactMap { $0.components(separatedBy: "\t").last }); return t },
-        // MARK: the app in front
-        Tool("look_at_screen", "See the app in front of the user: a numbered list of its buttons, links and text boxes, with the text around them. Look before you act.", [need("picture", "true to also get a picture, for when the list is not enough", "boolean", optional: true)]) { a, b in await Screen.look(b, picture: a.yes("picture")) },
-        Tool("click", "Click something in the app in front, by its number in the last list. Answers with the new list.", [need("number", "The number in the list", "integer", optional: true), need("x", "Across, in the last picture. Only when it has no number", "number", optional: true), need("y", "Down, in the last picture", "number", optional: true), need("double", "Double click", "boolean", optional: true), need("right", "Right click", "boolean", optional: true), need("mouse", "true to use the real pointer when a normal click did nothing", "boolean", optional: true)]) { a, b in
-            await Screen.click(b, number: a.int("number"), x: Double(a.text("x")), y: Double(a.text("y")), double: a.yes("double"), right: a.yes("right"), mouse: a.yes("mouse")) },
-        Tool("type_text", "Type into a text box of the app in front. It never sends or submits.", [need("text", "What to type"), need("number", "The text box's number; leave out to type where the cursor is", "integer", optional: true), need("replace", "true to replace what is in the box", "boolean", optional: true)]) { a, b in
-            await Screen.type(b, a.body("text"), number: a.int("number"), replace: a.yes("replace")) },
-        Tool("press_key", "Press a key or shortcut in the app in front, such as return, escape, down or cmd+f.", [need("keys", "The key or shortcut")]) { a, b in await Screen.press(b, a.text("keys")) },
-        Tool("scroll", "Scroll the app in front.", [need("direction", "up, down, left or right"), need("amount", "1 to 20, normally 4; 1 is about five lines", "integer", optional: true), need("number", "Scroll over this numbered item instead of the middle", "integer", optional: true)]) { a, b in
-            await Screen.scroll(b, a.text("direction"), a.int("amount") ?? 4, number: a.int("number")) },
+        // MARK: any open app, also behind the user's own window
+        Tool("look_at_screen", "See a window of any open app, also when it is behind others, minimised or on another desktop: a numbered list of its buttons, links and text boxes, with the text around them. click, type_text, press_key and scroll then work in that window, while the user keeps their own app in front.", [need("app", "The app's name. Leave out only for the app the user is in now", optional: true), need("window", "Part of the window's title, when the app has more than one", optional: true), need("picture", "true to also get a picture and the words in it, for when the list is not enough", "boolean", optional: true)]) { a, b in
+            await Screen.look(b, app: a.text("app"), window: a.text("window"), picture: a.yes("picture")) },
+        Tool("click", "Click something in the window you last looked at, by its number in the last list. Answers with the new list.", [need("number", "The number in the list", "integer", optional: true), need("x", "Across, in the last picture. Only when it has no number", "number", optional: true), need("y", "Down, in the last picture", "number", optional: true), need("double", "Double click", "boolean", optional: true), need("right", "Right click", "boolean", optional: true), need("front", "true only when the normal way changed nothing: the window comes forward for a moment", "boolean", optional: true)]) { a, b in
+            await Screen.click(b, number: a.int("number"), x: Double(a.text("x")), y: Double(a.text("y")), double: a.yes("double"), right: a.yes("right"), front: a.yes("front")) },
+        Tool("type_text", "Type into a text box of the window you last looked at. It never sends or submits.", [need("text", "What to type"), need("number", "The text box's number; leave out to type where the cursor is", "integer", optional: true), need("replace", "true to replace what is in the box", "boolean", optional: true), need("front", "true only when the normal way changed nothing: the window comes forward for a moment", "boolean", optional: true)]) { a, b in
+            await Screen.type(b, a.body("text"), number: a.int("number"), replace: a.yes("replace"), front: a.yes("front")) },
+        Tool("press_key", "Press a key or shortcut in the app you last looked at, such as return, escape, down or cmd+f.", [need("keys", "The key or shortcut"), need("front", "true only when the normal way changed nothing: the window comes forward for a moment", "boolean", optional: true)]) { a, b in await Screen.press(b, a.text("keys"), front: a.yes("front")) },
+        Tool("scroll", "Scroll the window you last looked at.", [need("direction", "up, down, left or right"), need("amount", "1 to 20, normally 4; 1 is about five lines", "integer", optional: true), need("number", "Scroll the part this numbered item is in", "integer", optional: true), need("front", "true only when the normal way changed nothing: the window comes forward for a moment", "boolean", optional: true)]) { a, b in
+            await Screen.scroll(b, a.text("direction"), a.int("amount") ?? 4, number: a.int("number"), front: a.yes("front")) },
         // MARK: files
         Tool("find_files", "Find the user's files by name, or by words inside them. Newest first.", [need("words", "Part of the name or content")]) { a, b in
             b.ronin.step("Finding files: \(a.text("words"))"); let h = await Mac.findFiles(a.text("words")); b.sawPrivate = true; b.ronin.found(h)
@@ -169,7 +171,7 @@ struct Args {
             await T3.hand(a.body("task"), project: a.text("project"), b) },
         // MARK: research
         Tool("start_research", "Begin deep research on a question. Returns the steps to follow.", [need("question", "What to find out")]) { a, b in
-            b.limit = 45; b.deep = true; b.ronin.step("Researching: \(a.text("question"))")
+            b.deep = true; b.ronin.step("Researching: \(a.text("question"))")
             return """
             Research this properly before answering: \(a.text("question"))
             1. Say nothing yet. Call gather with 3 to 5 different searches that together cover the question. Aim for original sources, not only news and blogs.
@@ -194,6 +196,7 @@ struct Args {
         if Task.isCancelled { return "Stopped by the user." }
         b.acted = true
         let missing = t.needs.filter { !$0.optional && a.text($0.name).isEmpty }.map(\.name)
-        return missing.isEmpty ? await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
+        let t0 = Date(), r = missing.isEmpty ? await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
+        Trail.tool(name, a, r, Date().timeIntervalSince(t0)); return r
     }
 }

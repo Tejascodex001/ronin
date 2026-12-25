@@ -132,3 +132,32 @@ func memoryMB(_ pid: Int32 = getpid()) -> Int {
     var r = rusage_info_v4(); let ok = withUnsafeMutablePointer(to: &r) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) } }
     return ok == 0 ? Int(r.ri_phys_footprint / 1_000_000) : -1
 }
+
+/// Places for results that arrive from several threads.
+final class Slots: @unchecked Sendable {
+    private let lock = NSLock(); private var a: [String]
+    init(_ n: Int) { a = Array(repeating: "", count: n) }
+    func set(_ i: Int, _ s: String) { lock.withLock { a[i] = s } }
+    var all: [String] { lock.withLock { a } }
+}
+
+/// What he was asked and what he tried, kept on this Mac only, so a job that went wrong can be looked into. Never what was typed or what a window showed.
+enum Trail {
+    static let file = Config.dir.appending(path: "activity.log"); nonisolated(unsafe) static var off = false
+    private static let q = DispatchQueue(label: "ronin.trail"), plain: Set<String> = ["app", "window", "number", "x", "y", "double", "right", "front", "keys", "direction", "amount", "name", "path", "from", "query", "searches", "command", "percent", "change", "action", "project", "question", "picture", "show", "replace", "url"]
+    static func add(_ s: String) {
+        let now = Date(); if off { return }
+        q.async {
+            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"; let l = Data("\(f.string(from: now)) \(s.replacingOccurrences(of: "\n", with: " ").replacing(regex: "((?:pass(?:word|wd)?|token|secret|key)\\S*\\s*[=:]\\s*)\\S+", with: "$1…").prefix(400))\n".utf8), m = FileManager.default
+            if !m.fileExists(atPath: file.path) { try? m.createDirectory(at: Config.dir, withIntermediateDirectories: true); m.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
+            if let n = (try? m.attributesOfItem(atPath: file.path))?[.size] as? Int, n > 1_000_000, let d = try? Data(contentsOf: file) { try? Data(d.suffix(400_000)).write(to: file); try? m.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+            if let h = try? FileHandle(forWritingTo: file) { _ = try? h.seekToEnd(); try? h.write(contentsOf: l); try? h.close() }
+        }
+    }
+    static func tool(_ name: String, _ a: Args, _ result: String, _ took: Double) {
+        let args = a.raw.filter { plain.contains($0.key) }.sorted { $0.key < $1.key }.map { "\($0.key)=\("\($0.value)".prefix(160))" }.joined(separator: " ")
+        // Only the first line: that says what happened. The rest is what a window, page or file holds.
+        let quiet = ["read_page", "browser_page", "browser_tabs", "read_file", "read_clipboard", "calendar_events", "run_command", "find_files", "list_folder", "web_search", "gather"].contains(name)
+        let first = result.components(separatedBy: "\n")[0].components(separatedBy: "now reads:")[0]; add("  \(name) \(args) -> \(quiet && first.count > 60 ? "\(result.count) characters" : String(first.prefix(160))) (\(String(format: "%.1f", took))s)")
+    }
+}

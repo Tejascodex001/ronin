@@ -55,7 +55,7 @@ import SwiftUI
     /// Results to show, unless the answer they belong to was cut off.
     func found(_ h: [Hit]) { if !Task.isCancelled { hits = h } }
     var userTalking: Bool { live && !heard.isEmpty }
-    func show(_ v: Bool) { hide?.cancel(); if open != v { open = v; onOpen?(v) } }
+    func show(_ v: Bool) { hide?.cancel(); if v, !headless { brain.wake(cfg) }; if open != v { open = v; onOpen?(v) } }
     private func settle() {
         guard job == nil, ask == nil, choice == nil, !hearing, !voice.busy else { return }
         if live { return set(.listening) }
@@ -142,7 +142,7 @@ import SwiftUI
     func finished() async { while job != nil || voice.busy { try? await Task.sleep(for: .milliseconds(50)) } }
     /// Does the whole job; also used by the headless test mode.
     func work(_ text: String) async {
-        if let done = await quick(text) { tell(done); return }
+        if let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); tell(done); return }
         guard hasBrain else {
             tell("Both my brains are switched off in Settings. I can still open apps and sites, search the web, find files, set reminders, take notes, and control sound."); return
         }
@@ -173,7 +173,7 @@ import SwiftUI
     func step(_ s: String, quiet: Bool = false) { if Task.isCancelled { return }; if !quiet { steps.append(s) }; log.append(s); set(.working); if headless { print(quiet ? "  silent:" : "  step:", s) } }
     /// `serious` is for what can't easily be undone. Whether he asks at all is set in Settings, for each brain.
     func confirm(_ title: String, _ detail: String, serious: Bool = false, always: Bool = false) async -> Bool {
-        let level = brain.who == "DeepSeek" ? cfg.askDeep : cfg.askClaude
+        let level = brain.who.hasPrefix("DeepSeek") ? cfg.askDeep : cfg.askClaude
         if !always, level == "never" || (level == "serious" && !serious) { if headless { print("  no need to ask:", title) }; return !Task.isCancelled }
         if headless { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree ? "-> yes" : "-> refused in test mode"); return agree }
         if Task.isCancelled { return false }
@@ -225,16 +225,17 @@ import SwiftUI
 
     // MARK: quick commands: instant, and they work with no brain at all
     private func quick(_ raw: String) async -> String? {
-        let t = raw.replacing(regex: "^(hey |ok |okay )?ronin[,. ]+", with: "").replacing(regex: "^(please|can you|could you|will you) ", with: "").replacing(regex: "[.!?]+$| please[.!?]*$", with: "").trimmed
+        let t = raw.trimmed.replacing(regex: "^(?:(?:hey|hi|ok|okay|so|um|uh|well|now|alright|all right|ronin|just|please|can you|could you|will you|would you|i want you to|go ahead and)[,.]* +)+", with: "").replacing(regex: "[.!?]+$", with: "").replacing(regex: "(?:,? (?:please|for me|right now|now))+$", with: "").trimmed
         // "open Hum and set the volume to 30": every part must be a quick command, otherwise the brain takes all of it.
         let parts = t.replacing(regex: ",? (?:and then|then|and) ", with: "\u{1}").split(separator: "\u{1}").map(String.init)
         guard parts.count > 1, parts.count < 5, parts.allSatisfy({ simple($0) }) else { return await one(t) }
         var said: [String] = []; for p in parts { if let r = await one(p) { said.append(r) } }
         return said.joined(separator: " ")
     }
+    private func browser(_ s: String) -> Bool { s.groups("^(?:the |my |a )?(?:web |internet |default )?browser$") != nil }
     private func simple(_ t: String) -> Bool {
         if !hasBrain, t.groups("^(?:search|google|look up)\\b .+$") != nil { return true }
-        if let g = t.groups("^(?:open|launch|start) (.+)$") { return Mac.app(g[1]) != nil || Mac.site(g[1]) != nil }
+        if let g = t.groups("^(?:open|launch|start) (.+)$") { return browser(g[1]) || Mac.app(g[1]) != nil || Mac.site(g[1]) != nil }
         if t.groups(Ronin.levels) != nil { return true }
         return t.groups("^(?:(?:set |turn |put )?(?:the )?(?:volume|sound)\\b.*\\d+|(?:turn |the |volume )*(?:volume )?(?:up|down)|mute|unmute|play|pause|next(?: song| track)?|previous(?: song| track)?)$") != nil
     }
@@ -265,6 +266,7 @@ import SwiftUI
         if let g = t.groups("^(?:open|show me|show) (?:me )?(?:a |the )?(?:(?:web|google|internet) )?search(?: results)? (?:for|on|about) (.+)$") { step("Opening a search"); return Mac.openURL(Web.resultsPage(g[1])) }
         if let g = t.groups("^(?:open|launch|start) (.+)$") {
             let named = g[1].groups(" app$") != nil
+            if browser(g[1]), let id = Mac.browser(), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { let n = u.deletingPathExtension().lastPathComponent; step("Opening \(n)"); return await Mac.openApp(n) }
             if let a = Mac.app(g[1]) { step("Opening \(a.name)"); return await Mac.openApp(a.name) }
             if !named, let u = Mac.site(g[1]) { step("Opening \(u.host() ?? "")"); return Mac.openURL(u) }
             if hasBrain { return nil }

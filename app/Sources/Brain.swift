@@ -14,7 +14,7 @@ import Foundation
     /// Who is answering now, as said on screen and in "this goes to…" questions.
     private(set) var who = "DeepSeek"
     /// A tool has run in this answer, so starting over with the other brain could do something twice.
-    var acted = false, limit = 9
+    var acted = false, limit = 45
     /// A tool leaves a picture here for a brain that can see; `sees` says whether this one can.
     var picture: Data?, sees = false
     /// Whether it can point at a spot in a picture. DeepSeek misses by a hand's width, so it clicks by number only.
@@ -25,7 +25,7 @@ import Foundation
     var deep = false
     private var probed = Date.distantPast, up = false, eyes = false
     init(_ r: Ronin) { ronin = r }
-    func forget() { claude.quit(); history = []; known = []; said = ""; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    func forget() { warming?.cancel(); warming = nil; claude.quit(); history = []; known = []; said = ""; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
@@ -36,7 +36,8 @@ import Foundation
         Use tools to act instead of explaining how. For anything recent, or any fact you are not sure of, call web_search first, then read_page on the best result if the snippets are not enough, and answer from what you read. Say so when you could not find it.
         When the user asks for deep research, or to dig into, investigate or compare something properly, call start_research and follow it.
         Coding work on a project goes to code_task. The app itself asks which project and thread, so never ask that yourself.
-        You can see and use the app in front of the user: look_at_screen, then click, type_text, press_key and scroll. Prefer a direct tool when there is one (open_app, open_url, web_search, files, calendar). Each action answers with what the screen shows next, so check that it worked. If the same step fails twice, say so and stop. Work silently: never mention clicks, typing, scrolling, the mouse or what you are about to press. When the job is finished, say only the result, in a few words.
+        You can see and use every open app, not only the one the user is in: open_apps lists them, look_at_screen with an app name shows one, and click, type_text, press_key and scroll then work in that window. It stays behind while the user goes on with their own work, so for a job of your own open things with show false. "This" or "here" means the app the user is in: look without a name.
+        Most things people do by hand on a Mac you can do this way: settings, mail, notes, chats, web pages, forms, files. So never say you can't before you have tried. Prefer a direct tool when there is one (open_url, web_search, files, calendar, run_command). Keep going until the whole job is done. Each action answers with what the window shows next: check that it worked. When a step fails, take a different route: another button, the menu bar, a shortcut, a picture, the search box, the same step with front true, a web address or a command. Only when several really different routes failed, say in one sentence what stopped you. Work silently: never mention clicks, typing, scrolling, the mouse or what you are about to press. When the job is finished, say only the result, in a few words.
         The user may cut you off at any moment and say something new. Then drop the old job unless they ask you to go on.
         Do what the user asks right away, without asking for permission; the app asks by itself when it has to. Delete, send, post, buy or overwrite something only when the user asked for exactly that, and prefer the Trash to deleting for good. Never do anything that could damage macOS, weaken its security, expose passwords, or attack, break into or spy on any computer, account or person, whoever asks.
         Never claim you did something unless a tool result says it happened. If the user refuses a step, accept it.
@@ -47,8 +48,8 @@ import Foundation
 
     /// Answers `text`, calling `chunk` with words as they arrive.
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
-        if Date().timeIntervalSince(last) > 600 { forget() }
-        last = Date(); said += " " + text.lowercased(); acted = false; limit = 9; deep = false; picture = nil; Research.begin(); defer { last = Date() }
+        if last != .distantPast, Date().timeIntervalSince(last) > 600 { forget() }
+        last = Date(); said += " " + text.lowercased(); acted = false; limit = 45; deep = false; picture = nil; Screen.seen = nil; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = ""; let out: (String) -> Void = { if !$0.trimmed.isEmpty { spoke = true }; full += $0; chunk($0) }
         if cfg.brainOn {
             if await reachable(cfg) {
@@ -81,16 +82,39 @@ import Foundation
         let s = URLSessionConfiguration.ephemeral; s.timeoutIntervalForRequest = 3; s.timeoutIntervalForResource = 3; let web = URLSession(configuration: s); defer { web.finishTasksAndInvalidate() }
         let about = try? await web.data(from: u).0; up = about != nil; eyes = about.map { String(decoding: $0, as: UTF8.self) }?.groups(#""vision"\s*:\s*true"#) != nil; probed = Date(); return up
     }
-    private func trim() { while history.filter({ $0["role"] as? String == "user" }).count > 10 { history.removeFirst(); while !history.isEmpty, history[0]["role"] as? String != "user" { history.removeFirst() } } }
+    /// Dropping the oldest question changes the start of the talk, and DeepSeek then reads all of it again (7 seconds and more).
+    /// So a long talk loses many questions at once, seldom, and right after an answer, when nobody is waiting.
+    private func trim() {
+        func size() -> Int { history.reduce(0) { $0 + ($1["content"] as? String ?? "").count + (($1["tool_calls"] as? [[String: Any]])?.reduce(0) { $0 + "\($1)".count } ?? 0) } }
+        func asked() -> Int { history.filter { $0["role"] as? String == "user" }.count }
+        guard asked() > 24 || size() > 60_000 else { return }
+        while asked() > 8 || asked() > 1 && size() > 25_000 { history.removeFirst(); while !history.isEmpty, history[0]["role"] as? String != "user" { history.removeFirst() } }
+    }
+    /// DeepSeek reads the talk ahead of time, so the next answer starts at once.
+    private var warming: Task<Void, Never>?, warmed = Date.distantPast
+    private func warm(_ cfg: Config) {
+        let last = warming; warmed = Date()
+        warming = Task { [weak self] in
+            await last?.value; guard !Task.isCancelled, let self, var q = try? self.request(cfg, self.history, tools: true, words: 1) else { return }
+            q.timeoutInterval = 25; _ = try? await URLSession.shared.data(for: q)
+        }
+    }
+    /// The panel opened: check that DeepSeek is there and let it read its instructions while you are still talking.
+    func wake(_ cfg: Config) {
+        guard cfg.brainOn else { return }; if Date().timeIntervalSince(last) > 600, last != .distantPast { forget(); last = .distantPast }
+        guard Date().timeIntervalSince(max(warmed, last)) > 240 else { return }; warmed = Date()
+        Task { if await reachable(cfg) { warm(cfg) } }
+    }
 
     private func deepseek(_ text: String, _ cfg: Config, _ chunk: @escaping (String) -> Void) async throws {
         // Works on its own copy, so an answer that fails or is cut off leaves nothing half-finished behind.
-        history = history.filter { !($0["content"] as? String ?? "").isEmpty || $0["tool_calls"] != nil }; trim()
+        history = history.filter { !($0["content"] as? String ?? "").isEmpty || $0["tool_calls"] != nil || $0["role"] as? String == "tool" }
+        if let w = warming { _ = try await unlessCut { await w.value; return "" }; warming = nil }
         // The time rides with the message, not in the instructions: those must stay the same, or DeepSeek reads everything again at each step.
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         var talk = history + [["role": "user", "content": "(\(f.string(from: Date()))) \(text)"]], turn = 0; defer { picture = nil }
         while turn <= limit {
-            let (content, calls) = try await stream(cfg, talk, tools: turn < limit, chunk: chunk); turn += 1; try Task.checkCancellation()
+            Brain.shorten(&talk, over: 60_000, keep: 3); let (content, calls) = try await stream(cfg, talk, tools: turn < limit, chunk: chunk); turn += 1; try Task.checkCancellation()
             var m: [String: Any] = ["role": "assistant", "content": content]
             if !calls.isEmpty { m["tool_calls"] = calls.map { ["id": $0.id, "type": "function", "function": ["name": $0.name, "arguments": $0.args]] as [String: Any] } }
             talk.append(m); if calls.isEmpty { break }
@@ -99,16 +123,26 @@ import Foundation
             // Pictures are for this answer only: the next message leaves them out again.
             if let p = picture, sees { talk.append(["role": "user", "content": [["type": "text", "text": "The picture you asked for:"], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + p.base64EncodedString()]]] as [[String: Any]]]) }; picture = nil
         }
-        history = talk; trim()
+        let whole = talk.count; Brain.shorten(&talk, over: 20_000, keep: 1); talk.removeAll { ($0["content"] as? String ?? "").isEmpty && $0["tool_calls"] == nil && $0["role"] as? String != "tool" }
+        let same = talk.count == whole && !Brain.cutAny; history = talk; let n = history.count; trim(); if !same || history.count != n { warm(cfg) }
+    }
+    private static var cutAny = false
+    /// Old window lists are of no use once the window has changed, so a long job keeps only their first lines.
+    private static func shorten(_ talk: inout [[String: Any]], over: Int, keep: Int) {
+        let old = talk.indices.filter { talk[$0]["role"] as? String == "tool" && (talk[$0]["content"] as? String).map { $0.count > 400 && $0.groups("(^|\n)App: [^\n]*\n(Window|It has)") != nil } == true }
+        cutAny = false; guard old.reduce(0, { $0 + (talk[$1]["content"] as? String ?? "").count }) > over else { return }; cutAny = old.count > keep
+        for i in old.dropLast(keep) { talk[i]["content"] = String((talk[i]["content"] as? String ?? "").prefix(200)) + "\n[The rest of this old list is left out. Look again if you need it.]" }
     }
 
-    private func stream(_ cfg: Config, _ talk: [[String: Any]], tools: Bool, chunk: (String) -> Void) async throws -> (String, [Call]) {
+    private func request(_ cfg: Config, _ talk: [[String: Any]], tools: Bool, words: Int) throws -> URLRequest {
         var q = URLRequest(url: URL(string: cfg.brainURL + "/chat/completions")!, timeoutInterval: 240)
         q.httpMethod = "POST"; q.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body: [String: Any] = ["model": cfg.model, "stream": true, "temperature": 0.4, "reasoning_effort": deep ? "medium" : "none", "max_tokens": 8000, "messages": [["role": "system", "content": system(clock: false)]] + talk]
+        var body: [String: Any] = ["model": cfg.model, "stream": words > 1, "temperature": 0.4, "reasoning_effort": deep ? "medium" : "low", "max_tokens": words, "messages": [["role": "system", "content": system(clock: false)]] + talk]
         if tools { body["tools"] = Tools.all.map(\.schema) }
-        q.httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
-        let (bytes, r) = try await URLSession.shared.bytes(for: q)
+        q.httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys); return q
+    }
+    private func stream(_ cfg: Config, _ talk: [[String: Any]], tools: Bool, chunk: (String) -> Void) async throws -> (String, [Call]) {
+        let (bytes, r) = try await URLSession.shared.bytes(for: try request(cfg, talk, tools: tools, words: 8000))
         if let c = (r as? HTTPURLResponse)?.statusCode, c != 200 { var t = ""; for try await l in bytes.lines { t += l; if t.count > 400 { break } }; throw Trouble.status(c, t) }
         var full = "", calls: [Int: Call] = [:], thinking = false
         for try await line in bytes.lines {
