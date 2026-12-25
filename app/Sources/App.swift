@@ -21,8 +21,8 @@ import SwiftUI
     func value(_ f: String) -> String? { args.firstIndex(of: f).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        ronin = Ronin(resources: res)
-        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live"].contains($0) }) { Task { await headless() }; return }
+        ronin = Ronin(resources: res); Ring.on = ronin.cfg.showRing
+        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages"].contains($0) }) { Task { await headless() }; return }
         if !args.contains("--demo"), NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").count > 1 { NSApp.terminate(nil); return }
         ronin.voice.silent = args.contains("--quiet")
         menus()
@@ -33,6 +33,7 @@ import SwiftUI
         var c = Card(r: ronin); c.onSize = { [weak self] h in self?.tall = h; self?.placeCard() }
         let host = NSHostingView(rootView: c); host.sizingOptions = []; card.contentView = host; card.onEscape = { [weak self] in self?.escape() }
         ronin.onOpen = { [weak self] v in guard let self else { return }; if v { self.icon.orderFrontRegardless(); self.placeCard(); self.card.orderFrontRegardless() } else { self.card.orderOut(nil) } }
+        ronin.onPlace = { [weak self] in self?.place() }; ronin.onLog = { [weak self] in self?.trail() }
         ronin.onHide = { [weak self] in self?.ronin.close(); self?.icon.orderOut(nil) }
         // While he clicks or types, his own panels let the mouse through and give the keyboard back.
         Screen.aside = { [weak self] on in guard let self else { return }; self.icon.ignoresMouseEvents = on; self.card.ignoresMouseEvents = on; if on, self.card.isKeyWindow { self.card.orderOut(nil); self.card.orderFrontRegardless() } }
@@ -97,7 +98,7 @@ import SwiftUI
         func add(_ t: String, _ a: Selector, on: Bool = false, tag: Int = 0, to: NSMenu? = nil) { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; i.state = on ? .on : .off; i.tag = tag; (to ?? m).addItem(i) }
         m.addItem(withTitle: "⌃⌥Space: tap to open or stop, hold to talk", action: nil, keyEquivalent: ""); m.addItem(.separator())
         add("Stop", #selector(halt)); add("Type to Ronin…", #selector(type)); add(ronin.live ? "Turn microphone off" : "Turn microphone on", #selector(toggleMic)); add(icon.isVisible ? "Hide Ronin" : "Show Ronin", #selector(toggleShow)); m.addItem(.separator())
-        add("Settings…", #selector(openSettings)); add("Use DeepSeek on the DGX", #selector(toggleBrain), on: ronin.cfg.brainOn); add("Claude as backup", #selector(toggleClaude), on: ronin.cfg.claudeBackup); add("Speak out loud", #selector(toggleVoice), on: ronin.cfg.speak)
+        add("Settings…", #selector(openSettings)); add("Use DeepSeek on the DGX", #selector(toggleBrain), on: ronin.cfg.brainOn); add("Claude as backup", #selector(toggleClaude), on: ronin.cfg.claudeBackup); add("Speak out loud", #selector(toggleVoice), on: ronin.cfg.speak); add("Show the steps", #selector(toggleSteps), on: ronin.cfg.showSteps)
         let v = NSMenu(); for (t, s) in [("A: deepest", 6), ("B: deep", 9), ("C: higher, faster", 7)] { add(t, #selector(pickVoice(_:)), on: ronin.cfg.voice == s, tag: s, to: v) }; v.addItem(.separator()); add("Metallic edge", #selector(toggleMetal), on: ronin.cfg.metallic, to: v)
         let vi = NSMenuItem(title: "Voice", action: nil, keyEquivalent: ""); vi.submenu = v; m.addItem(vi); m.addItem(.separator())
         add("Open settings folder", #selector(folder)); add("Show what he did", #selector(trail)); m.addItem(withTitle: "Quit Ronin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -105,13 +106,14 @@ import SwiftUI
     @objc func trail() { if FileManager.default.fileExists(atPath: Trail.file.path) { NSWorkspace.shared.open([Trail.file], withApplicationAt: URL(filePath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration()) } }
     @objc func toggleClaude() { ronin.cfg.claudeBackup.toggle() }
     @objc func openSettings() {
-        if settings == nil { let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 760), styleMask: [.titled, .closable], backing: .buffered, defer: false); w.title = "Ronin Settings"; w.isReleasedWhenClosed = false; w.center(); settings = w }
+        if settings == nil { let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 500), styleMask: [.titled, .closable], backing: .buffered, defer: false); w.title = "Ronin Settings"; w.isReleasedWhenClosed = false; w.center(); settings = w }
         settings?.contentView = NSHostingView(rootView: SettingsView(r: ronin)); NSApp.activate(); settings?.makeKeyAndOrderFront(nil)
     }
     @objc func halt() { ronin.stop() }
     @objc func toggleShow() { if icon.isVisible { ronin.close(); icon.orderOut(nil) } else { icon.orderFrontRegardless() } }
     @objc func toggleMic() { ronin.live ? ronin.endLive() : ronin.beginLive() }
     @objc func toggleBrain() { ronin.cfg.brainOn.toggle() }
+    @objc func toggleSteps() { ronin.cfg.showSteps.toggle() }
     @objc func toggleVoice() { ronin.cfg.speak.toggle(); if !ronin.cfg.speak { ronin.voice.stop() } }
     @objc func toggleMetal() { ronin.cfg.metallic.toggle(); ronin.voice.say("This is how I sound now.", ronin.cfg) }
     @objc func pickVoice(_ i: NSMenuItem) { ronin.cfg.voice = i.tag; ronin.voice.say("This is how I sound now.", ronin.cfg) }
@@ -132,6 +134,13 @@ import SwiftUI
             for _ in 0..<2 { _ = ronin.voice.render("The voice model is loaded, and I am speaking one full sentence.", ronin.cfg, to: u); print("voice loaded", memoryMB(), "+ helper", ronin.voice.hostMB); ronin.voice.dropNow(); print("voice dropped", memoryMB(), "+ helper", ronin.voice.hostMB) }
         }
         ronin.agree = args.contains("--yes")
+        // Pictures of the settings pages and the panel, drawn without showing a window.
+        if let d = value("--pages") {
+            func draw<V: View>(_ v: V, _ w: CGFloat, _ h: CGFloat, _ n: String) async { let x = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled], backing: .buffered, defer: false), c = NSHostingView(rootView: v); x.appearance = NSAppearance(named: args.contains("--light") ? .aqua : .darkAqua); x.isReleasedWhenClosed = false; x.contentView = c; c.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(400)); if let p = c.bitmapImageRepForCachingDisplay(in: c.bounds) { c.cacheDisplay(in: c.bounds, to: p); try? p.representation(using: .png, properties: [:])?.write(to: URL(filePath: "\(d)/\(n).png")) } }
+            for p in SettingsView.Page.allCases { await draw(SettingsView(r: ronin, page: p).background(Color(nsColor: .windowBackgroundColor)), 680, 500, "settings-\(p.rawValue.lowercased())") }
+            ronin.you = "Tidy my Downloads folder"; ronin.steps = ["Listing Downloads", "Running a command"]; ronin.reply = "Done: 42 files in four folders."
+            for on in [true, false] { ronin.cfg.showSteps = on; await draw(Card(r: ronin), 330, 170, on ? "panel-steps" : "panel-plain") }
+        }
         for (i, x) in args.enumerated() where x == "--guard" && i + 1 < args.count { print({ switch Guard.verdict($0) { case .run: "RUNS "; case .ask: "ASKS "; case .block: "BLOCK" } }(args[i + 1]), args[i + 1]) }
         if args.contains("--tools"), let d = try? JSONSerialization.data(withJSONObject: Tools.all.map(\.schema), options: [.prettyPrinted, .sortedKeys]) { print(String(decoding: d, as: UTF8.self)) }
         for (i, x) in args.enumerated() where x == "--tool" && i + 2 < args.count { print("\(args[i + 1]) ->", (await Tools.call(args[i + 1], args[i + 2], ronin.brain)).prefix(Int(value("--cut") ?? "") ?? 400)) }

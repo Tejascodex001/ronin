@@ -17,6 +17,8 @@ struct Config: Codable {
     var voice = 6            // Supertonic speaker: 6 = A, 9 = B, 7 = C
     var pitch = 0.96
     var metallic = true
+    var showSteps = true     // the small "Running a command" lines in the panel
+    var showRing = true      // the blue ring where he clicks
 
     static let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Ronin")
     static let file = dir.appending(path: "config.json")
@@ -40,6 +42,8 @@ struct Config: Codable {
         askDeep = try c.decodeIfPresent(String.self, forKey: .askDeep) ?? z.askDeep
         askClaude = try c.decodeIfPresent(String.self, forKey: .askClaude) ?? z.askClaude
         spot = try c.decodeIfPresent([Double].self, forKey: .spot)
+        showSteps = try c.decodeIfPresent(Bool.self, forKey: .showSteps) ?? z.showSteps
+        showRing = try c.decodeIfPresent(Bool.self, forKey: .showRing) ?? z.showRing
     }
     static func load() -> Config { (try? JSONDecoder().decode(Config.self, from: Data(contentsOf: file))) ?? Config() }
     func save() {

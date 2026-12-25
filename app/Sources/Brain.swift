@@ -155,10 +155,7 @@ import Foundation
                 }
                 if hold, !long, !content.trimmed.isEmpty {
                     checks += 1; upTo = did.count; ronin.step("Checking that it's all done", quiet: true)
-                    if Check.way == "fresh" {
-                        guard let l = try await second(cfg, Check.paper(text, earlier(), did, content), did), !l.isEmpty else { chunk(content); break }
-                        if ronin.headless { print("  open:", l.joined(separator: " | ").prefix(600)) }; now.append(["role": "user", "content": Check.report(l)])
-                    } else { held = content; now.append(["role": "user", "content": Check.look(text, did)]) }
+                    held = content; now.append(["role": "user", "content": Check.look(text, did)])
                     continue
                 }
                 guard long || content.trimmed.isEmpty, !last, nudges < 3 else { if hold || !held.isEmpty { chunk(content.trimmed.isEmpty ? held : content) }; break }; nudges += 1
@@ -215,17 +212,6 @@ import Foundation
         let old = talk.indices.filter { talk[$0]["role"] as? String == "tool" && (talk[$0]["content"] as? String).map { $0.count > 400 && $0.groups("(^|\n)App: [^\n]*\n(Window|It has)") != nil } == true }
         cutAny = false; guard old.reduce(0, { $0 + (talk[$1]["content"] as? String ?? "").count }) > over else { return }; cutAny = old.count > keep
         for i in old.dropLast(keep) { talk[i]["content"] = String((talk[i]["content"] as? String ?? "").prefix(200)) + "\n[The rest of this old list is left out. Look again if you need it.]" }
-    }
-
-    /// The last few things said before this question, for a reader who has not seen the talk.
-    private func earlier() -> String { history.compactMap { m -> String? in guard let r = m["role"] as? String, r != "tool", let c = m["content"] as? String, !c.trimmed.isEmpty else { return nil }; return (r == "user" ? "User: " : "Assistant: ") + c.prefix(400) }.suffix(4).joined(separator: "\n") }
-    /// Somebody who did not do the work reads what was asked and what came of it. Nil when there was no clear answer.
-    private func second(_ cfg: Config, _ paper: String, _ did: [Check.Did]) async throws -> [String]? {
-        var q = URLRequest(url: URL(string: cfg.brainURL + "/chat/completions")!, timeoutInterval: 60); q.httpMethod = "POST"; q.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        q.httpBody = try JSONSerialization.data(withJSONObject: ["model": cfg.model, "temperature": 0.1, "reasoning_effort": "low", "max_tokens": 3000, "messages": [["role": "system", "content": Check.reader], ["role": "user", "content": paper]]] as [String: Any], options: .sortedKeys)
-        let t0 = Date(), d = try? await URLSession.shared.data(for: q).0; try Task.checkCancellation(); if ronin.headless { print(String(format: "  second look: %.1f s", Date().timeIntervalSince(t0))) }
-        guard let d, let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let m = (j["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any], let c = m["content"] as? String else { return nil }
-        return Check.verdict(c.components(separatedBy: "</think>").last ?? c, did)
     }
 
     private func request(_ cfg: Config, _ talk: [[String: Any]], tools: Bool, words: Int) throws -> URLRequest {

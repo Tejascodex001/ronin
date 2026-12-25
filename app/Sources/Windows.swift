@@ -54,9 +54,10 @@ struct Icon: View {
 
 /// A short-lived ring where he clicked, so you can follow what he does.
 @MainActor final class Ring {
-    static let shared = Ring(); private var w: NSPanel?, gone: Task<Void, Never>?
+    static let shared = Ring(); static var on = true; private var w: NSPanel?, gone: Task<Void, Never>?
     func hide() { gone?.cancel(); w?.orderOut(nil) }
-    func show(_ p: CGPoint, hold: Bool = false) {   // p counts from the top left of the main screen
+    func show(_ p: CGPoint, hold: Bool = false) {   // `hold` belongs to a question, so that one always shows. p counts from the top left of the main screen
+        guard hold || Ring.on else { return }
         let n = w ?? { let n = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 46, height: 46), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             n.isOpaque = false; n.backgroundColor = .clear; n.hasShadow = false; n.level = .statusBar; n.ignoresMouseEvents = true; n.hidesOnDeactivate = false; n.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             n.contentView = NSHostingView(rootView: Circle().strokeBorder(Color(red: 0.45, green: 0.72, blue: 1), lineWidth: 3).padding(3)); return n }()
@@ -114,7 +115,7 @@ struct Card: View {
                     Button { r.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.5)).frame(width: 22, height: 22).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Close") }
                 if !r.heard.isEmpty { Text(r.heard).font(.system(size: 14, weight: .medium)).foregroundStyle(Ronin.Mood.listening.color).lineLimit(5).truncationMode(.head).fixedSize(horizontal: false, vertical: true) }
                 if !r.you.isEmpty { Text(r.you).font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).lineLimit(4).fixedSize(horizontal: false, vertical: true) }
-                ForEach(Array(r.steps.suffix(4).enumerated()), id: \.offset) { _, s in Label(s, systemImage: "chevron.right").font(.system(size: 11, design: .monospaced)).foregroundStyle(tint.opacity(0.9)).lineLimit(1) }
+                if r.cfg.showSteps { ForEach(Array(r.steps.suffix(4).enumerated()), id: \.offset) { _, s in Label(s, systemImage: "chevron.right").font(.system(size: 11, design: .monospaced)).foregroundStyle(tint.opacity(0.9)).lineLimit(1) } }
                 if !r.reply.isEmpty { ScrollView { Text(r.reply).font(.system(size: 15, weight: .medium)).foregroundStyle(.white).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 170).fixedSize(horizontal: false, vertical: true) }
                 if !r.hits.isEmpty, r.choice == nil { VStack(alignment: .leading, spacing: 2) { ForEach(r.hits.prefix(5)) { h in
                     Button { r.pick(h) } label: { VStack(alignment: .leading, spacing: 1) { Text(h.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
