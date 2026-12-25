@@ -149,6 +149,8 @@ import SwiftUI
         if let u = value("--voice-url") { ronin.cfg.voiceFrom = "server"; ronin.cfg.voiceURL = u; ronin.cfg.voiceName = value("--voice") ?? ""; let k = ProcessInfo.processInfo.environment["RONIN_TEST_KEY"]; if let k, let b = Speech.base(u) { print("key kept:", VoiceKey.set(k, b) ?? "true", VoiceKey.get(b) == k) }; defer { if k != nil, let b = Speech.base(u) { VoiceKey.set("", b); print("key gone:", VoiceKey.get(b) == nil) } }; print("address", Speech.base(u)?.absoluteString ?? "not valid"); do { print("voices", try await Speech.voices(ronin.cfg).prefix(5)) } catch { print("voices:", error.localizedDescription) } }
         if args.contains("--mac-voice") { ronin.cfg.voiceFrom = "mac" }
         if let o = value("--pointer") { await Hand.shared.test(o) }
+        // Where the pointer sets out from, as the icon does in the real app: "--home 1440,900".
+        if let h = value("--home")?.split(separator: ",").compactMap({ Double($0) }), h.count == 2 { Hand.home = { CGPoint(x: h[0], y: h[1]) } }
         if let t = value("--say"), let o = value("--out") { let v = ronin.voice, c = ronin.cfg, took = await Task.detached(operation: { v.render(t, c, to: URL(filePath: o)) }).value; print("made in", took ?? -1, ronin.voice.trouble) }
         if let f = value("--hear") { do { let h = try await ronin.ear.hear(file: URL(filePath: f), hints: ["Ronin"] + Words.hints + Mac.apps().map(\.name)); print("heard:", h); if Words.fix(h) != h { print("fixed:", Words.fix(h)) } } catch { print("hearing failed:", error) } }
         if let a = value("--borrow")?.components(separatedBy: "|"), a.count == 2 { print(Words.borrow(a[0], into: a[1], Words.hints)) }

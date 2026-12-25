@@ -38,6 +38,8 @@ import SwiftUI
     }
     /// The ripple, at the moment he really taps.
     func tap() { guard at != nil, w?.isVisible == true else { return }; taps += 1; rest() }
+    /// Goes along with something he drags.
+    func follow(_ p: CGPoint) { guard at != nil, let w, w.isVisible else { return }; put(w, p); at = p; rest() }
     /// It stays a little for the next step, then goes back to him.
     private func rest() { gone?.cancel(); gone = Task { try? await Task.sleep(for: .seconds(3)); if !Task.isCancelled { hide() } } }
     func hide() { gone?.cancel(); at = nil; w?.orderOut(nil) }
@@ -58,7 +60,7 @@ import SwiftUI
     private func put(_ n: NSPanel, _ p: CGPoint) { n.setFrameOrigin(NSPoint(x: p.x - Hand.size.width / 2, y: (NSScreen.screens.first?.frame.height ?? 0) - p.y - Hand.size.height / 2)) }
     private func panel() -> NSPanel {
         let n = NSPanel(contentRect: NSRect(origin: .zero, size: Hand.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        n.isOpaque = false; n.backgroundColor = .clear; n.hasShadow = false; n.level = .statusBar; n.ignoresMouseEvents = true; n.hidesOnDeactivate = false; n.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        n.isOpaque = false; n.backgroundColor = .clear; n.hasShadow = false; n.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1) /* above an opened list, or the list would cover it */; n.ignoresMouseEvents = true; n.hidesOnDeactivate = false; n.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         n.contentView = NSHostingView(rootView: HandPicture(h: self)); return n
     }
 }

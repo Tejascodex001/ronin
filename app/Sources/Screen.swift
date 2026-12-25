@@ -580,11 +580,14 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         for x in [i, j].compactMap({ $0 }) where !same(x, s) { return await changed(s) }
         b.ronin.step("Dragging", quiet: true); watch(b.ronin)
         let no = await forward(s) {
+            await show(b, p, s, "Drag\(i.map { $0.label.isEmpty ? "" : " \($0.label)" } ?? "")")
+            for x in [i, j].compactMap({ $0 }) where !same(x, s) { return moved }   // the glide takes a moment
+            if Task.isCancelled { return "Stopped by the user." }
             aside?(true); defer { aside?(false) }; try? await Task.sleep(for: .milliseconds(40)); guard top(p) == s.pid, top(q) == s.pid else { return "Nothing was done: another window is on top at that spot." }
             let back = CGEvent(source: nil)?.location, send = hold
-            send(.mouseMoved, p); try? await Task.sleep(for: .milliseconds(80)); send(.leftMouseDown, p); try? await Task.sleep(for: .milliseconds(150))
-            for k in 1...24 { if Task.isCancelled { break }; let t = Double(k) / 24; send(.leftMouseDragged, CGPoint(x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t)); try? await Task.sleep(for: .milliseconds(14)) }
-            if Task.isCancelled { send(.leftMouseDragged, p); send(.leftMouseUp, p) } else { try? await Task.sleep(for: .milliseconds(120)); send(.leftMouseUp, q) }
+            send(.mouseMoved, p); try? await Task.sleep(for: .milliseconds(80)); send(.leftMouseDown, p); Hand.shared.tap(); try? await Task.sleep(for: .milliseconds(150))
+            for k in 1...24 { if Task.isCancelled { break }; let t = Double(k) / 24; let n = CGPoint(x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t); send(.leftMouseDragged, n); Hand.shared.follow(n); try? await Task.sleep(for: .milliseconds(14)) }
+            if Task.isCancelled { send(.leftMouseDragged, p); send(.leftMouseUp, p) } else { try? await Task.sleep(for: .milliseconds(120)); send(.leftMouseUp, q); Hand.shared.tap() }
             if let back { CGWarpMouseCursorPosition(back) }; return Task.isCancelled ? "Stopped by the user." : nil
         }
         if let no { return no }; return await after("Dragged it.", b, s)
