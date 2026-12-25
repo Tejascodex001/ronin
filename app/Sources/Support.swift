@@ -25,7 +25,7 @@ struct Config: Codable {
     static let file = dir.appending(path: "config.json")
     /// For the test bench only: memory, notes and old copies go to this folder, and nothing shows on the screen or leaves the Mac. The real app has no such switch.
     #if RONIN_TEST
-    static let trial: URL? = Set(CommandLine.arguments).isDisjoint(with: ["--ask", "--tool"]) ? nil : ProcessInfo.processInfo.environment["RONIN_TRIAL"].map { URL(filePath: $0) }
+    static let trial: URL? = Set(CommandLine.arguments).isDisjoint(with: ["--ask", "--tool", "--remote"]) ? nil : ProcessInfo.processInfo.environment["RONIN_TRIAL"].map { URL(filePath: $0) }
     #else
     static let trial: URL? = nil
     #endif

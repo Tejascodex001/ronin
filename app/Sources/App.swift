@@ -23,7 +23,7 @@ import SwiftUI
     func applicationDidFinishLaunching(_ n: Notification) {
         Config.lock(); ronin = Ronin(resources: res); Hand.pace = ronin.cfg.pointer
         #if RONIN_TEST
-        if args.contains(where: { ["--ask", "--pointer", "--say", "--hear", "--tool", "--guard", "--compose", "--heard", "--plain", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--small", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--job", "--pretend", "--connections"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--ask", "--pointer", "--say", "--hear", "--tool", "--guard", "--compose", "--heard", "--plain", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--small", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--pretend", "--connections"].contains($0) }) { Task { await headless() }; return }
         #endif
         #if RONIN_TEST
         let shown = args.contains("--demo")
@@ -53,12 +53,12 @@ import SwiftUI
         #if RONIN_TEST
         if shown { Task { await demo() }; return }
         #endif
-        Schedules.shared.start(ronin)
+        Schedules.shared.start(ronin); Remote.shared.start(ronin)
         if !ronin.cfg.welcomed { openSettings() }
     }
     /// Opening the app again, from Spotlight or the Dock, brings him back and opens the panel.
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if card != nil { type() }; return false }
-    func applicationWillTerminate(_ n: Notification) { Sense.shared.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
+    func applicationWillTerminate(_ n: Notification) { Remote.shared.quit(); Sense.shared.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
     /// The icon sits where you left it, or in the bottom right corner. The panel opens towards the free side.
     func place() {
         let z = CGFloat(44), main = NSScreen.main?.visibleFrame ?? .zero; var p = NSPoint(x: main.maxX - z - 16, y: main.minY + 16)
@@ -200,6 +200,12 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         for (i, x) in args.enumerated() where x == "--pretend" && i + 1 < args.count { print("pretend ->", Knowhow.pretend(args[i + 1])) }
         for (i, x) in args.enumerated() where x == "--tool" && i + 2 < args.count { print("\(args[i + 1]) ->", (await Tools.call(args[i + 1], args[i + 2], ronin.brain)).prefix(Int(value("--cut") ?? "") ?? 400)) }
         if args.contains("--job") { Knowhow.end() }
+        // The remote control for the phone, on this Mac alone: "--remote PORT --remote-folder DIR". Lines on stdin steer it, see Remote.say.
+        if let p = value("--remote").flatMap({ UInt16($0) }), let d = value("--remote-folder") {
+            ronin.waits = true; Remote.shared.trial(ronin, p, URL(filePath: d)); try? await Task.sleep(for: .milliseconds(300)); print("REMOTE", Remote.shared.place ?? "-", Remote.shared.trouble); print("READY")
+            let (said, c) = AsyncStream.makeStream(of: String.self); Thread.detachNewThread { while let l = readLine() { c.yield(l) }; c.finish() }
+            for await l in said { if l.hasPrefix("no-brain") { ronin.cfg.minds = [] } else { Remote.shared.say(l) } }
+        }
         for (i, x) in args.enumerated() where x == "--ask" && i + 1 < args.count {
             print("YOU:", args[i + 1]); let t = Date(); ronin.hits = []; ronin.reply = ""; await ronin.work(args[i + 1])
             print("RONIN (\(ronin.by)):", ronin.reply); if let p = ronin.brain.pid { print("  helper process", memoryMB(p), "MB") }; ronin.hits.prefix(3).forEach { print("   -", $0.title, "|", $0.isFile ? "file" : $0.target) }; print(String(format: "  (%.2fs)", Date().timeIntervalSince(t)))

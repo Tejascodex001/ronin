@@ -4,11 +4,15 @@ import SwiftUI
 /// The conversation: takes what you say, does the quick things itself and sends the rest to the brain.
 @MainActor final class Ronin: ObservableObject {
     enum Mood: String { case idle, listening, thinking, working, speaking, asking }   // listening: the microphone is live and he is waiting for you
-    struct Ask { var title: String, detail: String }
+    struct Ask { let id = UUID(); var title: String, detail: String }
     struct Option: Identifiable, Sendable { var id: String, title: String, note = "" }
-    struct Choice { var title: String, options: [Option], detail = "" }
+    struct Choice { let id = UUID(); var title: String, options: [Option], detail = "" }
 
-    @Published var you = ""
+    @Published var you = "" { didSet { if !you.isEmpty { turn += 1 } } }
+    /// Counts what was asked. `begun` is the last one he has really started on; before that the panel still shows the old answer.
+    private(set) var turn = 0, begun = 0
+    /// The job at hand came from your phone, see Remote. He doesn't talk to an empty room then.
+    private(set) var far = false
     @Published var reply = ""
     /// The steps the panel shows. `log` also holds the silent ones, so he knows how far he got when cut off.
     @Published var steps: [String] = [] { didSet { if steps.isEmpty { log = [] } } }
@@ -40,7 +44,7 @@ import SwiftUI
     var onPlace: (() -> Void)?, onLog: (() -> Void)?
     /// Answers for the test mode, used in order.
     var picks: [String] = []
-    var headless = false, agree = false
+    var headless = false, agree = false, waits = false   // waits: in the test mode too, questions wait for an answer
     lazy var brain = Brain(self)
     private var job: Task<Void, Never>? { didSet { busy = job != nil } }
     /// A scheduled job at work, with a brain of its own, so your talk and the panel stay as they are.
@@ -135,12 +139,12 @@ import SwiftUI
 
     private var waiting: Bool { ask != nil || choice != nil }
     private var hasBrain: Bool { !bare && cfg.minds.contains(where: \.on) }
-    private var aloud: Bool { cfg.speak && !headless && !live }
+    private var aloud: Bool { cfg.speak && !headless && !live && !far }
     func startTyping() { show(true); typing = true }
     func stop() { cut(); job = nil; if hearing { cancelListening() }; set(live ? .listening : .idle); if !live { settle() } }
     func close() { endLive(); stop(); typing = false; draft = ""; show(false) }
 
-    func handle(_ raw: String) {
+    func handle(_ raw: String, far: Bool = false) {
         let text = Words.tidy(raw); guard !text.isEmpty else { return }
         if let c = choice {   // say a name, a number or "new thread"
             if text.groups("^(no|nope|cancel|stop|never ?mind)\\b[^a-z]*$") != nil { return pick(nil as String?) }
@@ -154,11 +158,11 @@ import SwiftUI
             guard text.split(separator: " ").count > 2 else { return set(.asking) }
         }
         if Date().timeIntervalSince(guessed) < 20, text.groups("^(?:no|not|wrong|undo|i (?:said|did ?n.?t|meant?)|that.?s not|why did)\\b") != nil { Trail.add("  the small model may have guessed wrong: \(text.prefix(100))"); guessed = .distantPast }
-        let old = latest; cut(); log = []; asked = Date(); show(true); you = text; by = ""; set(.thinking)
+        let old = latest; cut(); log = []; asked = Date(); self.far = far; show(true); you = text; by = ""; set(.thinking)
         job = Task {
             await old?.value   // it leaves at once when cut off, and first writes down how far it got
             if Task.isCancelled { return }
-            reply = ""; steps = []; hits = []; unsaid = ""
+            reply = ""; steps = []; hits = []; unsaid = ""; begun = turn
             // Nothing from him for a while: say what he is waiting for, so it doesn't look as if he hadn't heard.
             let dog = Task { try? await Task.sleep(for: .seconds(7)); if !Task.isCancelled, reply.trimmed.isEmpty, log.isEmpty { step("Waiting for \(brain.mind?.name ?? "an answer")", quiet: true) } }; defer { dog.cancel() }
             await work(text); if !Task.isCancelled { job = nil; if voice.busy, mood == .working || mood == .thinking { set(.speaking) }; settle() }
@@ -244,7 +248,7 @@ import SwiftUI
         // Files, commands and links were weighed one by one already, see Outside.
         let planted = serious && level == "never" && brain.sawOutside && !brain.weighed && !brain.told
         if !always, !planted, level == "never" || (level == "serious" && !serious) { if headless { print("  no need to ask:", title) }; return !Task.isCancelled }
-        if headless { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree && !refuses(title) ? "-> yes" : "-> refused in test mode"); return agree && !refuses(title) }
+        if headless, !waits { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree && !refuses(title) ? "-> yes" : "-> refused in test mode"); return agree && !refuses(title) }
         if Task.isCancelled || quietBrain != nil { return false }   // nobody is there to press Yes for a scheduled job
         ask = Ask(title: title, detail: detail); show(true); set(.asking); if aloud { voice.say(title, cfg) }
         let ok = await withCheckedContinuation { answer = $0 }
@@ -252,7 +256,7 @@ import SwiftUI
     }
     /// Shows a list and waits for a click or a spoken choice. Nil means cancelled.
     func choose(_ title: String, _ options: [Option], detail: String = "") async -> String? {
-        if headless {
+        if headless, !waits {
             print("  choose:", title, detail); for (i, o) in options.prefix(8).enumerated() { print("    \(i + 1). \(o.title) | \(o.note)") }
             guard !picks.isEmpty else { print("    -> cancelled in test mode"); return nil }
             let s = picks.removeFirst(), o = Ronin.match(s, options); print("    said \(s) -> \(o?.title ?? "no match")"); return o?.id
@@ -328,7 +332,7 @@ import SwiftUI
         if Ronin.calls(t) || Ronin.calls(raw) { return "Yes, I hear you." }
         if raw.groups("^(?:(?:hey|hi|hello)[,. ]*)+(?:ronin|ronan)?[.!? ]*$") != nil { return "Hello. What can I do?" }
         if t.groups("^(hide|go away|disappear|hide yourself)$") != nil { onHide?(); return "" }
-        if t.groups("^(?:(?:quit|exit|close|shut ?down)(?: ronin| yourself)|quit|exit|goodbye|bye|go to sleep)$") != nil { if headless { return "(would quit)" }; NSApp.terminate(nil); return "" }
+        if t.groups("^(?:(?:quit|exit|close|shut ?down)(?: ronin| yourself)|quit|exit|goodbye|bye|go to sleep)$") != nil { if far { return "Then you couldn't reach me from your phone any more. Quit me at the Mac." }; if headless { return "(would quit)" }; NSApp.terminate(nil); return "" }
         if let g = t.groups("^(?:set |start )?(?:a |an )?(?:timer (?:for|of) )?(\\d+(?:\\.\\d+)?|an?) ?-?(second|minute|min|hour)s?(?: timer)?(?: for (.+))?$"), t.groups("timer") != nil {
             let n = Double(g[1]) ?? 1; return timer(g[2].hasPrefix("s") ? n / 60 : g[2].hasPrefix("h") ? n * 60 : n, g[3])
         }

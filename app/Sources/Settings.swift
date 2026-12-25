@@ -4,9 +4,9 @@ import SwiftUI
 /// The settings window: a list of pages on the left, one short page at a time on the right.
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
-        case start = "Set up", general = "General", brain = "Brain", safety = "Safety", voice = "Voice", words = "Words", coding = "Coding", schedules = "Schedules", connections = "Connections", memory = "Memory"
+        case start = "Set up", general = "General", brain = "Brain", phone = "Phone", safety = "Safety", voice = "Voice", words = "Words", coding = "Coding", schedules = "Schedules", connections = "Connections", memory = "Memory"
         var id: String { rawValue }
-        var icon: String { switch self { case .start: "sparkles"; case .general: "gearshape"; case .brain: "brain"; case .safety: "hand.raised"; case .voice: "waveform"; case .words: "character.book.closed"; case .coding: "chevron.left.forwardslash.chevron.right"; case .schedules: "calendar.badge.clock"; case .connections: "link"; case .memory: "book.closed" } }
+        var icon: String { switch self { case .start: "sparkles"; case .general: "gearshape"; case .brain: "brain"; case .phone: "iphone"; case .safety: "hand.raised"; case .voice: "waveform"; case .words: "character.book.closed"; case .coding: "chevron.left.forwardslash.chevron.right"; case .schedules: "calendar.badge.clock"; case .connections: "link"; case .memory: "book.closed" } }
     }
     @ObservedObject var r: Ronin
     @State var page: Page? = .general
@@ -30,7 +30,7 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             List(Page.allCases.filter { $0 != .start || !r.cfg.welcomed || page == .start }, selection: $page) { Label($0.rawValue, systemImage: $0.icon).tag($0) }.listStyle(.sidebar).frame(width: 170)
             Divider()
-            Form { switch page ?? .general { case .start: StartPage(r: r, page: $page); case .general: general; case .brain: BrainPage(r: r); case .safety: safety; case .voice: voice; case .words: words; case .coding: coding; case .schedules: SchedulesPage(); case .connections: ConnectView(); case .memory: memory } }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Form { switch page ?? .general { case .start: StartPage(r: r, page: $page); case .general: general; case .brain: BrainPage(r: r); case .phone: RemotePage(); case .safety: safety; case .voice: voice; case .words: words; case .coding: coding; case .schedules: SchedulesPage(); case .connections: ConnectView(); case .memory: memory } }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
         }.frame(width: 680, height: 500)
             // A permission is given in System Settings, so look again when the user comes back.
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in allowed = Screen.permissions(); login = SMAppService.mainApp.status == .enabled }
