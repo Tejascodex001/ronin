@@ -69,7 +69,7 @@ struct Icon: View {
 @MainActor final class Marks {
     static let shared = Marks(); private var all: [NSPanel] = [], gone: Task<Void, Never>?
     func hide() { gone?.cancel(); all.forEach { $0.orderOut(nil) }; all = [] }
-    func show(_ l: [(CGRect, String)]) {
+    func show(_ l: [(CGRect, String)], seconds: Double = 8) {
         hide(); let tall = NSScreen.screens.first?.frame.height ?? 0, blue = Color(red: 0.45, green: 0.72, blue: 1)
         for (r, t) in l.prefix(12) {
             let ring = r.insetBy(dx: -8, dy: -8), words = !t.isEmpty, w = max(ring.width, words ? 260 : 0), h = ring.height + (words ? 34 : 0), left = max(4, ring.midX - w / 2)
@@ -80,7 +80,7 @@ struct Icon: View {
                 if words { Text(t).font(.system(size: 13, weight: .semibold)).foregroundStyle(.black).lineLimit(1).padding(.horizontal, 9).padding(.vertical, 4).background(blue, in: Capsule()).frame(width: w).offset(y: ring.height + 6) }
             }.frame(width: w, height: h, alignment: .topLeading)); n.orderFrontRegardless(); all.append(n)
         }
-        gone = Task { try? await Task.sleep(for: .seconds(8)); if !Task.isCancelled { hide() } }
+        gone = Task { try? await Task.sleep(for: .seconds(seconds)); if !Task.isCancelled { hide() } }
     }
 }
 

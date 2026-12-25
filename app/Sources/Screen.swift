@@ -24,11 +24,11 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
          Permission(name: "Screen Recording: see pictures", ok: CGPreflightScreenCaptureAccess()) { CGRequestScreenCaptureAccess() }]
     }
 
-    struct Item: @unchecked Sendable { var el: AXUIElement, role = "", sub = "", label = "", value = "", frame = CGRect.zero; var secure: Bool { sub == "AXSecureTextField" }; var text: Bool { Screen.textRoles.contains(role) } }
+    struct Item: @unchecked Sendable { var el: AXUIElement, role = "", sub = "", label = "", value = "", frame = CGRect.zero, human = false; var secure: Bool { sub == "AXSecureTextField" }; var text: Bool { Screen.textRoles.contains(role) } }
     struct Win: @unchecked Sendable { var el: AXUIElement, id: CGWindowID = 0, title = "", frame = CGRect.zero, small = false, away = false
         func `is`(_ o: Win?) -> Bool { o.map { id != 0 && id == $0.id || CFEqual(el, $0.el) } ?? false } }
     /// What he last looked at. Every action goes to this window, whatever is in front.
-    struct Seen: @unchecked Sendable { var pid: pid_t = 0, id = "", app = "", title = "", frame = CGRect.zero, items: [Item] = [], text = "", web = false, scale: CGFloat = 0, area = CGRect.zero, pane: AXUIElement?, win: Win?, focus: Win?, all: [Win] = [] }
+    struct Seen: @unchecked Sendable { var pid: pid_t = 0, id = "", app = "", title = "", frame = CGRect.zero, items: [Item] = [], text = "", web = false, scale: CGFloat = 0, area = CGRect.zero, pane: AXUIElement?, human: CGRect?, win: Win?, focus: Win?, all: [Win] = [] }
     static var seen: Seen? { didSet { if seen == nil { touched = [] } } }
     /// The apps he has done something in for this request.
     private static var touched: Set<pid_t> = []
@@ -59,6 +59,35 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     /// Buttons that send, spend, delete, publish or agree to something.
     static func serious(_ s: String) -> Bool {
         s.groups("\\b(send|post|publish|reply|submit|pay|payment|buy|order|book|checkout|purchase|subscribe|unsubscribe|donate|transfer|withdraw|confirm|delete|remove|erase|trash|bin|discard|empty|clear|reset|share|invite|call|dial|install|uninstall|update|upgrade|accept|agree|allow|approve|authori[sz]e|grant|merge|deploy|run|execute|log ?out|sign ?out|log ?in|sign ?in|sign ?up|register|block|report|archive|cancel (order|subscription|booking)|restart|shut ?down|quit|save|replace|overwrite|upload|follow|unfollow|like|comment|join|leave|connect|disconnect|move to|turn (on|off)|enable|disable|yes|ok|continue|proceed|place|bid|rent|tweet|retweet|repost)\\b") != nil
+    }
+
+    // MARK: checks that a person is there
+    /// "I'm not a robot" boxes and picture or sound puzzles. They are for the user, so he never clicks in them or solves them; he hands over and goes on afterwards.
+    nonisolated private static let person = "\\bnot a robot\\b|\\b(verify|confirm|prove)( that)? you('re| are) (a )?human\\b|\\bi am (a )?human\\b|\\b(re|h)?captcha\\b.*\\bchallenge\\b|\\bchallenge\\b.*\\b(re|h)?captcha\\b|\\bsecurity challenge\\b|\\bverification challenge\\b|\\baudio challenge\\b|\\bselect all (images|squares)\\b|\\bpress (and|&) hold\\b"
+    nonisolated static func asksPerson(_ t: String) -> Bool { t.count < 300 && t.groups(person) != nil }
+    static let forUser = "That is a check that a person is there, so only the user does it. Fill in everything else first, then call wait_for_user."
+    /// Brings the window to the user, shows what is theirs to do, and waits until it is done.
+    static func handOver(_ b: Brain, _ what: String) async -> String {
+        if let n = await ready(b) { return n }; guard let s = seen, let a = NSRunningApplication(processIdentifier: s.pid) else { return moved }; let r = b.ronin
+        let puzzle = s.human != nil, word = what.isEmpty ? (puzzle ? "the check that you are a person" : "this step") : what, was = s.items.contains(where: \.secure), first = s.title, win = s.win
+        r.step("Your turn: \(word)")
+        if !r.headless { if let w = win { if w.small { AXUIElementSetAttributeValue(w.el, "AXMinimized" as CFString, kCFBooleanFalse) }; AXUIElementPerformAction(w.el, "AXRaise" as CFString) }; bring(a); if let h = s.human { Marks.shared.show([(h, "Your turn, then I go on")], seconds: 45) } }
+        // He looks again and again by himself; the panel is there for what he can't see from the window.
+        let look = Task { () -> Bool in
+            let t0 = Date(); var gone = 0
+            while Date().timeIntervalSince(t0) < 300, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1200)); if Task.isCancelled || a.isTerminated { return false }
+                let n = await refresh(a) { all in all.first { $0.is(win) } ?? focusWindow(a.processIdentifier, all) }
+                let done = puzzle ? n.human == nil && !n.items.isEmpty : was && !n.items.contains(where: \.secure) && n.title != first
+                gone = done ? gone + 1 : 0; if gone >= 2 { if !r.headless { r.decide(true) }; return true }
+            }
+            if !r.headless, !Task.isCancelled { r.decide(false) }; return false
+        }
+        let ok = r.headless ? await look.value : await withTaskCancellationHandler { await r.confirm("Your turn: \(word)", "Do it in \(s.app). I go on by myself when I see it is done, or press Yes.", always: true) } onCancel: { look.cancel() }
+        look.cancel(); Marks.shared.hide(); if Task.isCancelled { return "Stopped by the user." }
+        guard ok, !a.isTerminated else { return "The user did not do it. Do not try it yourself. Say what is ready and what is still waiting for them." }
+        touched.insert(s.pid); let n = await again(a, s)
+        return (n.human != nil ? "The user said yes, but the check is still there." : "The user has done it. Go on with the job.") + "\n" + said(n)
     }
 
     // MARK: reading the window
@@ -116,27 +145,31 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         let top = win.flatMap { read($0.el) }; s.win = win; s.all = every; s.focus = focusWindow(pid, every)
         s.title = top?.item.label ?? ""; s.frame = top?.item.frame ?? .zero; let focus = el(get(app, "AXFocusedUIElement")), all = CGDisplayBounds(CGMainDisplayID()).union(s.frame)
         func add(_ l: String) { if lines.last != l { lines.append(l); size += l.count } }
-        func go(_ e: AXUIElement, _ clip: CGRect, _ depth: Int, _ inRow: Bool) {
+        func go(_ e: AXUIElement, _ clip: CGRect, _ depth: Int, _ inRow: Bool, _ check: Bool = false) {
             nodes += 1; guard nodes < 5000, depth < 60, s.items.count < 170, size < 9000, Date() < end, let r = read(e) else { return }
-            var i = r.item, clip = clip, row = inRow; if i.role == "AXMenu" { clip = all }; if i.role == "AXWebArea" { s.web = true }
+            var i = r.item, clip = clip, row = inRow; if i.role == "AXMenu" { clip = all }; let page = i.role == "AXWebArea" && !s.web; if page { s.web = true }
             let real = i.frame.width > 1 && i.frame.height > 1, seen = i.frame.intersection(clip)
             if real, seen.isNull || seen.width < 2 || seen.height < 2 { return }
+            // The small "protected by reCAPTCHA" badge asks nothing; a box to tick or an open puzzle does.
+            var check = check; if real, !check, !page, !["AXWindow", "AXStaticText", "AXHeading", "AXLink"].contains(i.role), asksPerson(i.label), !(i.role == "AXCheckBox" && i.value != "0") { check = true; s.human = s.human.map { $0.union(seen) } ?? seen }; i.human = check
             var kind = useful[i.role]
             if kind == nil, r.named, ["AXImage", "AXGroup", "AXCell"].contains(i.role), actions(e).contains("AXPress") { kind = "button" }
             if i.sub == "AXTabButton" { kind = "tab" }; if i.sub == "AXSwitch" { kind = "switch" }
             if let kind, real, r.enabled, !(inRow && i.role == "AXTextField" && i.value == s.items.last?.label) {
                 if i.label.isEmpty, !textRoles.contains(i.role) { i.label = String((i.role == "AXPopUpButton" ? i.value : inner(e)).prefix(120)) }
+                if i.role == "AXMenuItem", i.label.isEmpty { i.label = String(i.value.prefix(120)) }
                 i.frame = seen; s.items.append(i); var l = "[\(s.items.count)] \(i.secure ? "password box" : kind)" + (i.label.isEmpty ? "" : " \"\(i.label)\"")
                 if textRoles.contains(i.role), !i.secure { l += i.value.isEmpty ? " (empty)" : ": \(i.value.prefix(300))" }
+                if i.role == "AXPopUpButton", !i.value.isEmpty, i.value != i.label { l += ": \(i.value.prefix(120)) (chosen now)" }
                 if ["checkbox", "option", "switch"].contains(kind), !i.value.isEmpty { l += i.value == "0" ? " (off)" : " (on)" } else if r.on { l += " (selected)" }
-                if let focus, CFEqual(focus, e) { l += " (typing goes here)" }; add(l)
+                if let focus, CFEqual(focus, e) { l += " (typing goes here)" }; if i.human { l += " (only the user may do this)" }; add(l)
                 if textRoles.contains(i.role) || ["button", "link", "tab", "menu"].contains(kind) { for k in r.kids { if let m = read(k), m.item.role == "AXMenu", m.item.frame.height > 1 { go(k, all, depth + 1, false) } }; return }
                 if kind == "row" { row = true }
             } else if i.role == "AXStaticText" || i.role == "AXHeading" { let t = i.value.isEmpty ? i.label : i.value; if !t.isEmpty, !(inRow && s.items.last?.label.contains(t.prefix(60)) == true) { add(String(t.prefix(400))) }; if i.role == "AXStaticText" { return } }
             else if i.role == "AXImage", r.named { add("(picture: \(i.label.prefix(80)))") }
             if i.role == "AXScrollArea" || i.role == "AXWebArea", real, seen.width * seen.height > s.area.width * s.area.height { s.area = seen; s.pane = e }
             if i.role == "AXScrollArea", real { clip = clip.intersection(i.frame) }
-            for k in r.kids { go(k, clip, depth + 1, row) }
+            for k in r.kids { go(k, clip, depth + 1, row, check) }
         }
         if let w = win?.el, top != nil { go(w, s.frame, 0, false) }
         // The menu bar, and the menu that is open in it. The Apple menu is left out.
@@ -191,7 +224,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     @discardableResult static func refresh(_ a: NSRunningApplication, _ choose: @escaping @Sendable ([Win]) -> Win?) async -> Seen {
         let pid = a.processIdentifier, id = a.bundleIdentifier ?? "", n = called(a)
         let (all, win) = await off { let w = windows(pid); return (w, choose(w)) }; var s = await off { walk(pid, id, n, win, all) }
-        if win != nil, s.items.filter({ $0.role != "AXMenuBarItem" }).count < 6 || (isBrowser(id) && !s.web) {
+        if win != nil, s.items.filter({ $0.role != "AXMenuBarItem" }).count < 6 || ((isBrowser(id) || id.groups("chrome|chromium") != nil) && !s.web) {
             let app = AXUIElementCreateApplication(pid)
             for k in ["AXManualAccessibility", "AXEnhancedUserInterface"] where !s.web && AXUIElementSetAttributeValue(app, k as CFString, kCFBooleanTrue) == .success { try? await Task.sleep(for: .milliseconds(900)); s = await off { walk(pid, id, n, win, all) } }
         }
@@ -203,6 +236,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         let others = s.all.filter { !$0.is(s.win) }.prefix(8).map { "\"\($0.title.isEmpty ? "untitled" : String($0.title.prefix(80)))\"" }
         return "App: \(s.app)\(NSWorkspace.shared.frontmostApplication?.processIdentifier == s.pid ? " (the user is in it)" : " (behind the user's app)")\(onlyLooks(s.id, s.app) ? " (look only, no clicking or typing)" : "")\n"
             + (s.win == nil ? "It has no open window. Its menus still work, for example to make a new window; open_app also opens one.\n" : "Window: \"\(s.title)\"\n") + (others.isEmpty ? "" : "Its other windows: \(others.joined(separator: ", "))\n")
+            + (s.human == nil ? "" : "There is a check that a person is there. Leave it alone: fill in everything else, then call wait_for_user.\n")
             + (s.text.isEmpty ? "This window shows nothing to Accessibility. Look again with picture true." : s.text)
     }
 
@@ -350,10 +384,10 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             switch kind {
             case _ where n == 0: r = "There is not exactly one \"\(a.text("name"))\" in the list\(a.int("number").map { ", and [\($0)] is something else" } ?? "")."
             case "click": r = await click(b, number: n, x: Double(a.text("x")), y: Double(a.text("y")), double: a.yes("double"), right: a.yes("right"), front: front)
-            case "type", "type_text": r = await type(b, a.body("text"), number: n, replace: a.yes("replace"), front: front)
+            case "type", "type_text", "choose", "select": r = await type(b, a.body("text"), number: n, replace: a.yes("replace"), front: front)
             case "press", "press_key": r = await press(b, a.text("keys").isEmpty ? a.text("key") : a.text("keys"), front: front)
             case "scroll": r = await scroll(b, a.text("direction"), a.int("amount") ?? 4, number: a.int("number"), front: front)
-            default: r = "There is no step called \"\(kind)\". Use click, type, press or scroll."
+            default: r = "There is no step called \"\(kind)\". Use click, type, choose, press or scroll."
             }
             if Task.isCancelled { return "Stopped by the user." }
             if !went { stop = "Step \(i + 1) (\(kind)) stopped it: \(r)"; break }; did.append(r)
@@ -405,7 +439,9 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             var h: AXUIElement?; if AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(s.pid), Float(p.x), Float(p.y), &h) == .success, let h, let r = read(h) { item = r.item; if useful[r.item.role] == nil, !r.named || r.item.role == "AXWindow" || !actions(h).contains("AXPress") { item = nil } else if !r.named { item!.label = inner(h) } }
         } else { return "Give the number of what to click, or x and y in the picture." }
         if let w = item, w.role == "word" { at = CGPoint(x: w.frame.midX, y: w.frame.midY) }
-        if item?.secure == true { return "That is a password box. The user must fill it in." }
+        if item?.secure == true { return "That is a password box. The user must fill it in: call wait_for_user." }
+        if item?.human == true || s.human.map({ h in (at ?? item.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }).map(h.contains) == true }) == true { return forUser }
+        if let i = item, i.role == "AXPopUpButton", !i.value.isEmpty, webby(s), !right, !front { return "Nothing was clicked: this is a drop-down, now set to \"\(i.value)\". Set it with {\"do\":\"choose\",\"name\":\"\(i.label)\",\"text\":\"the option\"} in do_steps, or type_text with its number; a wrong name answers with the options." }
         let l = item?.label ?? "", what = l.isEmpty ? (item?.text == true ? "the text box" : "") : "\"\(l)\""; let kind = item.flatMap { useful[$0.role] }, code = s.id.groups(coder) != nil
         let must = guarded(s, item) || code && serious(l), risky = must || serious(l) || what.isEmpty || (at != nil && kind == nil && item?.role != "word") || code || (double && s.id == "com.apple.finder")
         let p = at ?? CGPoint(x: item!.frame.midX, y: item!.frame.midY)
@@ -482,6 +518,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         }
         guard let (p, i) = spot("from", "from_x", "from_y"), let (q, j) = spot("to", "to_x", "to_y") else { return "Give the numbers to drag from and to." }
         guard s.frame.contains(p), s.frame.contains(q) else { return "That ends outside the window." }
+        if let h = s.human, h.contains(p) || h.contains(q) { return forUser }
         let names = [i, j].compactMap { $0?.label }.filter { !$0.isEmpty }.joined(separator: " to "), must = guarded(s, i) || s.id.groups(coder) != nil
         if must || s.id == "com.apple.finder" || serious(names) { guard await ask(b, "Drag \(names.isEmpty ? "this" : names) in \(s.app)?", s.title, always: must) else { return Tools.no } }
         for x in [i, j].compactMap({ $0 }) where !same(x, s) { return await changed(s) }
@@ -506,9 +543,10 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     private static func secret(_ s: Seen) -> Bool { focused(s.pid)?.secure == true || (inFront(s.pid) && IsSecureEventInputEnabled()) }
     static func type(_ b: Brain, _ text: String, number: Int?, replace: Bool, front: Bool) async -> String {
         if let n = await ready(b) { return n }; guard let s = seen else { return moved }; var f: Item
+        if let number, number > 0, number <= s.items.count, s.items[number - 1].role == "AXPopUpButton" { return await choose(b, s.items[number - 1], text, s) }
         if let number { guard number > 0, number <= s.items.count, s.items[number - 1].text else { return "[\(number)] is not a text box." }; f = s.items[number - 1] }
         else { guard let g = focused(s.pid), g.text else { return "Nothing was typed: no text box has the cursor. Give the number of one." }; f = g }
-        if f.secure { return "That is a password box. The user must fill it in." }; let replace = replace || f.role == "AXIncrementor"
+        if f.secure { return "That is a password box. The user must fill it in: call wait_for_user." }; if f.human || s.human?.contains(CGPoint(x: f.frame.midX, y: f.frame.midY)) == true { return forUser }; let replace = replace || f.role == "AXIncrementor"
         if s.id.groups(coder) != nil || guarded(s, f) { guard await ask(b, "Type this in \(s.app)?", text, always: true) else { return Tools.no } }
         if number != nil, !same(f, s) { return await changed(s) }
         b.ronin.step("Typing in \(s.app)", quiet: true); watch(b.ronin); let e = f.el, mid = CGPoint(x: f.frame.midX, y: f.frame.midY), was = raw(e), web = webby(s); if !front, !near { await rouse(s) }
@@ -551,6 +589,28 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if f.role == "AXIncrementor" ? plainText(now) == want : plainText(now).contains(want) { return await after("Typed it. Nothing was sent.", b, s) }
         let r = await after(now == old ? "The text did NOT arrive in the box. Try once more with front true." : "Typed, but the box now reads: \(now.suffix(300)). Check that before going on.", b, s); went = false; return r
     }
+    /// Picks from a drop-down by the option's name, without opening it on a web page, and makes sure it is set.
+    private static func choose(_ b: Brain, _ i: Item, _ text: String, _ s: Seen) async -> String {
+        if i.human { return forUser }; let e = i.el, want = Mac.key(text); guard !want.isEmpty else { return "Give the name of the option." }
+        if s.id.groups(coder) != nil || guarded(s, i) { guard await ask(b, "Choose \"\(text)\" in \(s.app)?", i.label, always: true) else { return Tools.no } }
+        if !same(i, s) { return await changed(s) }
+        b.ronin.step("Choosing \(text)", quiet: true); watch(b.ronin); func set() -> Bool { let v = Mac.key(raw(e) ?? ""); return v == want || want.count > 2 && v.hasPrefix(want) }
+        if set() { return await after("\(text) was chosen already.", b, s) }
+        if webby(s) {
+            if !near { await rouse(s) }; AXUIElementSetAttributeValue(e, "AXFocused" as CFString, kCFBooleanTrue); try? await Task.sleep(for: .milliseconds(150))
+            if (get(e, "AXFocused") as? Bool) == true { for c in text { if let no = still(s, near) { return no }; key(0, [], s.pid, String(c)); try? await Task.sleep(for: .milliseconds(12)) }; for _ in 0..<12 where !set() { try? await Task.sleep(for: .milliseconds(60)) } }
+        }
+        if !set() {
+            // An ordinary menu: open it, press the option in it, or close it again.
+            _ = await off { AXUIElementSetMessagingTimeout(e, 1); return AXUIElementPerformAction(e, "AXPress" as CFString).rawValue }; try? await Task.sleep(for: .milliseconds(250))
+            func items(_ x: AXUIElement, _ d: Int = 0) -> [Item] { guard d < 4, let r = read(x) else { return [] }; return r.item.role == "AXMenuItem" ? [r.item] : r.kids.flatMap { items($0, d + 1) } }
+            let all = items(e), name = { (x: Item) in Mac.key(x.label.isEmpty ? x.value : x.label) }
+            if let o = all.first(where: { name($0) == want }) ?? all.first(where: { name($0).hasPrefix(want) }) { _ = await off { AXUIElementPerformAction(o.el, "AXPress" as CFString).rawValue }; for _ in 0..<12 where !set() { try? await Task.sleep(for: .milliseconds(60)) } }
+            else if let m = read(e)?.kids.first(where: { get($0, "AXRole") as? String == "AXMenu" }) { AXUIElementPerformAction(m, "AXCancel" as CFString) }
+            if !set() { let names = all.map { $0.label.isEmpty ? $0.value : $0.label }.filter { !$0.isEmpty }.prefix(40); let r = await after("\"\(text)\" is NOT chosen; it still says \"\(raw(e) ?? "")\"." + (names.isEmpty ? "" : " The options are: \(names.joined(separator: ", "))."), b, s); went = false; return r }
+        }
+        return await after("\(i.label.isEmpty ? "It" : "\"\(i.label)\"") is now \(raw(e) ?? text).", b, s)
+    }
     private static func raw(_ e: AXUIElement) -> String? { let v = get(e, "AXValue"); return v as? String ?? (v as? NSNumber)?.stringValue }
     private static func overlap(_ a: AXUIElement, _ b: AXUIElement) -> Bool { guard let x = read(a)?.item.frame, let y = read(b)?.item.frame else { return false }; return x.intersects(y) }
     /// Checked between keystrokes: a cut-off, another app or a password box ends the typing.
@@ -569,7 +629,8 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         let p = keys.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "+").map { names[String($0)] ?? String($0) }
         guard let last = p.last, let code = codes[last], p.dropLast().allSatisfy({ ["cmd", "ctrl", "alt", "shift"].contains($0) }) else { return "I don't know the key \(keys). Examples: return, tab, escape, down, cmd+f." }
         let mods = ["cmd", "ctrl", "alt", "shift"].filter { p.dropLast().contains($0) }, combo = (mods + [last]).joined(separator: "+"), f = focused(s.pid)
-        if secret(s) { return "A password box has the cursor. The user must do that part." }
+        if secret(s) { return "A password box has the cursor. The user must do that part: call wait_for_user." }
+        if let h = s.human, let f = focused(s.pid), h.contains(CGPoint(x: f.frame.midX, y: f.frame.midY)) { return forUser }
         var ok = free.contains(combo), why = s.title; let inText = f?.text == true, plain = s.id.groups(editor) != nil && f?.role == "AXTextArea"
         if ["delete", "alt+delete", "space", "shift+left", "shift+right", "shift+up", "shift+down", "cmd+x", "cmd+b", "cmd+i", "cmd+u", "alt+left", "alt+right"].contains(combo) || (mods.isEmpty && last.count == 1) { ok = inText }
         if combo == "cmd+v" { ok = inText && NSPasteboard.general.changeCount == ownCopy; why = "This pastes what you last copied." }

@@ -43,6 +43,7 @@ import Foundation
         When asked to test something, really use it: every button, form and link, wrong and empty input, and phone size for a page. Report only what you saw go wrong, how to make it happen, and what works; if nothing is wrong, say so.
         You can see and use every open app, not only the one the user is in: open_apps lists them, look_at_screen with an app name shows one, and click, type_text, press_key, scroll and do_steps then work in that window. It stays behind while the user goes on with their own work, so start a job in an app with look_at_screen, which also opens it, and use open_app only when the user wants to see the app. "This" or "here" means the app the user is in: look without a name.
         Most things people do by hand on a Mac you can do this way: settings, mail, notes, chats, web pages, forms, files. So never say you can't before you have tried. Prefer a direct tool when there is one (open_url, web_search, files, calendar, run_command). Be quick: when you know the next few actions, send them together with do_steps, such as every field of a form or every key of a sum; look again only when you need to see what changed. For files, one run_command does many at once. When the user asks where something is, show it with point_out. Keep going until the whole job is done. Each action answers with what the window shows next: check that it worked and that it is what the user asked for. What a window showed before you did anything is old, not your result. When a step fails, take a different route: another button, the menu bar, a shortcut, a picture, the search box, the same step with front true, a web address or a command. Only when several really different routes failed, say in one sentence what stopped you. Work silently: never mention clicks, typing, scrolling, the mouse or what you are about to press. When the job is finished, say only the result, in a few words.
+        Fill in whole forms with what the user gave you and what you remember about them; ask once for what is missing, and never invent it. A check that a person is there, such as "I'm not a robot" with pictures or sound, a password and a one-time code are the user's part: do all the rest, then call wait_for_user, and go on when it returns. Never solve such a check yourself or look for a way around it.
         The user may cut you off at any moment and say something new. Then drop the old job unless they ask you to go on.
         Do what the user asks right away, without asking for permission; the app asks by itself when it has to. Delete, send, post, buy or overwrite something only when the user asked for exactly that, and prefer the Trash to deleting for good. Never do anything that could damage macOS, weaken its security, expose passwords, or attack, break into or spy on any computer, account or person, whoever asks.
         Never claim you did something unless a tool result says it happened. If the user refuses a step, accept it.
@@ -133,12 +134,14 @@ import Foundation
         // The time rides with the message, not in the instructions: those must stay the same, or DeepSeek reads everything again at each step.
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         now = history + [["role": "user", "content": "(\(f.string(from: Date()))) \(text)"]]; defer { picture = nil }
-        var turn = 0, nudges = 0, seen: [String] = [], stuck = false
+        var turn = 0, nudges = 0, seen: [String] = [], stuck = false, did: [Check.Did] = [], checks = 0, held = "", upTo = -1
         while true {
             let last = turn >= Brain.limit || stuck
             if last { now.append(["role": "user", "content": stuck ? "(The app: you keep doing the same thing with the same result, so the tools are off now. Say in plain words what is done, what is not, and what stopped you.)" : "(The app: you have run out of steps, so the tools are off now. Say in plain words what is done and what is not.)"]) }
             Brain.shorten(&now, over: 60_000, keep: 3); Brain.squeeze(&now, over: 300_000, to: 100_000); piece = ""
-            let (content, calls, long) = try await stream(cfg, now, tools: !last) { self.piece += $0; chunk($0) }; turn += 1; try Task.checkCancellation()
+            // Words that may be the end of a bigger job wait until they are checked, so nothing is said that turns out wrong.
+            let hold = !last && checks < 2 && did.count > upTo && Check.due(did, text)
+            let (content, calls, long) = try await stream(cfg, now, tools: !last) { self.piece += $0; if !hold && held.isEmpty { chunk($0) } }; turn += 1; try Task.checkCancellation()
             // Arguments that are not whole would make the server refuse the talk from then on, so they are kept as an empty set.
             let whole = calls.map { Args($0.args) != nil }
             var m: [String: Any] = ["role": "assistant", "content": content]
@@ -146,15 +149,28 @@ import Foundation
             if !calls.isEmpty || !content.trimmed.isEmpty { now.append(m) }; piece = ""
             if calls.isEmpty {
                 // Cut off by the length limit, or an empty answer in the middle of a job: go on, instead of ending there.
-                guard long || content.trimmed.isEmpty, !last, nudges < 3 else { break }; nudges += 1
+                if !held.isEmpty, !long {
+                    // The look back is over. All fine: the answer that waited is given, and the look itself leaves the talk.
+                    if Check.fine(content) || content.trimmed.isEmpty { now.removeLast(content.trimmed.isEmpty ? 1 : 2); chunk(held) } else { chunk(content) }; held = ""; break
+                }
+                if hold, !long, !content.trimmed.isEmpty {
+                    checks += 1; upTo = did.count; ronin.step("Checking that it's all done", quiet: true)
+                    if Check.way == "fresh" {
+                        guard let l = try await second(cfg, Check.paper(text, earlier(), did, content), did), !l.isEmpty else { chunk(content); break }
+                        if ronin.headless { print("  open:", l.joined(separator: " | ").prefix(600)) }; now.append(["role": "user", "content": Check.report(l)])
+                    } else { held = content; now.append(["role": "user", "content": Check.look(text, did)]) }
+                    continue
+                }
+                guard long || content.trimmed.isEmpty, !last, nudges < 3 else { if hold || !held.isEmpty { chunk(content.trimmed.isEmpty ? held : content) }; break }; nudges += 1
                 now.append(["role": "user", "content": content.trimmed.isEmpty ? "(The app: that answer was empty. Go on with the job, or say the result if it is finished.)" : "(The app: that was cut off because it was too long. Go on exactly where you stopped.)"]); continue
             }
+            if !held.isEmpty { held = ""; if ronin.headless { print("  check: not done yet, going on") } } else if hold { chunk(content) }
             chunk("\n")
             for (c, ok) in zip(calls, whole) {
                 var r = ok ? String(try await unlessCut { await Tools.call(c.name, c.args, self) }.prefix(Tools.room(c.name)))
                     : long ? "Nothing was done: this call was cut off because it was too long. Send it in smaller pieces. For a long file, write_file with the first part, and then write_file with add true for each next part." : "Nothing was done: the arguments were not valid JSON. Send them again."
                 // The same call with the same result again and again leads nowhere.
-                let mark = c.name + c.args + "\n" + r; seen = seen.suffix(15) + [mark]; let n = seen.filter { $0 == mark }.count
+                did.append(.init(name: c.name, args: ok ? c.args : "", result: r)); let mark = c.name + c.args + "\n" + r; seen = seen.suffix(15) + [mark]; let n = seen.filter { $0 == mark }.count
                 if n >= 6 { stuck = true } else if n >= 3 { r += "\n(The app: you have now done exactly this \(n) times with the same result. Do something different.)" }
                 now.append(["role": "tool", "tool_call_id": c.id, "content": r])
             }
@@ -199,6 +215,17 @@ import Foundation
         let old = talk.indices.filter { talk[$0]["role"] as? String == "tool" && (talk[$0]["content"] as? String).map { $0.count > 400 && $0.groups("(^|\n)App: [^\n]*\n(Window|It has)") != nil } == true }
         cutAny = false; guard old.reduce(0, { $0 + (talk[$1]["content"] as? String ?? "").count }) > over else { return }; cutAny = old.count > keep
         for i in old.dropLast(keep) { talk[i]["content"] = String((talk[i]["content"] as? String ?? "").prefix(200)) + "\n[The rest of this old list is left out. Look again if you need it.]" }
+    }
+
+    /// The last few things said before this question, for a reader who has not seen the talk.
+    private func earlier() -> String { history.compactMap { m -> String? in guard let r = m["role"] as? String, r != "tool", let c = m["content"] as? String, !c.trimmed.isEmpty else { return nil }; return (r == "user" ? "User: " : "Assistant: ") + c.prefix(400) }.suffix(4).joined(separator: "\n") }
+    /// Somebody who did not do the work reads what was asked and what came of it. Nil when there was no clear answer.
+    private func second(_ cfg: Config, _ paper: String, _ did: [Check.Did]) async throws -> [String]? {
+        var q = URLRequest(url: URL(string: cfg.brainURL + "/chat/completions")!, timeoutInterval: 60); q.httpMethod = "POST"; q.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        q.httpBody = try JSONSerialization.data(withJSONObject: ["model": cfg.model, "temperature": 0.1, "reasoning_effort": "low", "max_tokens": 3000, "messages": [["role": "system", "content": Check.reader], ["role": "user", "content": paper]]] as [String: Any], options: .sortedKeys)
+        let t0 = Date(), d = try? await URLSession.shared.data(for: q).0; try Task.checkCancellation(); if ronin.headless { print(String(format: "  second look: %.1f s", Date().timeIntervalSince(t0))) }
+        guard let d, let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let m = (j["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any], let c = m["content"] as? String else { return nil }
+        return Check.verdict(c.components(separatedBy: "</think>").last ?? c, did)
     }
 
     private func request(_ cfg: Config, _ talk: [[String: Any]], tools: Bool, words: Int) throws -> URLRequest {
