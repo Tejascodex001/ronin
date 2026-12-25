@@ -39,7 +39,7 @@ enum Check {
         let bad = open(did)
         return """
         (The app: the user has not seen that answer yet. First check it against the request, word for word: "\(asked.prefix(2000))"
-        Go through every single thing it asks for or forbids: names, places, formats, numbers, order, what must stay as it was. For each one, is there a tool result AFTER your last change that shows it is right? What you meant to do, or a command that only ran without an error, is no proof. Look out for total rows, near-duplicates, odd names, cut-off lists, and later text that changes earlier text.\(bad.isEmpty ? "" : "\nThese steps failed, and nothing after them shows that the same thing worked: " + bad.joined(separator: "; "))
+        Go through every single thing it asks for or forbids: names, places, formats, numbers, order, what must stay as it was. For each one, is there a tool result AFTER your last change that shows it is right? What you meant to do, or a command that only ran without an error, is no proof. Rules in a file the request points to, such as a README, count as asked, each of them: tests that pass only prove what they test, so try every rule they leave out yourself, also where two rules meet, such as a limit and an exception. Look out for total rows, near-duplicates, odd names, cut-off lists, and later text that changes earlier text.\(bad.isEmpty ? "" : "\nThese steps failed, and nothing after them shows that the same thing worked: " + bad.joined(separator: "; "))
         If something is wrong, missing or not proven, call tools now to look and put it right. If everything is proven and that answer is right as it stands, reply with only: OK. If anything in it has to change, write the whole new answer.)
         """
     }
