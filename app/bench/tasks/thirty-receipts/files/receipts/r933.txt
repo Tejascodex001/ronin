@@ -1,0 +1,9 @@
+Cafe Monsoon
+Bill 933   27.01.26
+
+lamp        4 x    185.00      740.00
+cups        2 x    301.00      602.00
+
+Total 1,342.00
+Returned at the counter: 1 cups -301.00
+Paid 1,041.00

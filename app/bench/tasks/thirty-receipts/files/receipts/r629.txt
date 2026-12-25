@@ -1,0 +1,13 @@
+Green Basket
+Bill 629   30 Jul 2026
+
+soap        2 x    320.50      641.00
+nails       1 x    173.50      173.50
+lamp        1 x    437.50      437.50
+towel       1 x    449.50      449.50
+tea         3 x    434.00    1,302.00
+soap        2 x    381.00      762.00
+
+Total 3,765.50
+Cash 4,000.00
+Change 234.50

@@ -1,0 +1,10 @@
+Green Basket
+Bill 486   22.04.26
+
+tea         3 x    230.50      691.50
+bread       1 x     52.50       52.50
+pens        2 x    264.50      529.00
+
+Total 1,273.00
+Cash 1,500.00
+Change 227.00

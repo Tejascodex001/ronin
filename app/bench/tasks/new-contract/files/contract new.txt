@@ -1,0 +1,48 @@
+Rental Contract
+===============
+Landlord: Mr. Suresh Bhide
+Tenant:   Ms. Kavita Menon
+
+§ 1  DEFINITION OF THE FLAT
+     The landlord rents to the tenant flat 7 in the house Lake
+     View. The flat has two bedrooms, a hall, a kitchen and one
+     bathroom.
+
+§ 2  PAYMENT
+     The rent is 42,000 rupees a month. The tenant pays it by
+     bank transfer by the 1st day of each month.
+
+§ 3  YEARLY RISE
+     After every full year the rent goes up by 8 percent.
+
+§ 4  SECURITY DEPOSIT
+     The tenant pays a deposit of 1,26,000 rupees. After the
+     tenant has moved out, the landlord returns it within 45
+     days, less the cost of any damage.
+
+§ 5  ELECTRICITY AND WATER
+     The tenant pays for electricity according to the meter.
+     Water is included in the rent.
+
+§ 6  REPAIRS
+     The tenant pays for repairs in the flat up to 5,000 rupees
+     each. The landlord pays for the part above that. The tenant
+     always pays for damage that he caused himself.
+
+§ 7  ANIMALS
+     The tenant may keep one cat or one dog.
+
+§ 8  VISITS BY THE LANDLORD
+     After telling the tenant 24 hours before, the landlord may
+     visit the flat between 10 in the morning and 6 in the
+     evening.
+
+§ 9  END OF THE CONTRACT
+     Both sides may end this contract with notice in writing: the
+     landlord with one month's notice, the tenant with three
+     months' notice.
+
+§ 10  DISPUTES
+     In case of a dispute the courts in Pune decide.
+
+Pune, 1 January 2027

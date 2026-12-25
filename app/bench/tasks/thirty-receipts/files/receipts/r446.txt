@@ -1,0 +1,12 @@
+TAX INVOICE
+(copy, printed on 30 Nov 2026)
+Quick Print
+Date of purchase: 28 Aug 2026
+
+pens        3 x     50.50      151.50
+tape        4 x    391.00    1,564.00
+nails       3 x    274.00      822.00
+paint       3 x    411.00    1,233.00
+towel       3 x    343.50    1,030.50
+
+Total 4,801.00

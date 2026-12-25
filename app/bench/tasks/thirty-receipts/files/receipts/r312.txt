@@ -1,0 +1,14 @@
+BLUE TAILORS
+Bill 312   19.02.26
+
+lamp        3 x    123.50      370.50
+paint       3 x    177.00      531.00
+soap        1 x    379.00      379.00
+glue        3 x    232.00      696.00
+tea         2 x    140.50      281.00
+towel       4 x     86.00      344.00
+
+Subtotal 2,601.50
+Discount 10% -260.15
+TOTAL 2,341.35
+You saved 260.15 today!

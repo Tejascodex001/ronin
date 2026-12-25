@@ -1,0 +1,13 @@
+Metro Medicals
+Bill 165   2026-09-28
+
+rope        3 x    364.00    1,092.00
+glue        4 x    197.50      790.00
+batteries   2 x    168.00      336.00
+paint       4 x    436.50    1,746.00
+tea         3 x    265.50      796.50
+rope        3 x    423.00    1,269.00
+
+Total 6,029.50
+Voucher -100.00
+Left to pay, paid in cash 5,929.50

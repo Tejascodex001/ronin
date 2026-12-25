@@ -1,0 +1,5 @@
+{
+  "id": "thirty-receipts",
+  "prompt": "The folder {DIR}/receipts has 30 receipts as text files. Make a table {DIR}/receipts.csv, separated by commas, with the columns file,date,shop,total and one row per receipt, oldest purchase first. date is the day of the purchase as YYYY-MM-DD (dates written in numbers have the day first, unless they start with the year). shop is the name of the shop. total is what was really paid in the end, as a plain number with two decimals. Then tell me the sum of all 30 totals in figures.",
+  "seconds": 300
+}

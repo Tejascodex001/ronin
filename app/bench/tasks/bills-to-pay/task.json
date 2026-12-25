@@ -1,0 +1,5 @@
+{
+  "id": "bills-to-pay",
+  "prompt": "The folder {DIR}/bills has everything my suppliers sent me lately. How much do I still have to pay to each supplier, and how much altogether? I always pay on time. Give exact amounts in figures, and end with one line that says \"Pay first: \" and the name of the supplier whose payment is due first.",
+  "seconds": 240
+}

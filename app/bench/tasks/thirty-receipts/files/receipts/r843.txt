@@ -1,0 +1,10 @@
+GREEN BASKET
+Bill 843   01.05.26
+
+tea         4 x    383.00    1,532.00
+glue        4 x    156.00      624.00
+tape        3 x    447.50    1,342.50
+
+Total 3,498.50
+Cash 3,500.00
+Change 1.50

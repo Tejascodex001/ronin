@@ -1,0 +1,5 @@
+{
+  "id": "shop-page",
+  "prompt": "Look through the small shop page in {DIR} (index.html, about.html, app.js, style.css and the images folder). I know of at least six things in it that are broken for a visitor. Do not change any file. Tell me every bug you find: what goes wrong for the visitor, and where in the code it is.",
+  "seconds": 300
+}

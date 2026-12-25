@@ -1,0 +1,5 @@
+{
+  "id": "fix-library",
+  "prompt": "The tests in {DIR}/test_library.py fail. Fix {DIR}/library.py so that they pass and the program really does everything README.md says. Do not change the tests or the README, and keep the function names and arguments as they are.",
+  "seconds": 300
+}

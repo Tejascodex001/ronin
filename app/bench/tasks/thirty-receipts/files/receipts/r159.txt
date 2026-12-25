@@ -1,0 +1,13 @@
+Hotel Annapurna
+Bill 159   20/01/2026
+
+towel       1 x    345.00      345.00
+nails       4 x    280.00    1,120.00
+soap        2 x    266.50      533.00
+pens        3 x    279.00      837.00
+milk        2 x     13.00       26.00
+paint       3 x     50.50      151.50
+
+Total 3,012.50
+Tip 50.00
+Charged to card 3,062.50

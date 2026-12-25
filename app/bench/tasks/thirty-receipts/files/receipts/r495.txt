@@ -1,0 +1,11 @@
+Daily Dairy
+Bill 495   Mar 16, 2026
+
+soap        1 x    401.00      401.00
+tape        3 x     88.50      265.50
+
+Net 666.50
+GST 12% 79.98
+Rounding -0.48
+To pay 746.00
+Points balance 4,310

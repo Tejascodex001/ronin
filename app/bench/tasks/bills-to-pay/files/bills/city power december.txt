@@ -1,0 +1,10 @@
+CITY POWER                    Consumer no. 5530 2214
+
+Previous balance                          2,215.40
+Payment received 3 December              -2,215.40
+Current charges                           3,104.60
+------------------------------------------------
+Payable up to 11 January 2027             3,104.60
+Payable after 11 January 2027             3,204.60
+
+Your last three bills: 2,215.40   2,980.10   3,340.00

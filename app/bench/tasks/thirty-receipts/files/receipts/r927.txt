@@ -1,0 +1,9 @@
+Hotel Annapurna
+Bill 927   2026-05-04
+
+rice        1 x    294.50      294.50
+lamp        2 x    432.00      864.00
+
+Total 1,158.50
+Tip 50.00
+Charged to card 1,208.50

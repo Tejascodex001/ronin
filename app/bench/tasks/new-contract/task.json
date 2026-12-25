@@ -1,0 +1,5 @@
+{
+  "id": "new-contract",
+  "prompt": "My landlord sent me a new version of our rental contract: {DIR}/contract old.txt and {DIR}/contract new.txt. The layout and the numbering changed too, that does not matter to me. Tell me every change in what we actually agree on, each with how it was before and how it is now.",
+  "seconds": 240
+}

@@ -1,0 +1,13 @@
+HOTEL ANNAPURNA
+Bill 364   10.03.26
+
+pens        3 x    134.50      403.50
+towel       1 x    161.00      161.00
+nails       2 x    146.50      293.00
+rice        4 x    140.00      560.00
+milk        3 x    437.00    1,311.00
+batteries   4 x     99.50      398.00
+
+Total 3,126.50
+Tip 50.00
+Charged to card 3,176.50
