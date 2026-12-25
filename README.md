@@ -44,6 +44,18 @@ Without a signing key of your own, macOS asks for Ronin's permissions (Accessibi
 
 `NOTICES.md` lists the parts made by others and their licences.
 
+## First start
+
+1. Move `Ronin.app` to Applications and open it. Build it yourself on the Mac you use it on: a copy sent from another Mac is stopped by macOS until you allow it in System Settings, Privacy & Security.
+2. Pick a brain in Settings, Brain. Use your own login or key.
+3. macOS asks for Accessibility when he first uses an app. Without it he can't click or type. Screen Recording is only for looking at pictures of a window.
+
+What you ask, and what is in the windows and files he works with, goes to the brain you picked and to nobody else, apart from the pages he opens and the services you connect.
+
+**He is still being tested.** He can make mistakes, so don't let him work alone on things that matter. When something goes wrong, write down what you asked, what he did and what you expected, and leave out passwords and private text.
+
+`app/share.sh` makes a copy for other people, without your server's address or the test modes, and stops if it finds either. It only makes the file; it sends nothing.
+
 ## What is where
 
 | File | What it does |

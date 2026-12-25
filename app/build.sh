@@ -22,6 +22,8 @@ cat > $A/Info.plist <<'P'
 </dict></plist>
 P
 # The address of your own server is kept out of the code: put it in brain.local, one line. Without it, Ronin starts with no brain and helps to pick one.
-plutil -replace RoninBrain -string "$(cat brain.local 2>/dev/null || true)" $A/Info.plist
+[ -n "$NOBRAIN" ] && B="" || B=$(cat brain.local 2>/dev/null || true)
+plutil -replace RoninBrain -string "$B" $A/Info.plist
+mkdir -p $A/Resources/licences; cp ../NOTICES.md licences/* $A/Resources/licences/
 ./sign.sh $OUT/Ronin.app
 echo "built $(du -sh $OUT/Ronin.app | cut -f1)"

@@ -11,6 +11,7 @@ character/
 shots/
 old/
 # this Mac only
+app/shared/
 app/brain.local
 *.keychain-db
 *.pass
