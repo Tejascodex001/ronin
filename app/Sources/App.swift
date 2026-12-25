@@ -22,7 +22,7 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ n: Notification) {
         ronin = Ronin(resources: res)
-        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--job", "--pretend"].contains($0) }) { Task { await headless() }; return }
         if !args.contains("--demo"), NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").count > 1 { NSApp.terminate(nil); return }
         ronin.voice.silent = args.contains("--quiet")
         menus()
@@ -119,7 +119,7 @@ import SwiftUI
 
     // MARK: test modes
     func headless() async {
-        setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; Trail.off = true; ronin.cfg.brainOn = false; ronin.cfg.claudeBackup = false
+        setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; Trail.off = true; Knowhow.folder = ProcessInfo.processInfo.environment["RONIN_KNOWHOW"].map { URL(filePath: $0) }; ronin.cfg.brainOn = false; ronin.cfg.claudeBackup = false
         if let c = value("--claude") { ronin.cfg.claude = c; ronin.cfg.claudeBackup = true; ronin.cfg.claudeModel = value("--model") ?? "claude-haiku-5-5" }
         if let t = value("--t3") { T3.cli = t }
         ronin.picks = value("--pick")?.components(separatedBy: "|") ?? []
@@ -134,7 +134,11 @@ import SwiftUI
         ronin.agree = args.contains("--yes")
         for (i, x) in args.enumerated() where x == "--guard" && i + 1 < args.count { print({ switch Guard.verdict($0) { case .run: "RUNS "; case .ask: "ASKS "; case .block: "BLOCK" } }(args[i + 1]), args[i + 1]) }
         if args.contains("--tools"), let d = try? JSONSerialization.data(withJSONObject: Tools.all.map(\.schema), options: [.prettyPrinted, .sortedKeys]) { print(String(decoding: d, as: UTF8.self)) }
+        // "--job TEXT --tool … --pretend …" does by hand what a brain would do for that question, so know-how can be tried without one.
+        if let j = value("--job") { print("know-how:", Knowhow.teach(j) ?? Knowhow.begin(j)) }
+        for (i, x) in args.enumerated() where x == "--pretend" && i + 1 < args.count { print("pretend ->", Knowhow.pretend(args[i + 1])) }
         for (i, x) in args.enumerated() where x == "--tool" && i + 2 < args.count { print("\(args[i + 1]) ->", (await Tools.call(args[i + 1], args[i + 2], ronin.brain)).prefix(Int(value("--cut") ?? "") ?? 400)) }
+        if args.contains("--job") { Knowhow.end() }
         for (i, x) in args.enumerated() where x == "--ask" && i + 1 < args.count {
             print("YOU:", args[i + 1]); let t = Date(); ronin.hits = []; ronin.reply = ""; await ronin.work(args[i + 1])
             print("RONIN (\(ronin.by)):", ronin.reply); if let p = ronin.brain.claude.pid { print("  claude process", memoryMB(p), "MB") }; ronin.hits.prefix(3).forEach { print("   -", $0.title, "|", $0.isFile ? "file" : $0.target) }; print(String(format: "  (%.2fs)", Date().timeIntervalSince(t)))
@@ -149,7 +153,7 @@ import SwiftUI
             await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(600))
         }
         if let f = value("--live") { let t0 = Date(); ronin.beginLive(file: URL(filePath: f)); while ronin.live, Date().timeIntervalSince(t0) < (Double(value("--for") ?? "") ?? 40) { try? await Task.sleep(for: .milliseconds(100)) }; await ronin.finished(); print("RONIN (\(ronin.by)):", ronin.reply.prefix(600)) }
-        Screen.rest(); Servers.quit(); ronin.brain.claude.quit(); exit(0)
+        await Knowhow.saved(); Screen.rest(); Servers.quit(); ronin.brain.claude.quit(); exit(0)
     }
     /// Shows him for real and writes pictures of the icon and panel, for checking without anyone at the Mac.
     func demo() async {
