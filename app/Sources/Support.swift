@@ -113,7 +113,7 @@ func cleanEnvironment() -> [String: String] {
 }
 
 /// Starts a program with a list of arguments. Nothing goes through a shell unless the program is one.
-func run(_ exe: String, _ args: [String], cwd: URL? = nil, timeout: Double = 20, cap: Int = 60_000, tail: Int = 0, input: String? = nil, clean: Bool = false, tidy: Bool = false, env more: [String: String] = [:]) async -> Ran {
+func run(_ exe: String, _ args: [String], cwd: URL? = nil, timeout: Double = 20, cap: Int = 60_000, tail: Int = 0, input: String? = nil, clean: Bool = false, tidy: Bool = false, low: Bool = false, env more: [String: String] = [:]) async -> Ran {
     if Task.isCancelled { return Ran(code: -3, out: "Stopped.") }
     let p = Process()
     // Being cut off also ends the program, and whatever it started.
@@ -134,6 +134,8 @@ func run(_ exe: String, _ args: [String], cwd: URL? = nil, timeout: Double = 20,
             }
         }
         do { try p.run() } catch { if once.first() { c.resume(returning: Ran(code: -1, out: error.localizedDescription)) }; return }
+        // Work he starts by himself lets everything you do go first. On a Mac with nothing else to do it is as fast as ever.
+        if low { setpriority(PRIO_PROCESS, id_t(p.processIdentifier), 10) }
         if let input { let w = feed.fileHandleForWriting; _ = fcntl(w.fileDescriptor, F_SETNOSIGPIPE, 1); DispatchQueue.global().async { try? w.write(contentsOf: Data(input.utf8)); try? w.close() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
             guard p.isRunning else { return }
@@ -197,7 +199,7 @@ enum Trail {
     static func tool(_ name: String, _ a: Args, _ result: String, _ took: Double) {
         let args = a.raw.filter { plain.contains($0.key) }.sorted { $0.key < $1.key }.map { "\($0.key)=\("\($0.value)".prefix(160))" }.joined(separator: " ")
         // Only the first line: that says what happened. The rest is what a window, page or file holds.
-        let quiet = ["read_page", "browser_page", "browser_tabs", "read_file", "read_clipboard", "calendar_events", "run_command", "find_files", "list_folder", "web_search", "gather", "search_files", "edit_file", "local_server", "test_page", "test_site", "agents"].contains(name)
+        let quiet = ["read_page", "browser_page", "browser_tabs", "read_file", "read_clipboard", "calendar_events", "run_command", "find_files", "list_folder", "web_search", "gather", "search_files", "notes_todo", "notes_done", "edit_file", "local_server", "test_page", "test_site", "agents"].contains(name)
         let first = result.components(separatedBy: "\n")[0].components(separatedBy: "now reads:")[0]; add("  \(name) \(args) -> \(quiet && first.count > 60 ? "\(result.count) characters" : String(first.prefix(160))) (\(String(format: "%.1f", took))s)")
     }
 }

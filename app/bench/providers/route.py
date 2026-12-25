@@ -10,7 +10,7 @@ open(p + '/test.js', 'w').write("const {total} = require('./src/total'); if (tot
 jobs = [(True, f'The total in my cart project in {p} is wrong when somebody buys more than one of a thing. Find out why and fix it.'), (True, f'Add discount codes to the cart in {p}: 10 percent off with SAVE10. With tests.'), (True, f'Review the code in {p} and make it faster.'),
         (False, f'What do the bills in {d}/bills.csv add up to?'), (False, f'Fix the spelling mistake in {p}/README.md'), (False, 'What is the capital of Kenya?'), (False, f'Explain in two sentences what {p}/src/total.js does.'), (False, f'Write me a small script in {d} that renames all .txt files to .md. Do not run it.')]
 def go(j):
-    want, q = j; o = subprocess.run([app, '--quiet', '--yes', '--brain', brain, '--claude-exe', fake, '--accounts', 'Claude 1,Claude 2,Claude 3', '--pick', 'Claude 3', '--ask', q], capture_output=True, text=True, timeout=600).stdout
+    want, q = j; o = subprocess.run([app, '--quiet', '--yes', '--brain', brain, '--claude-exe', fake, '--accounts', 'Claude 1,Claude 2,Claude 3', '--pick', 'Claude 3', '--ask', q], capture_output=True, text=True, timeout=600).stdout; open(f'/tmp/route-{jobs.index(j)}.txt', 'w').write(o)
     over = 'handed over to Claude 3' in o; before = o.split('coding_brain')[0].count('brain:'); return want == over, want, over, before, q, re.findall(r'\((\d+)\.\d+s\)', o)
 try:
     with ThreadPoolExecutor(2) as x: l = list(x.map(go, jobs))

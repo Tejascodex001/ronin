@@ -55,7 +55,7 @@ import Vision
         let end = from + out.count - 1
         return (from == 1 && end == l.count ? "All \(l.count) lines:" : "Lines \(from) to \(end) of \(l.count):") + "\n" + out.joined(separator: "\n") + (end < l.count && want == nil ? "\n[Read on with from \(end + 1).]" : "") + (cut ? "\n[Very long lines are cut. Use run_command to see more of one.]" : "")
     }
-    static func split(_ t: String) -> [String] {
+    nonisolated static func split(_ t: String) -> [String] {
         var l = (t as NSString).replacingOccurrences(of: "\r\n", with: "\n", options: .literal, range: NSRange(location: 0, length: (t as NSString).length)).components(separatedBy: "\n"); if l.count > 1, l.last == "" { l.removeLast() }; return l
     }
     private static func pdf(_ u: URL, _ from: Int) async -> String {
@@ -89,7 +89,7 @@ import Vision
 
     // MARK: writing
     /// Puts a copy of the file as it was in the Trash, once in each answer. The file itself stays, with its rights and links.
-    private static func keep(_ u: URL) throws -> Bool {
+    static func keep(_ u: URL) throws -> Bool {
         if kept.contains(u.path) { return false }; let m = FileManager.default, d = m.temporaryDirectory.appending(path: "ronin-" + UUID().uuidString)
         try m.createDirectory(at: d, withIntermediateDirectories: true); let c = d.appending(path: u.lastPathComponent); try m.copyItem(at: u, to: c); try Mac.trash(c); try? m.removeItem(at: d); kept.insert(u.path); return true
     }
@@ -156,17 +156,21 @@ import Vision
         let common = ["--no-config", "--color", "never", "--null", "--max-filesize", "2M"] + (glob.isEmpty ? [] : ["--iglob", glob]) + skip.flatMap { ["-g", "!" + $0] }, place = one ? u.lastPathComponent : "."
         func go(_ more: [String]) async -> Ran { await run("/usr/bin/env", ["rg"] + common + more, cwd: dir, timeout: 30, cap: 400_000, clean: true) }
         func shown(_ p: String) -> String? { let p = p.hasPrefix("./") ? String(p.dropFirst(2)) : p; return Mac.hiddenFromModel(dir.path + "/" + p) ? nil : p }
+        // Most Macs don't have rg. The Mac's own grep and find do the same, only slower.
+        let off = skip.filter { !$0.contains("*") }
+        func slow(_ more: [String]) async -> Ran { await run("/usr/bin/grep", ["-rnIH", "--null", "-m", "20"] + (words == words.lowercased() ? ["-i"] : []) + (glob.isEmpty ? [] : ["--include", glob]) + skip.flatMap { off.contains($0) ? ["--exclude-dir", $0] : ["--exclude", $0, "--exclude-dir", $0] } + ["--exclude-dir", ".?*"] + more + ["-e", words, place], cwd: dir, timeout: 30, cap: 400_000, clean: true) }
         if words.trimmed.isEmpty {
-            let r = await go(["--files", "--sortr", "modified", place]); if r.code == 127 { return "Searching inside files needs the program rg, which isn't installed." }
+            var r = await go(["--files", "--sortr", "modified", place])
+            if r.code == 127 { r = await run("/bin/sh", ["-c", "find \"$1\" \\( -name node_modules -o -name '.?*' -o -name '*.app' -o -name '*.photoslibrary' -o -path ./Library \\) -prune -o -type f -iname \"$2\" -print0 | xargs -0 ls -t 2>/dev/null | tr '\\n' '\\0'", "sh", place, glob.isEmpty ? "*" : glob], cwd: dir, timeout: 30, cap: 400_000, clean: true) }
             let l = r.out.components(separatedBy: "\0").filter { !$0.isEmpty }.compactMap(shown)
             return l.isEmpty ? "No files like that in \(u.path)." : "\(l.count)\(r.out.utf8.count >= 400_000 ? " or more" : "") files in \(u.path), newest first:\n" + l.prefix(300).joined(separator: "\n") + (l.count > 300 ? "\n[and \(l.count - 300) more]" : "")
         }
         let how = ["-n", "--no-heading", "-S", "--max-columns", "240", "--max-columns-preview", "-m", "20"]; var r = await go(how + ["-e", words, place]), plain = false
         if r.code == 2, r.err.contains("regex") { plain = true; r = await go(how + ["-F", "-e", words, place]) }
-        if r.code == 127 { return "Searching inside files needs the program rg, which isn't installed." }
+        if r.code == 127 { r = await slow(["-E"]); if r.code == 2, !r.err.contains("denied") { plain = true; r = await slow(["-F"]) } }
         var out = "", file = "", n = 0, files = 0, known: [String: String?] = [:]
         for x in r.out.components(separatedBy: "\n") {
-            let c = x.components(separatedBy: "\0"); guard c.count > 1 else { continue }; if known[c[0]] == nil { known[c[0]] = .some(shown(c[0])) }; guard let p = known[c[0]] ?? nil else { continue }
+            let x = x.count > 500 ? x.prefix(300) + " […]" : x, c = x.components(separatedBy: "\0"); guard c.count > 1 else { continue }; if known[c[0]] == nil { known[c[0]] = .some(shown(c[0])) }; guard let p = known[c[0]] ?? nil else { continue }
             if n >= 200 || out.count > 20_000 { out += "\n[There is more. Search a smaller folder or for something rarer.]"; break }
             if p != file { file = p; files += 1; out += "\n" + p }; n += 1; out += "\n  " + c.dropFirst().joined(separator: " ")
         }

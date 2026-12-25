@@ -23,7 +23,8 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | Scenario | State | How it was tried |
 | --- | --- | --- |
 | Find and click a row far down a list, window behind others | once | a test app with 400 rows |
-| The most important things to do, from real Obsidian notes | once | right and nothing changed, but 4 minutes 23 seconds |
+| The most important things to do, from real Obsidian notes | twice | right and nothing changed; 4 minutes 23 seconds at first, 1 minute 56 with one look at all 418 to-dos |
+| "I did the first two, mark them as solved" | twice | on a copy: right in 9 minutes with 25 steps; then one step, but the wrong second one. Now a number must fit its words |
 | You see where he is going to tap, before he does | no | the pointer is tested as a picture; not yet watched in use |
 | Notes, Reminders, Calendar, Mail, Finder, System Settings | no | on a test account, not on real data |
 | WhatsApp, Slack, Teams: find the person, write, ask before sending | no | |
@@ -39,7 +40,8 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | A research report where each claim matches its source | once | |
 | Pages that are down, slow, behind a login or wrong | once | failed lookups are said, not guessed |
 | A coding job through T3 Code, from question to checked result | once | |
-| Real bugs in Rust, React, NestJS and Python projects, judged by tests he never saw | no | `bench/code/run.py`, being run |
+| Real bugs in Rust (axum) and React (zustand), judged by tests he never saw | once | `bench/code/run.py`: both right with DeepSeek, about an hour each on a busy server; the React job ran out of time in its own last check |
+| The same in NestJS | no | `bench/code/run.py`, stopped before it ended |
 | A Next.js shop and a Docker, Bash and Postgres stack that don't work | no | `bench/code/run.py`, being run |
 | Try out an app or page and report what is broken | once | |
 | Test a whole site fast: all pages at two sizes, then all checks from one plan | once | `bench/site`, a small shop with six planted faults: all found, 9 pages in 4 s, 11 checks in 25 s |

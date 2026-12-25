@@ -45,11 +45,11 @@ class H(BaseHTTPRequestHandler):
         if k == 'm401': return err(401, f"Incorrect API key provided: {s.headers.get('Authorization')}")
         if k == 'm429': return err(429, 'Rate limit reached')
         if k == 'm500' or k == 'dies' and done: return err(500, 'boom')
-        if k in ('stumble', 'early') and (done or k == 'early'):   # half a question, a dead line, a server that starts again
-            H.falls = getattr(H, 'falls', 0) + 1; n = H.falls
+        if k in ('stumble', 'early', 'first') and (done or k != 'stumble'):   # half a question, a dead line, a server that starts again
+            n = sum(json.loads(l)['body'] is not None and json.loads(l)['body']['model'] == k and json.loads(l)['body'].get('stream', False) for l in open(LOG)) - (k == 'stumble')   # the log starts empty for every test
             if n == 1: return err(400, 'incomplete request body')
-            if n == 2 and k == 'stumble': s.close_connection = True; return s.connection.close()
-            if n == 3 and k == 'stumble': return s.full(502, {'error': 'Bad Gateway'})
+            if n == 2 and k != 'early': s.close_connection = True; return s.connection.close()
+            if n == 3 and k != 'early': return s.full(502, {'error': 'Bad Gateway'})
         if k == 'breaks' and done and not str(ms[-1]['content']).startswith('(The app'):   # the line dies in the middle of the answer
             s.send_response(200); s.send_header('Content-Type', 'text/event-stream'); s.send_header('Content-Length', '100000'); s.end_headers(); s.d({'content': 'The first half, '}); s.close_connection = True; time.sleep(.2); return s.connection.shutdown(2)
         if k == 'breaks' and done: s.sse(); return s.text('and the second half.')

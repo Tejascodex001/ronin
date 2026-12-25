@@ -492,7 +492,7 @@ enum Agents {
     struct Pane: Sendable { var id: String, pid: Int32, dead: Bool, code: Int, runs: String, name: String, path: String }
     private static func panes() async -> [Pane] {
         guard let x = tmux.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return [] }
-        let r = await run(x, ["list-panes", "-a", "-F", "#{pane_id}|#{pane_pid}|#{pane_dead}|#{pane_dead_status}|#{pane_current_command}|#{window_index}.#{pane_index}|#{session_name}|#{pane_current_path}"], timeout: 1.5, clean: true); guard r.code == 0 else { return [] }
+        let r = await run(x, ["list-panes", "-a", "-F", "#{pane_id}|#{pane_pid}|#{pane_dead}|#{pane_dead_status}|#{pane_current_command}|#{window_index}.#{pane_index}|#{session_name}|#{pane_current_path}"], timeout: 4, clean: true); guard r.code == 0 else { return [] }
         return r.out.components(separatedBy: "\n").compactMap { l in let p = l.split(separator: "|", maxSplits: 7, omittingEmptySubsequences: false).map(String.init); guard p.count == 8, p[0].groups("^%\\d+$") != nil else { return nil }; return Pane(id: p[0], pid: Int32(p[1]) ?? 0, dead: p[2] == "1", code: Int(p[3]) ?? 0, runs: p[4], name: "\(p[6]):\(p[5])", path: p[7]) }
     }
     private static func screen(_ pane: String, _ back: Int) async -> String {

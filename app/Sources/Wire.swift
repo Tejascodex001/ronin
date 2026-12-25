@@ -105,13 +105,13 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
 
     // MARK: listening
     /// Asks and listens. A refusal that says what was wrong is answered by asking again without that; nothing has happened yet at that point.
-    static func say(_ m: Mind, system: String, talk: [[String: Any]], tools: [Tool], use: Bool, words: Int = 16_000, effort: String, patient: Bool = false, key: String? = nil, dump: ((Data) -> Void)? = nil, _ chunk: (String) -> Void) async throws -> Reply {
+    static func say(_ m: Mind, system: String, talk: [[String: Any]], tools: [Tool], use: Bool, words: Int = 16_000, effort: String, patient: Bool = false, key: String? = nil, dump: ((Data) -> Void)? = nil, stumbled: (() -> Void)? = nil, _ chunk: (String) -> Void) async throws -> Reply {
         var q = Quirks.of(m), tries = 0, waits = 0
-        // In the middle of a job nobody else can take over from here, and an hour of work may hang on it. So a line that breaks, or a server that stumbles or starts again, gets about three minutes.
+        // In the middle of a job, or when there is no other brain, nobody else can take over from here, and an hour of work may hang on it. So a line that breaks, or a server that stumbles or starts again, gets about three minutes.
         // Not when part of the answer was already shown: it would come twice.
         var shown = false; let chunk: (String) -> Void = { shown = true; chunk($0) }
         func hold(_ why: String, _ s: Double? = nil, most: Int = 8) async throws -> Bool {
-            guard patient, !shown, waits < most else { return false }; waits += 1; Trail.add("  \(m.name) stumbled, trying again (\(waits)): \(why.prefix(120))"); try await Task.sleep(for: .seconds(min(30, s ?? 1.5 * pow(2, Double(waits))) * haste)); return true
+            guard patient, !shown, waits < most else { return false }; waits += 1; stumbled?(); Trail.add("  \(m.name) stumbled, trying again (\(waits)): \(why.prefix(120))"); try await Task.sleep(for: .seconds(min(30, s ?? 1.5 * pow(2, Double(waits))) * haste)); return true
         }
         while true {
             let r = try ask(m, q, system: system, talk: talk, tools: tools, use: use, words: words, effort: effort, stream: true, key: key); if let b = r.httpBody { dump?(b) }

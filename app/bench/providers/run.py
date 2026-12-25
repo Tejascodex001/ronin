@@ -67,7 +67,10 @@ def _():
 @test('a broken line or a server that stumbles in the middle of a job')
 def _(): o = ronin([mind('stumble', name='One')], job, env={'RONIN_HASTE': '.05'}); has(o, 'RONIN (One)', found, 'hello.txt'); assert o.count('step:') == 1, o; assert sum(b.get('stream', False) for b in posts()) == 5, len(posts())
 @test('the very first question arrives only in part')
-def _(): has(ronin([mind('early', name='One')], job, env={'RONIN_HASTE': '.05'}), 'RONIN (One)', found)
+def _(): has(ronin([mind('early', name='One')], job, env={'RONIN_HASTE': '.05'}), 'RONIN (One)', found); assert sum(b.get('stream', False) for b in posts()) == 3, len(posts())
+@test('a bad line at the very first question: patient when alone, else the next one takes it')
+def _():
+    has(ronin([mind('first', name='One')], job, env={'RONIN_HASTE': '.05'}), 'RONIN (One)', found, 'The line to One is bad'); has(ronin([mind('first', name='One'), mind(name='Two')], job, env={'RONIN_HASTE': '.05'}), 'RONIN (Two)', found)
 @test('the line dies in the middle of an answer')
 def _(): has(ronin([mind('breaks', name='One')], job), 'The first half, and the second half.')
 @test('lost halfway: nothing is done twice')

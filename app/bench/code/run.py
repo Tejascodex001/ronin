@@ -7,7 +7,7 @@ Afterwards tests he never saw decide: the ones that came with the real fix, or a
   python3 run.py work axum --app <Ronin binary>   let him work, then check
   python3 run.py check axum                       only check what is there now
 """
-import json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
+import contextlib, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 # Not in Documents: Docker may not read there, and just hangs.
 here = pathlib.Path(__file__).resolve().parent; HOME = pathlib.Path.home()
 work = HOME / "Ronin Bench/code"; store = pathlib.Path(os.environ.get("RONIN_BENCH_CACHE", HOME / "Library/Caches/ronin-bench"))
@@ -69,9 +69,12 @@ def prove(n, t):
 
 def go(n, t, app, extra):
     d = work / n; brain = (here / "../../brain.local").read_text().strip(); out = work / f"{n}.log"; t0 = time.time()
-    with out.open("w") as f: subprocess.run([app, "--quiet", "--brain", brain, *extra, "--ask", t["prompt"].replace("{DIR}", str(d)) + " Do it yourself, not through T3 Code."], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=t.get("seconds", 3600), env=env)
+    # Out of time is no reason not to look at what is there: the check still says whether the bug is gone.
+    late = ""
+    with out.open("w") as f, contextlib.suppress(subprocess.TimeoutExpired):
+        late = "out of time, "; subprocess.run([app, "--quiet", "--brain", brain, *extra, "--ask", t["prompt"].replace("{DIR}", str(d)) + " Do it yourself, not through T3 Code."], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=t.get("seconds", 3600), env=env); late = ""
     s = out.read_text().replace(brain, "SERVER"); out.write_text(s); took = time.time() - t0; why = check(n, t, d)
-    print(f"{'pass' if not why else 'FAIL'}  {n}  {took / 60:.1f} min  {s.count('  brain:')} thoughts  changed: " + sh("git add -AN; git diff --stat | tail -1", d)[1].strip(), flush=True); [print("   ", x) for x in why]
+    print(f"{'pass' if not why else 'FAIL'}  {n}  {took / 60:.1f} min  {s.count('  brain:')} thoughts  {late}changed: " + sh("git add -AN; git diff --stat | tail -1", d)[1].strip(), flush=True); [print("   ", x) for x in why]
 
 a = sys.argv[1:]; what, names = a[0], list(tasks) if a[1] == "all" else a[1].split(",")
 for n in names:

@@ -64,7 +64,7 @@ struct Args {
     }
 
     /// How much of a tool's answer the brain gets to see.
-    static func room(_ name: String) -> Int { ["gather": 30_000, "read_file": 24_000, "search_files": 22_000, "run_command": 14_000, "test_site": 20_000][name] ?? 12_000 }
+    static func room(_ name: String) -> Int { ["gather": 30_000, "read_file": 24_000, "search_files": 22_000, "run_command": 14_000, "notes_todo": 36_000, "test_site": 20_000][name] ?? 12_000 }
 
     /// His own tools, and two more when the user connected a service.
     static var all: [Tool] { own + Connect.tools }
@@ -139,6 +139,12 @@ struct Args {
             let n = Mac.isFolder(u) ? "\n\nA folder with \((try? FileManager.default.subpathsOfDirectory(atPath: u.path).count) ?? 0) items inside." : ""
             guard await b.ronin.confirm("Move \(u.lastPathComponent) to the Trash?", u.path + n, serious: true) else { return no }
             b.ronin.step("Trashing \(u.lastPathComponent)"); do { try Mac.trash(u); return "It's in the Trash." } catch { return "Could not move it to the Trash: \(error.localizedDescription)" } },
+        // MARK: notes
+        Tool("notes_todo", "The open to-dos in the user's notes (Obsidian or any folder of Markdown notes), all in one answer: their own first, with dates, details and a number each, the notes changed last, and the notes' own rules. Start here when they ask what they have to do, what matters most, or say that something is done. Then answer from it; read a note only when a detail is missing. When you name to-dos to the user, write a numbered list, most important first, one to-do of the notes on each line and at most seven, so that \"the first two\" is clear later.", [need("folder", "Full path of the notes. Leave out for the open Obsidian vault", optional: true), need("words", "Only to-dos with all these words, such as a person or a project. Leave out for everything", optional: true)]) { a, b in await Notes.list(a, b) },
+        Tool("notes_done", "Mark to-dos in the user's notes as done, all in one call. Each is ticked, dated if these notes do that, and moved with its details to the note's part for done things. \"The first two\" means the first two you named to the user: find each of them in the notes_todo answer and take its number and words from there. When the notes' rules want a line in a log or another note, send it along in add.", [
+            .init(name: "done", type: "array", about: "The to-dos that are done", optional: true, items: [need("number", "Its number from notes_todo. Not its place in your own answer", "integer"), need("text", "The first words of that to-do, copied from notes_todo"), need("note", "How it was solved: a link, a name, what came out. Leave out when nobody said more than that it is done", optional: true)]),
+            .init(name: "add", type: "array", about: "Lines to put into notes", optional: true, items: [need("file", "The note, as notes_todo writes it"), need("under", "The heading or line it goes under. Leave out for the end of the note", optional: true), need("text", "The line as it should stand there", blank: true)]),
+            need("folder", "Full path of the notes, if notes_todo was given one", optional: true)]) { a, b in await Notes.done(a, b) },
         // MARK: calendar, reminders, time
         Tool("calendar_events", "Read the user's calendar.", [need("start", "First day, YYYY-MM-DD"), need("days", "Number of days, 1 to 31", "integer")]) { a, b in
             b.ronin.step("Checking your calendar"); b.sawPrivate = true; b.sawOutside = true
@@ -219,7 +225,7 @@ struct Args {
             return "Saved and opened: \(u.path)" + (h.gone > 0 ? "\n\(h.gone) link\(h.gone == 1 ? "" : "s") to pages you never read \(h.gone == 1 ? "was" : "were") taken out." : "") + (h.kept == 0 ? "\nThe report links to no page that was read, so tell the user it is not backed by sources." : "") },
     ] + Schedules.tools
     /// `Tool` has its own `run`, so the program starter is reached by this name here.
-    static func Ronin_run(_ e: String, _ a: [String], _ d: URL, _ t: Double, tidy: Bool = false, env: [String: String] = [:]) async -> Ran { await run(e, a, cwd: d, timeout: t, cap: 4000, tail: 7500, tidy: tidy, env: Guard.surroundings().merging(env) { $1 }) }
+    static func Ronin_run(_ e: String, _ a: [String], _ d: URL, _ t: Double, tidy: Bool = false, env: [String: String] = [:]) async -> Ran { await run(e, a, cwd: d, timeout: t, cap: 4000, tail: 7500, tidy: tidy, low: true, env: Guard.surroundings().merging(env) { $1 }) }
 
     /// Tools that show on the screen, use the user's own data or go online. In the test bench they do nothing.
     private static let shown: Set<String> = ["open_app", "quit_app", "open_apps", "browser_page", "browser_tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_file", "calendar_events", "add_event", "add_reminder", "set_timer", "volume", "brightness", "media", "copy_text", "read_clipboard", "draft_email", "code_task", "agents", "use_connection", "web_search", "gather", "save_report"]
