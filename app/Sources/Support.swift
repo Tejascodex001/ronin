@@ -13,7 +13,8 @@ struct Config: Codable {
     var spot: [Double]? = nil   // where you dragged the icon to
     /// When he asks for a Yes: "never", "serious" (delete, send, buy, unusual commands) or "always". One for each brain.
     var askDeep = "never", askClaude = "never"
-    var speak = true
+    var speak = false        // most people would rather read
+    var speakAll = false     // or else only the short result
     var voice = 6            // Supertonic speaker: 6 = A, 9 = B, 7 = C
     var pitch = 0.96
     var metallic = true
@@ -30,6 +31,7 @@ struct Config: Codable {
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? z.model
         brainOn = try c.decodeIfPresent(Bool.self, forKey: .brainOn) ?? z.brainOn
         speak = try c.decodeIfPresent(Bool.self, forKey: .speak) ?? z.speak
+        speakAll = try c.decodeIfPresent(Bool.self, forKey: .speakAll) ?? z.speakAll
         voice = try c.decodeIfPresent(Int.self, forKey: .voice) ?? z.voice
         pitch = try c.decodeIfPresent(Double.self, forKey: .pitch) ?? z.pitch
         metallic = try c.decodeIfPresent(Bool.self, forKey: .metallic) ?? z.metallic

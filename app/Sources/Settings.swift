@@ -61,7 +61,8 @@ struct SettingsView: View {
         } header: { Text("What macOS lets him do") } footer: { foot("He never opens password apps, and only reads Terminal and T3 Code.") }
     }
     @ViewBuilder private var voice: some View {
-        Section("Speaking") { row("Speak answers out loud", "", $r.cfg.speak)
+        Section("Speaking") { row("Speak answers out loud", "Off: he only writes, and the voice takes up no memory.", $r.cfg.speak)
+            Picker("What he says", selection: $r.cfg.speakAll) { Text("Only the short result").tag(false); Text("Everything he writes").tag(true) }.disabled(!r.cfg.speak)
             Picker("Voice", selection: $r.cfg.voice) { Text("A: deepest").tag(6); Text("B: deep").tag(9); Text("C: higher, faster").tag(7) }; row("Metallic edge", "", $r.cfg.metallic)
             LabeledContent("Try it") { Button("Hear it") { r.voice.stop(); r.voice.say("This is how I sound now.", r.cfg) } } }
         Section { row("Microphone on when I open him", "", $r.cfg.listen) } header: { Text("Listening") } footer: { foot("Hands-free, he hears everything said near the Mac until you close him, and shows answers instead of speaking. Speech is turned into text on this Mac.") }

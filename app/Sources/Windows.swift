@@ -10,7 +10,7 @@ import SwiftUI
     init(_ r: Ronin, menu: NSMenu) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 44, height: 44), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false; backgroundColor = .clear; hasShadow = true; level = .statusBar; hidesOnDeactivate = false; collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        contentView = NSHostingView(rootView: Icon(r: r)); contentView?.menu = menu
+        contentView = NSHostingView(rootView: Icon(r: r, pulse: r.pulse)); contentView?.menu = menu
     }
     override func sendEvent(_ e: NSEvent) {
         switch e.type {

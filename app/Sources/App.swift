@@ -146,7 +146,7 @@ import SwiftUI
             // His face in every mood, at the size it has on screen and larger, and the app's own picture.
             let moods: [(Ronin.Mood, Bool)] = [(.idle, false), (.listening, false), (.thinking, false), (.working, false), (.speaking, false), (.asking, false), (.idle, true)]
             await draw(VStack(spacing: 14) { ForEach([44.0, 22.0, 110.0], id: \.self) { z in HStack(spacing: 14) { ForEach(moods.indices, id: \.self) { i in
-                IconFrame(ring: moods[i].1 ? Ronin.Mood.listening.color : moods[i].0.color.opacity(moods[i].0 == .idle ? 0.22 : 0.85)) { MarkPicture(mood: moods[i].0, glad: moods[i].1, level: 0.4, t: 1).frame(width: z * 0.77, height: z * 0.77) }.frame(width: z, height: z) } } }
+IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z, height: z) } } }
                 HStack(spacing: 20) { Image(nsImage: Delegate.menuMark()); Image(nsImage: Delegate.menuMark()).resizable().frame(width: 72, height: 72) }.foregroundStyle(.white) }.padding(20), 940, 340, "moods")
             await draw(AppPicture(), 1024, 1024, "app-icon")
         }

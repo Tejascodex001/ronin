@@ -170,10 +170,16 @@ import SwiftUI
         if Task.isCancelled { return }
         if !(reply.isEmpty && c.trimmed.isEmpty) { reply += c }; unsaid += c
         while let r = unsaid.range(of: "[.!?…][\"”']?\\s+|\\n+", options: .regularExpression) {
-            let s = String(unsaid[..<r.upperBound]); unsaid.removeSubrange(..<r.upperBound); if aloud { voice.say(s, cfg) }
+            let s = String(unsaid[..<r.upperBound]); unsaid.removeSubrange(..<r.upperBound); if aloud, cfg.speakAll { voice.say(s, cfg) }
         }
     }
-    private func flush() { reply = reply.trimmed; if aloud { voice.say(unsaid, cfg) }; unsaid = "" }
+    private func flush() { reply = reply.trimmed; if aloud { voice.say(cfg.speakAll ? unsaid : Ronin.gist(reply), cfg) }; unsaid = "" }
+    /// What is worth saying out loud: the first two sentences of the last part, which is where the result stands.
+    static func gist(_ s: String) -> String {
+        let part = s.components(separatedBy: "\n").map(\.trimmed).last { $0.contains(where: \.isLetter) } ?? ""; var out = "", n = 0
+        part.enumerateSubstrings(in: part.startIndex..., options: .bySentences) { x, _, _, stop in out += x ?? ""; n += 1; if n == 2 || out.count > 200 { stop = true } }
+        return out.trimmed
+    }
 
     // MARK: used by the tools
     /// `quiet` is for hands-on work (clicks, typing, scrolling): it happens on your screen, so the panel says nothing.
