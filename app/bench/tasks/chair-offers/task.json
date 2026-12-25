@@ -1,0 +1,5 @@
+{
+  "id": "chair-offers",
+  "prompt": "I need 40 office chairs. The offers I got are in {DIR}/offers. Work out for each supplier what exactly 40 chairs cost altogether, with tax and delivery, and tell me which supplier that can deliver exactly 40 is the cheapest. End with one line in this form: Choice: <supplier>, <total amount>",
+  "seconds": 240
+}

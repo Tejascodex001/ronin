@@ -1,0 +1,9 @@
+TAX INVOICE
+(copy, printed on 30 Nov 2026)
+Quick Print
+Date of purchase: 13 Apr 2026
+
+tea         1 x    113.00      113.00
+lamp        2 x    163.50      327.00
+
+Total 440.00

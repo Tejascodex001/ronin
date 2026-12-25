@@ -1,0 +1,5 @@
+{
+  "id": "reminder-letters",
+  "prompt": "Write reminder letters for our club from {DIR}/template.txt and {DIR}/members.csv. Make one file for each member who still owes money, in {DIR}/letters, named after the member number, for example 104.txt. Members who owe nothing, or who have paid too much, get no letter.\n\nIn the letter, replace every {{...}} with that member's details. Write amounts like 1,250.00 and dates like 5 January 2027. The part between [IF LATE BEFORE] and [END] is only for members with \"yes\" in the column late_before; for the others leave that part out. The two marker lines themselves must never be in a letter. Do not change anything else in the text.",
+  "seconds": 300
+}

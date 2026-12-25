@@ -1,0 +1,5 @@
+{
+  "id": "meeting-minutes",
+  "prompt": "Read the whole of {DIR}/minutes.txt, the minutes of our festival committee from January to October. What was finally decided about the festival? End your answer with exactly these four lines, filled in with what holds after the last meeting:\nDate: \nPlace: \nBudget: \nLead: ",
+  "seconds": 240
+}

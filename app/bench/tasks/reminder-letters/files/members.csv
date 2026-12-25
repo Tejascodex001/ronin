@@ -1,0 +1,11 @@
+number,first_name,last_name,fee,paid,late_before,due_date,year
+101,Asha,Rao,6000,6000,no,2027-01-05,2026
+102,Bimal,Sen,6000,4750,yes,2027-01-05,2026
+103,Clara,D'Mello,4000,4500,yes,2027-01-05,2026
+104,Devika Rani,Nair,6000,0,no,2027-01-15,2026
+105,Eknath,Shinde,3000,2100.50,no,2027-02-01,2026
+106,Fatima,Ansari,6000,,yes,2027-01-31,2026
+107,Gita,Rao,3000,2999.25,no,2027-01-05,2026
+108,Hari,Om,4000,4000.00,yes,2027-01-05,2026
+110,Isha,Van der Berg,12000,2000,yes,2027-02-10,2026
+111,"Joseph, Jr.",Thomas,4000,3000,no,2027-01-05,2026

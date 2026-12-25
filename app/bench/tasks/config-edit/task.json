@@ -1,0 +1,5 @@
+{
+  "id": "config-edit",
+  "prompt": "In the settings file {DIR}/server.ini, make exactly three changes: for the staging server set the port to 8443, for the production server turn email_alerts off, and in the backup section raise keep_days from 14 to 30. Change nothing else at all: every comment, space, blank line and line ending must stay as it is.",
+  "seconds": 180
+}

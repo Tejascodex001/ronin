@@ -1,0 +1,10 @@
+Cafe Monsoon
+Bill 721   21.05.26
+
+tea         4 x     41.00      164.00
+batteries   4 x    309.50    1,238.00
+rope        3 x    222.00      666.00
+
+Total 2,068.00
+Returned at the counter: 1 rope -222.00
+Paid 1,846.00

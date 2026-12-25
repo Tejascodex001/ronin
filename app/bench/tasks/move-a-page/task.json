@@ -1,0 +1,5 @@
+{
+  "id": "move-a-page",
+  "prompt": "Our handbook is a folder of linked Markdown and HTML pages: {DIR}/handbook. Move the page handbook/guide.md to handbook/setup/start.md and correct the links, so that every link that worked before still works and leads to the same place: links to that page from the other pages, and the links inside the moved page. Change nothing else, neither the wording of the links nor pages that are not affected.",
+  "seconds": 300
+}

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paper &amp; Mug</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Paper &amp; Mug</h1>
+    <nav><a href="index.html">Shop</a> <a href="abuot.html">About us</a></nav>
+  </header>
+  <main>
+    <p class="note">10% off when you order for 1,000 rupees or more.</p>
+    <section class="products">
+      <article>
+        <img src="images/mug.svg" alt="A blue mug">
+        <h2>Mug</h2>
+        <p class="price">350 rupees</p>
+        <button type="button" data-id="mug">Add to cart</button>
+      </article>
+      <article>
+        <img src="images/notebok.svg" alt="A notebook">
+        <h2>Notebook</h2>
+        <p class="price">120 rupees</p>
+        <button type="button" data-id="notebook">Add to cart</button>
+      </article>
+      <article>
+        <img src="images/pen.svg" alt="A pen">
+        <h2>Pen</h2>
+        <p class="price">45 rupees</p>
+        <button type="button" data-id="pencil">Add to cart</button>
+      </article>
+    </section>
+    <section>
+      <h2>Your cart</h2>
+      <ul id="cart"></ul>
+      <p>Total: <strong id="total">0</strong> rupees</p>
+      <button type="button" id="clear">Empty the cart</button>
+    </section>
+    <form id="news">
+      <label for="email">Get our news by email</label>
+      <input id="email" type="text">
+      <button>Sign up</button>
+      <p id="news-message" role="status"></p>
+    </form>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

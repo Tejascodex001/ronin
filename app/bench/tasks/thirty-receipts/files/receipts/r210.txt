@@ -1,0 +1,11 @@
+Blue Tailors
+Bill 210   29 Jul 2026
+
+milk        1 x     65.50       65.50
+glue        4 x    341.50    1,366.00
+tea         4 x    273.00    1,092.00
+
+Subtotal 2,523.50
+Discount 10% -252.35
+TOTAL 2,271.15
+You saved 252.35 today!

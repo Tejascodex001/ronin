@@ -1,0 +1,5 @@
+{
+  "id": "trip-costs",
+  "prompt": "In {DIR}/trip.txt I wrote down who paid what on our trip. Work out how much each of us five gets back or still has to pay once everything is shared fairly the way the notes say. Write it to {DIR}/balances.csv with the columns name,balance: one row per person, first names only, two decimals, a plus amount (no sign needed) for someone who gets money back and a minus amount for someone who still has to pay. Then tell me who has to pay the most.",
+  "seconds": 240
+}

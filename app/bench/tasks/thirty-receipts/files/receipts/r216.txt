@@ -1,0 +1,11 @@
+Blue Tailors
+Bill 216   Jul 13, 2026
+
+tea         1 x    282.00      282.00
+batteries   3 x    369.00    1,107.00
+nails       4 x    267.50    1,070.00
+
+Subtotal 2,459.00
+Discount 10% -245.90
+TOTAL 2,213.10
+You saved 245.90 today!

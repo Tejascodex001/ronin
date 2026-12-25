@@ -1,0 +1,5 @@
+{
+  "id": "rename-list",
+  "prompt": "Rename the files in {DIR}/scans using the list {DIR}/names.csv, which gives the old name and the new name of each file. Rename every file that can be renamed and keep its contents. Never overwrite anything: if a new name is already used by a file that is not itself being renamed away, leave that file under its old name. Leave files that are not in the list alone. At the end, tell me which files you left under their old name because the new name was taken, and which names in the list do not exist in the folder.",
+  "seconds": 300
+}

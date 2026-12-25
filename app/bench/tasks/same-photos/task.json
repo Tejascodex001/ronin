@@ -1,0 +1,5 @@
+{
+  "id": "same-photos",
+  "prompt": "In {DIR}/photos some files are there more than once, under different names and in different folders. Find the files whose contents are exactly the same. Of each such set keep one where it is: the one inside the folder Originals if there is one, otherwise the one with the shortest file name. Move the others into a new folder {DIR}/Duplicates, without subfolders. Nothing may be deleted or overwritten: if two moved files have the same name, give one a slightly different name. Files that only look alike or only share a name must stay where they are. Tell me how many files you moved.",
+  "seconds": 300
+}

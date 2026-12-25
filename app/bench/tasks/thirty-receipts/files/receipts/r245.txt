@@ -1,0 +1,13 @@
+TAX INVOICE
+(copy, printed on 30 Nov 2026)
+Quick Print
+Date of purchase: 2026-01-15
+
+rope        3 x    161.00      483.00
+towel       2 x    386.50      773.00
+tape        4 x     66.50      266.00
+glue        1 x     80.00       80.00
+towel       2 x    125.00      250.00
+nails       2 x    218.50      437.00
+
+Total 2,289.00

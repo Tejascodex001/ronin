@@ -1,0 +1,17 @@
+Riverside Badminton Club
+
+To {{full name}}
+Member number {{number}}
+
+Dear {{first name}},
+
+our books say that {{amount}} rupees of your fee for {{year}} are still open.
+Please pay the {{amount}} rupees by {{due date}}.
+
+[IF LATE BEFORE]
+This is not the first time. If the money is not here by {{due date}}, we have to
+give your place to someone on the waiting list.
+[END]
+
+Thank you, and see you on the court!
+Rohan Kale, treasurer

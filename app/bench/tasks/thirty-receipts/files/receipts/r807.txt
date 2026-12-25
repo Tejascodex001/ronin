@@ -1,0 +1,13 @@
+Metro Medicals
+Bill 807   25 Aug 2026
+
+towel       3 x    430.00    1,290.00
+rope        3 x    354.50    1,063.50
+milk        2 x    260.50      521.00
+cups        1 x    147.50      147.50
+tea         1 x    265.00      265.00
+batteries   3 x    224.50      673.50
+
+Total 3,960.50
+Voucher -100.00
+Left to pay, paid in cash 3,860.50
