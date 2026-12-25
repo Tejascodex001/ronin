@@ -2,17 +2,11 @@ import Foundation
 
 /// Settings, kept in ~/Library/Application Support/Ronin/config.json.
 struct Config: Codable {
-    /// Where DeepSeek runs. The address comes from brain.local when the app is built, so it is not in the code.
-    var brainURL = Bundle.main.object(forInfoDictionaryKey: "RoninBrain") as? String ?? "http://localhost:8888/v1"
-    var model = "DeepSeek-V4.1-Flash-1214-DERISKED"
-    var brainOn = true       // DeepSeek on the DGX first; Claude takes over when it can't be reached
-    var claudeBackup = true  // Claude answers when DeepSeek is off or unreachable
-    var claude = "claudeAgent", claudeModel = "claude-sonnet-5-6"
+    /// The brains, first choice first. The next one answers when the one before it can't be reached.
+    var minds = Mind.first()
     var coder = "claudeAgent", coderModel = "claude-opus-5-6"   // for new T3 Code threads
     var listen = true        // opening him also switches the microphone on, hands-free
     var spot: [Double]? = nil   // where you dragged the icon to
-    /// When he asks for a Yes: "never", "serious" (delete, send, buy, unusual commands) or "always". One for each brain.
-    var askDeep = "never", askClaude = "never"
     var speak = true
     var voice = 6            // Supertonic speaker: 6 = A, 9 = B, 7 = C
     var pitch = 0.96
@@ -26,29 +20,35 @@ struct Config: Codable {
     init() {}
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self), z = Config()
-        brainURL = try c.decodeIfPresent(String.self, forKey: .brainURL) ?? z.brainURL
-        model = try c.decodeIfPresent(String.self, forKey: .model) ?? z.model
-        brainOn = try c.decodeIfPresent(Bool.self, forKey: .brainOn) ?? z.brainOn
+        minds = try c.decodeIfPresent([Mind].self, forKey: .minds) ?? Config.old(d) ?? z.minds
         speak = try c.decodeIfPresent(Bool.self, forKey: .speak) ?? z.speak
         voice = try c.decodeIfPresent(Int.self, forKey: .voice) ?? z.voice
         pitch = try c.decodeIfPresent(Double.self, forKey: .pitch) ?? z.pitch
         metallic = try c.decodeIfPresent(Bool.self, forKey: .metallic) ?? z.metallic
-        claudeBackup = try c.decodeIfPresent(Bool.self, forKey: .claudeBackup) ?? z.claudeBackup
-        claude = try c.decodeIfPresent(String.self, forKey: .claude) ?? z.claude
-        claudeModel = try c.decodeIfPresent(String.self, forKey: .claudeModel) ?? z.claudeModel
         coder = try c.decodeIfPresent(String.self, forKey: .coder) ?? z.coder
         coderModel = try c.decodeIfPresent(String.self, forKey: .coderModel) ?? z.coderModel
         listen = try c.decodeIfPresent(Bool.self, forKey: .listen) ?? z.listen
-        askDeep = try c.decodeIfPresent(String.self, forKey: .askDeep) ?? z.askDeep
-        askClaude = try c.decodeIfPresent(String.self, forKey: .askClaude) ?? z.askClaude
         spot = try c.decodeIfPresent([Double].self, forKey: .spot)
         showSteps = try c.decodeIfPresent(Bool.self, forKey: .showSteps) ?? z.showSteps
         showRing = try c.decodeIfPresent(Bool.self, forKey: .showRing) ?? z.showRing
     }
-    static func load() -> Config { (try? JSONDecoder().decode(Config.self, from: Data(contentsOf: file))) ?? Config() }
+    /// Settings from before there was a list: one DeepSeek server, and Claude behind it. Both come over with their models, switches and "ask me" choices.
+    private enum Old: String, CodingKey, CaseIterable { case brainURL, model, brainOn, claudeBackup, claude, claudeModel, askDeep, askClaude }
+    private static func old(_ d: Decoder) -> [Mind]? {
+        guard let c = try? d.container(keyedBy: Old.self), !c.allKeys.isEmpty else { return nil }
+        func text(_ k: Old) -> String? { try? c.decodeIfPresent(String.self, forKey: k) }
+        func yes(_ k: Old) -> Bool? { try? c.decodeIfPresent(Bool.self, forKey: k) }
+        var a = Mind.deepseek(text(.brainURL) ?? Bundle.main.object(forInfoDictionaryKey: "RoninBrain") as? String ?? ""), b = Mind.claude()
+        a.model = text(.model) ?? a.model; a.on = yes(.brainOn) ?? true; a.ask = text(.askDeep) ?? "never"
+        b.account = text(.claude) ?? b.account; b.model = text(.claudeModel) ?? b.model; b.on = yes(.claudeBackup) ?? true; b.ask = text(.askClaude) ?? "never"
+        return a.url.isEmpty ? [b] : [a, b]
+    }
+    static func load(_ f: URL = file) -> Config { (try? JSONDecoder().decode(Config.self, from: Data(contentsOf: f))) ?? Config() }
     func save() {
         try? FileManager.default.createDirectory(at: Config.dir, withIntermediateDirectories: true)
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        // Before the list of brains is written for the first time, the old file is put aside, so going back to an older Ronin loses nothing.
+        if let d = try? Data(contentsOf: Config.file), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], j["minds"] == nil { try? d.write(to: Config.dir.appending(path: "config.before-brains.json")) }
         try? e.encode(self).write(to: Config.file, options: .atomic)
     }
 }

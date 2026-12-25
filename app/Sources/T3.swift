@@ -11,12 +11,14 @@ enum T3 {
     private static let data = NSHomeDirectory() + "/.t3/userdata/"
 
     /// The Claudes set up in T3 Code. The first one has no name of its own there.
-    static func accounts() -> [Account] {
-        guard let d = FileManager.default.contents(atPath: data + "settings.json"), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let all = j["providerInstances"] as? [String: [String: Any]] else { return [Account(id: "claudeAgent", name: "Claude 1", home: nil)] }
-        let l = all.filter { $0.value["driver"] as? String == "claudeAgent" && $0.value["enabled"] as? Bool != false }.map { k, v in
-            Account(id: k, name: v["displayName"] as? String ?? (k == "claudeAgent" ? "Claude 1" : k), home: ((v["config"] as? [String: Any])?["homePath"] as? String).flatMap { $0.isEmpty ? nil : ($0 as NSString).expandingTildeInPath })
+    static func accounts() -> [Account] { accounts("claudeAgent", "Claude 1") }
+    /// The same for another program, such as "codex". Without T3 Code there is one account: the normal login of that program.
+    static func accounts(_ driver: String, _ plain: String) -> [Account] {
+        guard let d = FileManager.default.contents(atPath: data + "settings.json"), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let all = j["providerInstances"] as? [String: [String: Any]] else { return [Account(id: driver, name: plain, home: nil)] }
+        let l = all.filter { $0.value["driver"] as? String == driver && $0.value["enabled"] as? Bool != false }.map { k, v in
+            Account(id: k, name: v["displayName"] as? String ?? (k == driver ? plain : k), home: ((v["config"] as? [String: Any])?["homePath"] as? String).flatMap { $0.isEmpty ? nil : ($0 as NSString).expandingTildeInPath })
         }.sorted { $0.name < $1.name }
-        return l.isEmpty ? [Account(id: "claudeAgent", name: "Claude 1", home: nil)] : l
+        return l.isEmpty ? [Account(id: driver, name: plain, home: nil)] : l
     }
     static func account(_ id: String) -> Account? { accounts().first { $0.id == id } }
 

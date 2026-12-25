@@ -22,7 +22,7 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ n: Notification) {
         ronin = Ronin(resources: res); Ring.on = ronin.cfg.showRing
-        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--show-config", "--check", "--near", "--keytest"].contains($0) }) { Task { await headless() }; return }
         if !args.contains("--demo"), NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").count > 1 { NSApp.terminate(nil); return }
         ronin.voice.silent = args.contains("--quiet")
         menus()
@@ -46,7 +46,7 @@ import SwiftUI
     }
     /// Opening the app again, from Spotlight or the Dock, brings him back and opens the panel.
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if card != nil { type() }; return false }
-    func applicationWillTerminate(_ n: Notification) { Servers.quit(); ronin?.brain.claude.quit() }
+    func applicationWillTerminate(_ n: Notification) { Servers.quit(); ronin?.brain.quitLogins() }
     /// The icon sits where you left it, or in the bottom right corner. The panel opens towards the free side.
     func place() {
         let z = CGFloat(44), main = NSScreen.main?.visibleFrame ?? .zero; var p = NSPoint(x: main.maxX - z - 16, y: main.minY + 16)
@@ -98,13 +98,12 @@ import SwiftUI
         func add(_ t: String, _ a: Selector, on: Bool = false, tag: Int = 0, to: NSMenu? = nil) { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; i.state = on ? .on : .off; i.tag = tag; (to ?? m).addItem(i) }
         m.addItem(withTitle: "⌃⌥Space: tap to open or stop, hold to talk", action: nil, keyEquivalent: ""); m.addItem(.separator())
         add("Stop", #selector(halt)); add("Type to Ronin…", #selector(type)); add(ronin.live ? "Turn microphone off" : "Turn microphone on", #selector(toggleMic)); add(icon.isVisible ? "Hide Ronin" : "Show Ronin", #selector(toggleShow)); m.addItem(.separator())
-        add("Settings…", #selector(openSettings)); add("Use DeepSeek on the DGX", #selector(toggleBrain), on: ronin.cfg.brainOn); add("Claude as backup", #selector(toggleClaude), on: ronin.cfg.claudeBackup); add("Speak out loud", #selector(toggleVoice), on: ronin.cfg.speak); add("Show the steps", #selector(toggleSteps), on: ronin.cfg.showSteps)
+        add("Settings…", #selector(openSettings)); for (i, b) in ronin.cfg.minds.enumerated() { add("Use \(b.name)", #selector(toggleBrain(_:)), on: b.on, tag: i) }; add("Speak out loud", #selector(toggleVoice), on: ronin.cfg.speak); add("Show the steps", #selector(toggleSteps), on: ronin.cfg.showSteps)
         let v = NSMenu(); for (t, s) in [("A: deepest", 6), ("B: deep", 9), ("C: higher, faster", 7)] { add(t, #selector(pickVoice(_:)), on: ronin.cfg.voice == s, tag: s, to: v) }; v.addItem(.separator()); add("Metallic edge", #selector(toggleMetal), on: ronin.cfg.metallic, to: v)
         let vi = NSMenuItem(title: "Voice", action: nil, keyEquivalent: ""); vi.submenu = v; m.addItem(vi); m.addItem(.separator())
         add("Open settings folder", #selector(folder)); add("Show what he did", #selector(trail)); m.addItem(withTitle: "Quit Ronin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
     @objc func trail() { if FileManager.default.fileExists(atPath: Trail.file.path) { NSWorkspace.shared.open([Trail.file], withApplicationAt: URL(filePath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration()) } }
-    @objc func toggleClaude() { ronin.cfg.claudeBackup.toggle() }
     @objc func openSettings() {
         if settings == nil { let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 500), styleMask: [.titled, .closable], backing: .buffered, defer: false); w.title = "Ronin Settings"; w.isReleasedWhenClosed = false; w.center(); settings = w }
         settings?.contentView = NSHostingView(rootView: SettingsView(r: ronin)); NSApp.activate(); settings?.makeKeyAndOrderFront(nil)
@@ -112,7 +111,7 @@ import SwiftUI
     @objc func halt() { ronin.stop() }
     @objc func toggleShow() { if icon.isVisible { ronin.close(); icon.orderOut(nil) } else { icon.orderFrontRegardless() } }
     @objc func toggleMic() { ronin.live ? ronin.endLive() : ronin.beginLive() }
-    @objc func toggleBrain() { ronin.cfg.brainOn.toggle() }
+    @objc func toggleBrain(_ i: NSMenuItem) { if ronin.cfg.minds.indices.contains(i.tag) { ronin.cfg.minds[i.tag].on.toggle() } }
     @objc func toggleSteps() { ronin.cfg.showSteps.toggle() }
     @objc func toggleVoice() { ronin.cfg.speak.toggle(); if !ronin.cfg.speak { ronin.voice.stop() } }
     @objc func toggleMetal() { ronin.cfg.metallic.toggle(); ronin.voice.say("This is how I sound now.", ronin.cfg) }
@@ -121,12 +120,10 @@ import SwiftUI
 
     // MARK: test modes
     func headless() async {
-        setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; Trail.off = true; ronin.cfg.brainOn = false; ronin.cfg.claudeBackup = false
-        if let c = value("--claude") { ronin.cfg.claude = c; ronin.cfg.claudeBackup = true; ronin.cfg.claudeModel = value("--model") ?? "claude-haiku-5-5" }
+        setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; Trail.off = true; await brains()
         if let t = value("--t3") { T3.cli = t }
         ronin.picks = value("--pick")?.components(separatedBy: "|") ?? []
         if args.contains("--lists") { for a in T3.accounts() { print("account", a.id, "|", a.name) }; for p in T3.projects().prefix(5) { print("project", p.title, "|", p.path) } }
-        if let b = value("--brain") { ronin.cfg.brainURL = b; ronin.cfg.brainOn = true }
         if let t = value("--say"), let o = value("--out") { let took = ronin.voice.render(t, ronin.cfg, to: URL(filePath: o)); print("made in", took ?? -1) }
         if let f = value("--hear") { do { print("heard:", try await ronin.ear.hear(file: URL(filePath: f), hints: ["Ronin"] + Mac.apps().map(\.name))) } catch { print("hearing failed:", error) } }
         if args.contains("--memory") {
@@ -146,7 +143,7 @@ import SwiftUI
         for (i, x) in args.enumerated() where x == "--tool" && i + 2 < args.count { print("\(args[i + 1]) ->", (await Tools.call(args[i + 1], args[i + 2], ronin.brain)).prefix(Int(value("--cut") ?? "") ?? 400)) }
         for (i, x) in args.enumerated() where x == "--ask" && i + 1 < args.count {
             print("YOU:", args[i + 1]); let t = Date(); ronin.hits = []; ronin.reply = ""; await ronin.work(args[i + 1])
-            print("RONIN (\(ronin.by)):", ronin.reply); if let p = ronin.brain.claude.pid { print("  claude process", memoryMB(p), "MB") }; ronin.hits.prefix(3).forEach { print("   -", $0.title, "|", $0.isFile ? "file" : $0.target) }; print(String(format: "  (%.2fs)", Date().timeIntervalSince(t)))
+            print("RONIN (\(ronin.by)):", ronin.reply); if let p = ronin.brain.pid { print("  helper process", memoryMB(p), "MB") }; ronin.hits.prefix(3).forEach { print("   -", $0.title, "|", $0.isFile ? "file" : $0.target) }; print(String(format: "  (%.2fs)", Date().timeIntervalSince(t)))
         }
         // "--talk A|2|B" says A, waits two seconds and cuts in with B, like a person would.
         if let t = value("--talk") {
@@ -158,7 +155,26 @@ import SwiftUI
             await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(600))
         }
         if let f = value("--live") { let t0 = Date(); ronin.beginLive(file: URL(filePath: f)); while ronin.live, Date().timeIntervalSince(t0) < (Double(value("--for") ?? "") ?? 40) { try? await Task.sleep(for: .milliseconds(100)) }; await ronin.finished(); print("RONIN (\(ronin.by)):", ronin.reply.prefix(600)) }
-        Screen.rest(); Servers.quit(); ronin.brain.claude.quit(); exit(0)
+        Screen.rest(); Servers.quit(); ronin.brain.quitLogins(); exit(0)
+    }
+    /// Which brains a test uses: only the ones it names, in this order. `--config` reads another settings file, `--minds` a list of brains, `--keys` made-up keys for them.
+    func brains() async {
+        let mine = ronin.cfg.minds; Quirks.off = true; ronin.cfg.minds = []
+        func json<T: Decodable>(_ f: String, _ t: T.Type) -> T? { value(f).flatMap { try? JSONDecoder().decode(t, from: Data(contentsOf: URL(filePath: $0))) } }
+        if let k = json("--keys", [String: String].self) { Keys.fake = k }; if let c = value("--config") { ronin.cfg = Config.load(URL(filePath: c)) }
+        if args.contains("--show-config"), let d = { let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]; return try? e.encode(ronin.cfg) }() { print(String(decoding: d, as: UTF8.self)) }
+        Claude.fake = value("--claude-exe"); Codex.fake = value("--codex-exe"); if let t = value("--tailscale") { Near.tailscale = [t] }
+        if let b = value("--brain") { var m = mine.first { $0.id == "deepseek" } ?? .deepseek(b); m.url = b; m.on = true; if let x = value("--model"), value("--claude") == nil { m.model = x }; ronin.cfg.minds.append(m) }
+        if let l = json("--minds", [Mind].self) { ronin.cfg.minds += l }
+        if let c = value("--claude") { var m = Mind.claude(c, value("--model") ?? "claude-haiku-5-5"); m.ask = mine.first { $0.kind == .claude }?.ask ?? "never"; ronin.cfg.minds.append(m) }
+        if let x = value("--codex") { var m = Mind(); m.kind = .codex; m.name = "ChatGPT"; m.model = x == "auto" ? "" : x; ronin.cfg.minds.append(m) }
+        if args.contains("--check") { for m in ronin.cfg.minds { print("check \(m.name):", await BrainPage.check(m, key: nil).text) } }
+        if args.contains("--near") { if let p = value("--ports") { Near.ports = p.components(separatedBy: ",").compactMap { Int($0).map { ($0, "Model server") } } }; for f in await Near.look() { print("found", f.name, "|", f.place, "|", f.url, "|", f.models.joined(separator: ", ")) } }
+        // Whether a key survives an update: "make" with one build, "read" with the next. macOS may not put up a question while this runs.
+        if let w = value("--keytest") {
+            var m = Mind(); m.id = "test"; m.url = "https://keytest.invalid/v1"; m.name = "test"; if let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SecKeychainSetUserInteractionAllowed") { _ = unsafeBitCast(f, to: (@convention(c) (UInt8) -> Int32).self)(0) }
+            switch w { case "make": print("key", Keys.save("made-up-key-123", m) ?? "saved"); case "read": print("key", Keys.read(m) == "made-up-key-123" ? "read" : "NOT readable"); default: Keys.forget(m); print("key", Keys.read(m) == nil ? "gone" : "STILL there") }
+        }
     }
     /// Shows him for real and writes pictures of the icon and panel, for checking without anyone at the Mac.
     func demo() async {

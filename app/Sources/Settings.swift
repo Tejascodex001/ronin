@@ -12,8 +12,6 @@ struct SettingsView: View {
     @State var page: Page? = .general
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var trouble = ""
-    @State private var link = ""
-    @State private var checking = false
     @State private var facts: [String] = []
     @State private var allowed: [Screen.Permission] = Screen.permissions()
     let accounts = T3.accounts()
@@ -22,7 +20,7 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             List(Page.allCases, selection: $page) { Label($0.rawValue, systemImage: $0.icon).tag($0) }.listStyle(.sidebar).frame(width: 170)
             Divider()
-            Form { switch page ?? .general { case .general: general; case .brain: brain; case .safety: safety; case .voice: voice; case .coding: coding; case .memory: memory } }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Form { switch page ?? .general { case .general: general; case .brain: BrainPage(r: r); case .safety: safety; case .voice: voice; case .coding: coding; case .memory: memory } }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
         }.frame(width: 680, height: 500)
             // A permission is given in System Settings, so look again when the user comes back.
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in allowed = Screen.permissions(); login = SMAppService.mainApp.status == .enabled }
@@ -42,17 +40,9 @@ struct SettingsView: View {
             LabeledContent("Talk to him") { Text("Hold ⌃⌥Space").foregroundStyle(.secondary) }
         } header: { Text("Starting") }
     }
-    @ViewBuilder private var brain: some View {
-        Section { row("Use DeepSeek", "Runs on your own server.", $r.cfg.brainOn)
-            LabeledContent("Server") { HStack { Text(link.isEmpty ? "Not checked yet" : link).foregroundStyle(.secondary); Button(checking ? "Checking…" : "Check") { Task { await check() } }.disabled(checking || !r.cfg.brainOn) } }
-        } header: { Text("First choice") }
-        Section { row("Use Claude when DeepSeek can't be reached", "", $r.cfg.claudeBackup)
-            who("Account", $r.cfg.claude).disabled(!r.cfg.claudeBackup); model($r.cfg.claudeModel).disabled(!r.cfg.claudeBackup)
-        } header: { Text("Backup") } footer: { foot("When Claude answers, what you say and what Ronin reads for you goes to Anthropic under that account.") }
-    }
     @ViewBuilder private var safety: some View {
-        Section { ask("While DeepSeek answers", $r.cfg.askDeep); ask("While Claude answers", $r.cfg.askClaude)
-        } header: { Text("Ask me before he acts") } footer: { foot("Serious things: deleting, sending, buying, replacing files, and commands that change something.\n\nWhatever you pick, he always asks before opening a port, sending files away or running code straight from the internet. He never runs commands that could damage macOS, weaken its security or read your passwords.") }
+        Section { if r.cfg.minds.isEmpty { Text("Pick a brain first, on the Brain page.").foregroundStyle(.secondary) }; ForEach($r.cfg.minds) { $m in ask("While \(m.name) answers", $m.ask) }
+        } header: { Text("Ask me before he acts") } footer: { foot("Each brain has its own setting. For one that belongs to a company, asking for serious things is a good start.\n\nSerious things: deleting, sending, buying, replacing files, and commands that change something.\n\nWhatever you pick, he always asks before opening a port, sending files away or running code straight from the internet. He never runs commands that could damage macOS, weaken its security or read your passwords.") }
         Section { ForEach(allowed, id: \.name) { p in LabeledContent(p.name) { if p.ok { Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green) } else { Button("Allow…") { p.ask() } } } }
         } header: { Text("What macOS lets him do") } footer: { foot("He never opens password apps, and only reads Terminal and T3 Code.") }
     }
@@ -79,12 +69,6 @@ struct SettingsView: View {
     private func who(_ t: String, _ b: Binding<String>) -> some View { Picker(t, selection: b) { ForEach(accounts) { Text($0.name).tag($0.id) }; if !accounts.contains(where: { $0.id == b.wrappedValue }) { Text("Missing: \(b.wrappedValue)").tag(b.wrappedValue) } } }
     private func model(_ b: Binding<String>) -> some View { Picker("Model", selection: b) { ForEach(Claude.models, id: \.0) { Text($0.1).tag($0.0) }; if !Claude.models.contains(where: { $0.0 == b.wrappedValue }) { Text(b.wrappedValue).tag(b.wrappedValue) } } }
     private func ask(_ t: String, _ b: Binding<String>) -> some View { Picker(t, selection: b) { Text("Never").tag("never"); Text("Only for serious things").tag("serious"); Text("Always").tag("always") } }
-    private func check() async {
-        guard let u = URL(string: r.cfg.brainURL + "/models") else { link = "The address is not valid"; return }; checking = true; defer { checking = false }
-        let t = Date(); var q = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5); q.httpMethod = "GET"
-        let ok = ((try? await URLSession.shared.data(for: q))?.1 as? HTTPURLResponse)?.statusCode == 200
-        link = ok ? "Connected, answers in \(Int(Date().timeIntervalSince(t) * 1000)) ms" : "Can't be reached"
-    }
     private static func lines() -> [String] { ((try? String(contentsOf: Config.memory, encoding: .utf8)) ?? "").components(separatedBy: "\n") }
     static func remembered() -> [String] { lines().filter { !$0.trimmed.isEmpty }.map { $0.hasPrefix("- ") ? String($0.dropFirst(2)) : $0 } }
     /// Takes out one line. If the file changed meanwhile, only the list is read again.

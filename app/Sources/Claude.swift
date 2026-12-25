@@ -1,10 +1,13 @@
 import Foundation
 
-/// The backup brain: Claude Code kept running in the background, using one of the accounts already signed in on this Mac.
-/// It gets none of Claude Code's own tools, only Ronin's, so every Yes/No rule stays the same as with DeepSeek.
+/// Claude Code kept running in the background, using one of the accounts already signed in on this Mac. Ronin never sees that login.
+/// It gets none of Claude Code's own tools, only Ronin's, so every Yes/No rule stays the same as with the others.
 @MainActor final class Claude {
     struct Trouble: LocalizedError { let text: String; var errorDescription: String? { text } }
-    static let exe = NSHomeDirectory() + "/.local/bin/claude"
+    nonisolated(unsafe) static var fake: String?   // the test mode puts a stand-in here
+    static var exe: String { fake ?? ([NSHomeDirectory() + "/.local/bin"] + searchPath.components(separatedBy: ":")).map { $0 + "/claude" }.first { FileManager.default.isExecutableFile(atPath: $0) } ?? NSHomeDirectory() + "/.local/bin/claude" }
+    static var here: Bool { FileManager.default.isExecutableFile(atPath: exe) }
+    /// Shown until the program itself was asked, which knows the newest ones.
     static let models = [("claude-haiku-5-5", "Haiku 5.5, fastest"), ("claude-sonnet-5-6", "Sonnet 5.6"), ("claude-opus-5-6", "Opus 5.6"), ("claude-fable-5-2", "Fable 5.2")]
     static func modelName(_ id: String) -> String { models.first { $0.0 == id }?.1.components(separatedBy: ",")[0] ?? id }
 
@@ -60,13 +63,27 @@ import Foundation
         winding = true; send(["type": "control_request", "request_id": "cut-\(UUID().uuidString)", "request": ["subtype": "interrupt"]])
     }
     static func explain(_ t: String, _ name: String) -> Trouble {
-        if t.groups("log ?in|logged out|sign|authenticat|\\b401\\b|api key|oauth") != nil { return Trouble(text: "\(name) is signed out. Sign it in again, or pick another Claude in Settings.") }
-        if t.groups("limit|quota|\\b429\\b") != nil { return Trouble(text: "\(name) has hit its usage limit. Pick another Claude in Settings. \(t.prefix(120))") }
+        if t.groups("log ?in|logged out|sign|authenticat|\\b401\\b|api key|oauth") != nil { return Trouble(text: "\(name) is signed out. Sign it in again, or pick another one in Settings, Brain.") }
+        if t.groups("limit|quota|\\b429\\b") != nil { return Trouble(text: "\(name) has hit its usage limit. Pick another one in Settings, Brain. \(t.prefix(120))") }
         return Trouble(text: "\(name) had a problem: \(t.isEmpty ? "it stopped without saying why." : String(t.prefix(200)))")
     }
 
+    /// Whether Claude Code is there and signed in, and which models this login may use. No question is asked, so it costs nothing.
+    static func look(_ a: T3.Account) async -> (trouble: String?, models: [Wire.Model]) {
+        guard here else { return ("Claude Code isn't installed on this Mac.", []) }
+        let s = await run(exe, ["auth", "status"], timeout: 15, clean: true, env: a.home.map { ["CLAUDE_CONFIG_DIR": $0] } ?? [:])
+        if let j = (try? JSONSerialization.jsonObject(with: Data(s.out.utf8))) as? [String: Any], j["loggedIn"] as? Bool == false { return ("\(a.name) is signed out. Open Terminal, type \"claude\", sign in, and try again.", []) }
+        let r = await run(exe, ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"], cwd: FileManager.default.temporaryDirectory, timeout: 20, cap: 2_000_000,
+                          input: #"{"type":"control_request","request_id":"look","request":{"subtype":"initialize"}}"# + "\n", clean: true, env: a.home.map { ["CLAUDE_CONFIG_DIR": $0] } ?? [:])
+        for l in r.out.components(separatedBy: "\n") {
+            guard let j = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any], let a = (j["response"] as? [String: Any])?["response"] as? [String: Any], let m = a["models"] as? [[String: Any]] else { continue }
+            var seen: Set<String> = []; let l = m.compactMap { x -> Wire.Model? in guard x["value"] as? String != "default", let id = x["resolvedModel"] as? String ?? x["value"] as? String, seen.insert(id).inserted else { return nil }; return Wire.Model(id: id, name: x["displayName"] as? String ?? id, eyes: true) }
+            return (nil, l)
+        }
+        return (r.err.trimmed.isEmpty ? nil : explain(r.err.trimmed, a.name).text, [])
+    }
     private func start(_ a: T3.Account, _ model: String, _ system: String) throws {
-        guard FileManager.default.isExecutableFile(atPath: Claude.exe) else { throw Trouble(text: "Claude Code isn't installed on this Mac.") }
+        guard FileManager.default.isExecutableFile(atPath: Claude.exe) else { throw Trouble(text: "Claude Code isn't installed on this Mac. Get it from Anthropic, sign in there once, and try again.") }
         let room = Config.dir.appending(path: "empty"); try? FileManager.default.createDirectory(at: room, withIntermediateDirectories: true)
         let q = Process(), i = Pipe(), o = Pipe(), e = Pipe(), errs = Buffer(); errors = errs
         q.executableURL = URL(filePath: Claude.exe); q.currentDirectoryURL = room
