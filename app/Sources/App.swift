@@ -22,7 +22,7 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ n: Notification) {
         ronin = Ronin(resources: res); Ring.on = ronin.cfg.showRing
-        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--fix", "--borrow"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--fix", "--borrow", "--voice-url"].contains($0) }) { Task { await headless() }; return }
         if !args.contains("--demo"), NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").count > 1 { NSApp.terminate(nil); return }
         ronin.voice.silent = args.contains("--quiet")
         menus()
@@ -128,7 +128,9 @@ import SwiftUI
         ronin.picks = value("--pick")?.components(separatedBy: "|") ?? []
         if args.contains("--lists") { for a in T3.accounts() { print("account", a.id, "|", a.name) }; for p in T3.projects().prefix(5) { print("project", p.title, "|", p.path) } }
         if let b = value("--brain") { ronin.cfg.brainURL = b; ronin.cfg.brainOn = true }
-        if let t = value("--say"), let o = value("--out") { let took = ronin.voice.render(t, ronin.cfg, to: URL(filePath: o)); print("made in", took ?? -1) }
+        if let u = value("--voice-url") { ronin.cfg.voiceFrom = "server"; ronin.cfg.voiceURL = u; ronin.cfg.voiceName = value("--voice") ?? ""; let k = ProcessInfo.processInfo.environment["RONIN_TEST_KEY"]; if let k, let b = Speech.base(u) { print("key kept:", VoiceKey.set(k, b), VoiceKey.get(b) == k) }; defer { if k != nil, let b = Speech.base(u) { VoiceKey.set("", b); print("key gone:", VoiceKey.get(b) == nil) } }; print("address", Speech.base(u)?.absoluteString ?? "not valid"); do { print("voices", try await Speech.voices(ronin.cfg).prefix(5)) } catch { print("voices:", error.localizedDescription) } }
+        if args.contains("--mac-voice") { ronin.cfg.voiceFrom = "mac" }
+        if let t = value("--say"), let o = value("--out") { let v = ronin.voice, c = ronin.cfg, took = await Task.detached(operation: { v.render(t, c, to: URL(filePath: o)) }).value; print("made in", took ?? -1, ronin.voice.trouble) }
         if let f = value("--hear") { do { let h = try await ronin.ear.hear(file: URL(filePath: f), hints: ["Ronin"] + Words.hints + Mac.apps().map(\.name)); print("heard:", h); if Words.fix(h) != h { print("fixed:", Words.fix(h)) } } catch { print("hearing failed:", error) } }
         if let a = value("--borrow")?.components(separatedBy: "|"), a.count == 2 { print(Words.borrow(a[0], into: a[1], Words.hints)) }
         for (i, x) in args.enumerated() where x == "--fix" && i + 1 < args.count { print(Words.fix(args[i + 1])) }

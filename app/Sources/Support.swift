@@ -16,6 +16,8 @@ struct Config: Codable {
     var speak = false        // most people would rather read
     var speakAll = false     // or else only the short result
     var voice = 6            // Supertonic speaker: 6 = A, 9 = B, 7 = C
+    var voiceFrom = "ronin"  // "ronin" is the small one that comes with him, "mac" a voice of the Mac, "server" your own
+    var macVoice = "", voiceURL = "", voiceModel = "", voiceName = ""
     var pitch = 0.96
     var metallic = true
     var showSteps = true     // the small "Running a command" lines in the panel
@@ -32,6 +34,8 @@ struct Config: Codable {
         brainOn = try c.decodeIfPresent(Bool.self, forKey: .brainOn) ?? z.brainOn
         speak = try c.decodeIfPresent(Bool.self, forKey: .speak) ?? z.speak
         speakAll = try c.decodeIfPresent(Bool.self, forKey: .speakAll) ?? z.speakAll
+        voiceFrom = try c.decodeIfPresent(String.self, forKey: .voiceFrom) ?? z.voiceFrom; macVoice = try c.decodeIfPresent(String.self, forKey: .macVoice) ?? z.macVoice
+        voiceURL = try c.decodeIfPresent(String.self, forKey: .voiceURL) ?? z.voiceURL; voiceModel = try c.decodeIfPresent(String.self, forKey: .voiceModel) ?? z.voiceModel; voiceName = try c.decodeIfPresent(String.self, forKey: .voiceName) ?? z.voiceName
         voice = try c.decodeIfPresent(Int.self, forKey: .voice) ?? z.voice
         pitch = try c.decodeIfPresent(Double.self, forKey: .pitch) ?? z.pitch
         metallic = try c.decodeIfPresent(Bool.self, forKey: .metallic) ?? z.metallic

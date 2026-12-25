@@ -9,13 +9,27 @@ final class Voice: @unchecked Sendable {
     private let q = DispatchQueue(label: "ronin.voice", qos: .userInitiated)
     private let lock = NSLock()
     private var host: VoiceHost?, engine: AVAudioEngine?, player: AVAudioPlayerNode?
-    private var turn = 0, waiting = 0, used = Date()
+    private var turn = 0, waiting = 0, used = Date(), playing = 24_000.0
     private let folder: URL
+    private final class Answer: @unchecked Sendable { var sound: Speech.Sound?, trouble = "" }   // written before the signal, read after it
+    private var fetch: Task<Void, Never>?
+    /// Why the voice server did not answer the last time, or empty.
+    private(set) var trouble = ""
+    private var failed = Date.distantPast
+    /// Another server was picked, or the user wants to try again.
+    func retry() { q.async { [self] in failed = .distantPast; lock.withLock { trouble = "" } } }
     var silent = false   // test runs: everything happens, nothing is heard
     init(folder: URL) { self.folder = folder }
 
     /// Makes the finished sound for one sentence. Only called on `q`.
-    private func make(_ text: String, _ cfg: Config) -> (samples: [Float], rate: Double)? {
+    private func make(_ text: String, _ cfg: Config, _ mine: Int? = nil) -> (samples: [Float], rate: Double)? {
+        if cfg.voiceFrom == "mac", let a = Speech.mac(text, cfg.macVoice) { return (a.samples, a.rate) }
+        if cfg.voiceFrom == "server", Date().timeIntervalSince(failed) > 60 {   // one that just failed is left alone for a minute, so he is not slow each time
+            let box = Answer(), wait = DispatchSemaphore(value: 0)
+            let t = Task.detached { do { box.sound = try await Speech.server(text, cfg) } catch { box.trouble = error.localizedDescription }; wait.signal() }
+            lock.withLock { fetch = t; if let mine, mine != turn { t.cancel() } }; wait.wait(); lock.withLock { fetch = nil; if !t.isCancelled { trouble = box.trouble; if box.sound == nil { failed = Date() } } }
+            if let a = box.sound { return (a.samples, a.rate) }; if t.isCancelled { return nil }   // else his own voice steps in, so he never falls silent
+        }
         if host == nil { host = VoiceHost(folder: folder) }
         defer { used = Date() }
         guard let a = host?.ask(text, cfg.voice) else { host?.quit(); host = nil; return nil }
@@ -61,13 +75,19 @@ final class Voice: @unchecked Sendable {
         let mine = lock.withLock { waiting += 1; return turn }
         q.async { [self] in
             guard lock.withLock({ mine == turn }) else { return }
-            guard let a = make(text, cfg), lock.withLock({ mine == turn }) else { finished(mine); return }
+            guard let a = make(text, cfg, mine), lock.withLock({ mine == turn }) else { finished(mine); return }
             play(a.samples, a.rate, mine)
         }
     }
     var busy: Bool { lock.withLock { waiting > 0 } }
 
-    private func play(_ s: [Float], _ rate: Double, _ mine: Int) {
+    /// The next sentence may come from another voice with another sample rate, while the player keeps the one it started with.
+    private static func fit(_ s: [Float], _ from: Double, _ to: Double) -> [Float] {
+        guard from != to, s.count > 1 else { return s }; let k = from / to
+        return (0..<Int(Double(s.count) / k)).map { let p = Double($0) * k, i = min(Int(p), s.count - 2), f = Float(min(1, p - Double(i))); return s[i] * (1 - f) + s[i + 1] * f }
+    }
+    private func play(_ raw: [Float], _ own: Double, _ mine: Int) {
+        let rate = engine == nil ? own : playing, s = Voice.fit(raw, own, rate); playing = rate
         let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
         guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(s.count)) else { return finished(mine) }
         buf.frameLength = buf.frameCapacity; s.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: s.count) }
@@ -98,7 +118,7 @@ final class Voice: @unchecked Sendable {
     var hostMB: Int { q.sync { host.map { memoryMB($0.pid) } ?? 0 } }
     func dropNow() { q.sync { unload() } }
     private func closeAudio() { player?.removeTap(onBus: 0); player?.stop(); engine?.stop(); engine = nil; player = nil }
-    func stop() { lock.withLock { turn += 1; waiting = 0 }; q.async { [self] in closeAudio(); onLevel?(0) }; rest() }
+    func stop() { lock.withLock { turn += 1; waiting = 0; fetch?.cancel() }; q.async { [self] in closeAudio(); onLevel?(0) }; rest() }
 
     /// Writes one line to a sound file (used by `--say`).
     func render(_ text: String, _ cfg: Config, to url: URL) -> Double? {

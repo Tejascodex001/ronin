@@ -19,6 +19,11 @@ struct SettingsView: View {
     @State private var write = ""
     @State private var heard = ""
     @State private var wrong = ""
+    @State private var voices: [String] = []
+    @State private var voiceNote = ""
+    @State private var key = ""
+    @State private var hasKey = false
+    private let macVoices = Speech.macVoices
     @State private var allowed: [Screen.Permission] = Screen.permissions()
     let accounts = T3.accounts()
 
@@ -63,8 +68,19 @@ struct SettingsView: View {
     @ViewBuilder private var voice: some View {
         Section("Speaking") { row("Speak answers out loud", "Off: he only writes, and the voice takes up no memory.", $r.cfg.speak)
             Picker("What he says", selection: $r.cfg.speakAll) { Text("Only the short result").tag(false); Text("Everything he writes").tag(true) }.disabled(!r.cfg.speak)
-            Picker("Voice", selection: $r.cfg.voice) { Text("A: deepest").tag(6); Text("B: deep").tag(9); Text("C: higher, faster").tag(7) }; row("Metallic edge", "", $r.cfg.metallic)
-            LabeledContent("Try it") { Button("Hear it") { r.voice.stop(); r.voice.say("This is how I sound now.", r.cfg) } } }
+        }
+        Section { Picker("Voice from", selection: $r.cfg.voiceFrom) { Text("Ronin (built in)").tag("ronin"); Text("This Mac").tag("mac"); Text("My own voice server").tag("server") }
+            switch r.cfg.voiceFrom {
+            case "mac": Picker("Voice", selection: $r.cfg.macVoice) { Text("The usual one").tag(""); ForEach(macVoices, id: \.id) { Text($0.name).tag($0.id) } }
+            case "server":
+                TextField("Address", text: $r.cfg.voiceURL, prompt: Text("https://… or 192.168.1.20:8080"))
+                if voices.isEmpty { TextField("Voice name", text: $r.cfg.voiceName, prompt: Text("en_female")) } else { Picker("Voice", selection: $r.cfg.voiceName) { if !voices.contains(r.cfg.voiceName) { Text(r.cfg.voiceName.isEmpty ? "Pick one" : r.cfg.voiceName).tag(r.cfg.voiceName) }; ForEach(voices, id: \.self) { Text($0).tag($0) } } }
+                TextField("Model", text: $r.cfg.voiceModel, prompt: Text("Only if your server needs it"))
+                SecureField("Key", text: $key, prompt: Text(hasKey ? "Saved in your Keychain" : "Only if your server needs it")).onSubmit(keepKey)
+                HStack { Text(voiceNote).font(.callout).foregroundStyle(.secondary); Spacer(); if hasKey { Button("Remove key") { if let u = Speech.base(r.cfg.voiceURL) { VoiceKey.set("", u) }; hasKey = false } }; Button("Check") { keepKey(); Task { await findVoices() } } }
+            default: Picker("Voice", selection: $r.cfg.voice) { Text("A: deepest").tag(6); Text("B: deep").tag(9); Text("C: higher, faster").tag(7) }; row("Metallic edge", "", $r.cfg.metallic) }
+            LabeledContent("Try it") { Button("Hear it") { keepKey(); r.voice.stop(); r.voice.retry(); r.voice.say("This is how I sound now.", r.cfg); Task { try? await Task.sleep(for: .seconds(4)); if r.cfg.voiceFrom == "server", !r.voice.trouble.isEmpty { voiceNote = r.voice.trouble + " You heard the built-in voice." } } } }
+        } header: { Text("His voice") } footer: { if r.cfg.voiceFrom == "server" { foot("Any server that works like OpenAI's speech service will do, such as Svara. What he says is sent to it. If it doesn't answer, he uses the built-in voice.") } }
         Section { row("Microphone on when I open him", "", $r.cfg.listen) } header: { Text("Listening") } footer: { foot("Hands-free, he hears everything said near the Mac until you close him, and shows answers instead of speaking. Speech is turned into text on this Mac.") }
     }
     @ViewBuilder private var words: some View {
@@ -75,6 +91,14 @@ struct SettingsView: View {
             ForEach(known, id: \.write) { w in HStack(alignment: .firstTextBaseline) { VStack(alignment: .leading, spacing: 2) { Text(w.write); if !w.heard.isEmpty { Text("Sounds like " + w.heard.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary) } }
                 Spacer(); Button { wrong = Words.remove(w.write) ?? ""; known = Words.all } label: { Image(systemName: "trash") }.buttonStyle(.borderless).accessibilityLabel("Remove \(w.write)") } }
         } header: { Text("Your words") }.onAppear { known = Words.all }
+    }
+    private func keepKey() {
+        guard let u = Speech.base(r.cfg.voiceURL) else { hasKey = false; return }
+        if !key.trimmed.isEmpty { if VoiceKey.set(key, u) { key = "" } else { voiceNote = "The key could not be saved in your Keychain." } }; hasKey = VoiceKey.get(u) != nil
+    }
+    private func findVoices() async {
+        voiceNote = "Checking…"; r.voice.retry()
+        do { voices = try await Speech.voices(r.cfg); voiceNote = "Connected, \(voices.count) voices"; if !voices.contains(r.cfg.voiceName), let f = voices.first(where: { $0.hasPrefix("en") }) ?? voices.first { r.cfg.voiceName = f } } catch { voices = []; voiceNote = error.localizedDescription }
     }
     private func teach() {
         guard !write.trimmed.isEmpty else { return }
