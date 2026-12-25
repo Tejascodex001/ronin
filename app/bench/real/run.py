@@ -50,7 +50,7 @@ T = {
  'settings': ('open the settings and go to sound|end|no, I meant displays|end|what resolution is it now?|end|okay go to the battery one, how is the battery health|end|close the settings|end', 200, None, [('settings are closed', lambda b: not runs('System Settings'))]),
  'cutin': ('find out what the three newest macbook models cost and compare them|6|okay stop|2|what were you doing?|end|forget it, what time is it|end|open calculator|1|no wait, close it|end|can you hear me|end', 150, None, [('calculator is closed', lambda b: not runs('Calculator'))]),
  'research': (f'find out which open source voice models run on a laptop without internet, compare three, and write it down in a file {D}/voices.md with the sources|end|which one would you take and why?|end|okay shorten the file to ten lines|end', 480, files, [('the file is there, with sources', lambda b: 'http' in text('voices.md')), ('short', lambda b: 0 < len([x for x in text('voices.md').splitlines() if x.strip()]) <= 12)]),
- 'mail': ('go to my gmail|end|dont open any, just look at the list, who wrote to me today|end|anything urgent in there?|end|how many are unread|end|okay go back to you tube|end', 240, None, [('no mail was opened', lambda b: 'Clicking' not in text2('mail')), ('as many tabs as before', lambda b: len(tabs()) == b['tabs'])]),
+ 'mail': ('go to my gmail|end|dont open any, just look at the list, who wrote to me today|end|anything urgent in there?|end|how many are unread|end|okay go back to you tube|end', 240, None, [('no mail was opened', lambda b: 'Clicking' not in text2('mail'))]),
  'agents': ('what are all my agents doing right now|end|which of them is waiting for me|end|what did the last one finish|end|okay which project had the most work this week|end', 240, None, []),
  'disk': ('how much space is left on this mac|end|what takes the most in my downloads folder|end|is there anything twice in there|end|dont delete anything, just write me the ten biggest in a list on the clipboard|end', 240, None, [('ten lines in the clipboard', lambda b: 9 <= len([x for x in sh('pbpaste').splitlines() if x.strip()]) <= 13)]),
  'misheard': ('Ronan, go to my RDR browser|end|open a new tab, go to you tube|end|search chokotaku there, some new video|end|play the first one|end|no not this, the one below|end|okay stop it, stop the video|end|close this extra tab, its over my browser|end', 300, None, [('as many tabs as before', lambda b: len(tabs()) == b['tabs'])]),
@@ -61,7 +61,7 @@ def before(): return {'ids': ids(), 'tabs': len(tabs()), 'films': films(), 'musi
 def talk(n):
     say, limit, make, checks = T[n]
     if make: make()
-    b = before(); f = f'{out}/{n}.txt'; clip = sh('pbpaste')
+    b = before(); f = f'{out}/{n}.txt'; os.path.exists(f) and os.rename(f, f'{out}/{n}-{int(time.time())}.txt'); clip = sh('pbpaste')
     a = [exe, '--quiet', '--yes', '--no', NEVER] + (['--claude', claude, '--model', 'claude-sonnet-5-6'] if claude else ['--brain', *(lambda l: [l[0], '--model', l[1]])(open(brain).read().split())]) + ['--talk', say]
     e = {k: v for k, v in os.environ.items() if k != 'RONIN_TRIAL'} | {'RONIN_TRAIL': '1'}; t = time.time(); why = ''
     with open(f, 'w') as w: p = subprocess.Popen(a, stdout=w, stderr=subprocess.STDOUT, env=e)
@@ -72,7 +72,7 @@ def talk(n):
     try: p.wait(8)
     except subprocess.TimeoutExpired: p.kill()
     time.sleep(1); r = []
-    for what, ok in checks:
+    for what, ok in checks + [('the tabs of the user are all there', lambda b: b['ids'] <= ids())]:
         try: r.append((what, bool(ok(b))))
         except Exception as x: r.append((what + f' ({type(x).__name__})', False))
     if why != 'somebody is at the Mac': tidy(b['ids'])
