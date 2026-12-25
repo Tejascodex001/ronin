@@ -216,7 +216,13 @@ import Foundation
             // "Fixed" without having touched anything: such words wait too, and are checked against what really happened.
             let empty = !last && !doubted && Check.on && Check.wants(text) && !did.contains(where: Check.made)
             if let a = asking { _ = try await unlessCut { _ = await within(20) { await a.value; return true }; return "" }; asking = nil }
-            var a = try await stream(m, now, tools: !last) { self.piece += $0; if !hold && !empty && held.isEmpty && kept.isEmpty { chunk($0) } }; turn += 1; try Task.checkCancellation()
+            var a: Wire.Reply
+            do { a = try await stream(m, now, tools: !last) { self.piece += $0; if !hold && !empty && held.isEmpty && kept.isEmpty { chunk($0) } } } catch {
+                // The server went away during the last look. The answer that waited for it is not thrown away.
+                let k = held.isEmpty ? kept : held; guard !k.isEmpty, !Task.isCancelled, !(error is CancellationError), !(error is Switch.Handed) else { throw error }
+                if !held.isEmpty { now.removeSubrange(from...) } else { now.append(["role": "assistant", "content": k]) }
+                chunk(k + (held.isEmpty ? "\nWhile I looked it over once more, my brain went away. I had begun to change something after writing this, so please check it." : "\nI couldn't double-check this one: my brain went away.")); Trail.add("  the last look broke off: \(error.localizedDescription)"); break
+            }; turn += 1; try Task.checkCancellation()
             // A call written as text that also stands in a page or file he read is a quote, and maybe a trap. It is not run.
             if !a.markup.isEmpty, copied(a.markup) { a.calls = [] }
             let content = a.text, calls = a.calls, long = a.long
@@ -250,7 +256,7 @@ import Foundation
                     held = content; from = now.count; blank = 0; now.append(["role": "user", "content": Check.look(text, did)])
                     continue
                 }
-                guard long || content.trimmed.isEmpty, !last, nudges < 3 else { if hold || empty || !held.isEmpty || !kept.isEmpty { chunk(content.trimmed.isEmpty ? (held.isEmpty ? kept : held) : content) }; break }; nudges += 1
+                guard long || content.trimmed.isEmpty, !last, nudges < 3 else { if hold || empty || !held.isEmpty || !kept.isEmpty { let k = held.isEmpty ? kept : held; chunk(!content.trimmed.isEmpty ? content : k.isEmpty ? "" : k + "\nI couldn't double-check this one.") }; break }; nudges += 1
                 now.append(["role": "user", "content": content.trimmed.isEmpty ? "(The app: that answer was empty. Go on with the job, or say the result if it is finished.)" : "(The app: that was cut off because it was too long. Go on exactly where you stopped.)"]); continue
             }
             if !held.isEmpty { kept = held; keptAt = did.count; held = ""; if ronin.headless { print("  check: not done yet, going on") } } else if hold || empty, kept.isEmpty { chunk(content) }

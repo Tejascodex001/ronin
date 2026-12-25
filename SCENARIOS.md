@@ -25,7 +25,7 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | Find and click a row far down a list, window behind others | once | a test app with 400 rows |
 | The most important things to do, from real Obsidian notes | twice | right and nothing changed; 4 minutes 23 seconds at first, 1 minute 56 with one look at all 418 to-dos |
 | "I did the first two, mark them as solved" | twice | on a copy: right in 9 minutes with 25 steps; then one step, but the wrong second one. Now a number must fit its words |
-| You see where he is going to tap, before he does | no | the pointer is tested as a picture; not yet watched in use |
+| You see where he is going to tap, before he does | no | the pointer is tested as a picture; not yet watched in use, the Mac was locked at the last try |
 | Notes, Reminders, Calendar, Mail, Finder, System Settings | no | on a test account, not on real data |
 | WhatsApp, Slack, Teams: find the person, write, ask before sending | no | |
 | Browser pages with sign-in, long forms, uploads | no | |
@@ -40,6 +40,7 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | A research report where each claim matches its source | once | |
 | Pages that are down, slow, behind a login or wrong | once | failed lookups are said, not guessed |
 | A coding job through T3 Code, from question to checked result | once | |
+| The same with Antigravity, ChatGPT or OpenCode | no | who is offered and what is sent is tested with a made-up T3 Code; no real job yet |
 | Real bugs in Rust (axum) and React (zustand), judged by tests he never saw | once | `bench/code/run.py`: both right with DeepSeek, about an hour each on a busy server; the React job ran out of time in its own last check |
 | The same in NestJS | no | `bench/code/run.py`, stopped before it ended |
 | A Next.js shop and a Docker, Bash and Postgres stack that don't work | no | `bench/code/run.py`, being run |
@@ -62,6 +63,9 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | Programming goes to Claude, everything else stays; at its limit the next one goes on | once | `bench/providers` with a pretend Claude; the real DeepSeek's choice with `route.py` |
 | Real ChatGPT login, Gemini key, Ollama, LM Studio | no | |
 | A smaller, weaker model | no | |
+| Everyday words without a brain: sound, music, light, which brain | once | `bench/decide/sense.py`: 57 of 104 understood, none wrong, 186 sentences; not yet with a real voice |
+| A quick model of your own, by file or server | once | `bench/providers/small.py`, pretend servers; four real models by hand |
+| The server goes away during his last look: the finished answer is still given | once | `bench/providers`; before, it was lost |
 | Connected services | once | `bench/connect`, pretend service |
 | Real sign-in to Notion, Gmail, Slack, Drive | no | |
 

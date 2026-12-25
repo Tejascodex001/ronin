@@ -77,13 +77,20 @@ def _(): has(ronin([mind('breaks', name='One')], job), 'The first half, and the 
 def _(): o = ronin([mind('dies', name='One'), mind(name='Two')], job, env={'RONIN_HASTE': '.02'}); has(o, 'I lost One halfway', 'continue with Two'); assert all(b['model'] == 'dies' for b in posts())
 @test('busy in the middle: it waits and goes on')
 def _(): has(ronin([mind('busy')], job), found)
-def play(*l): o = ronin([mind('script')], 'SCRIPT ' + json.dumps([['run_command', {'command': f'echo {i}'}] for i in range(3)] + list(l))); return re.search(r'RONIN \(Fake\): ([\s\S]*?)\n  \(', o)[1].strip(), o
+def play(*l, **k): o = ronin([mind('script')], 'SCRIPT ' + json.dumps([['run_command', {'command': f'echo {i}'}] for i in range(3)] + list(l)), **k); return re.search(r'RONIN \(Fake\): ([\s\S]*?)\n  \(', o)[1].strip(), o
+@test('the brain goes away during the last look: the finished answer is still given')
+def _():
+    fast = {'env': {'RONIN_HASTE': '0.02'}}
+    for how in ('DIE', 'ERR'):
+        a, o = play('All three are done.', how, **fast); has(a, 'All three are done.', "couldn't double-check"); assert a.count('All three') == 1, a
+        a, o = play('All three are done.', ['run_command', {'command': 'echo again'}], how, **fast); has(a, 'All three are done.'); assert 'please check it' in a or "couldn't double-check" in a, a
+        a, o = play(how, **fast); hasnt(a, 'double-check')
 @test('his last look: the real answer is given, not the OK')
 def _():
     a, o = play('It is 42.', 'OK'); assert a == 'It is 42.', o; a, o = play('It is 42.', ['run_command', {'command': 'echo 42'}], 'OK'); assert a == 'It is 42.', o; assert o.count('Checking that') == 1, o
     a, o = play('It is 42.', ['run_command', {'command': 'echo 43'}], 'It is 43.'); assert a == 'It is 43.', o; a, o = play('It is 42.', 'It is 43.'); assert a == 'It is 43.', o
     a, o = play('It is 42.', ['write_file', {'path': box + '/sum.txt', 'text': '43'}], 'OK', 'It is 43 now.'); assert a == 'It is 43 now.', o
-    a, o = play('It is 42.', ['run_command', {'command': 'echo 42'}], '', 'OK'); assert a == 'It is 42.', o
+    a, o = play('It is 42.', ['run_command', {'command': 'echo 42'}], ''); assert a == "It is 42.\nI couldn't double-check this one.", o
 @test('"Fixed" without having changed anything is not believed')
 def _():
     home = os.path.expanduser('~/Ronin Bench'); os.makedirs(home, exist_ok=True); d = tempfile.mkdtemp(prefix='claims-', dir=home); f = d + '/typo.txt'; ask = lambda q, *l: ronin([mind('script')], q + ' SCRIPT ' + json.dumps(list(l))); doubt = 'nothing was changed'

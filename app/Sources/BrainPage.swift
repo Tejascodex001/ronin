@@ -70,7 +70,7 @@ struct BrainPage: View {
         Section {
             offer("Claude", Claude.here ? "Your own Claude login, through the Claude Code program." : "Needs Anthropic's Claude Code program, signed in once.", Claude.here) { var x = Mind.claude(T3.accounts()[0].id); x.id = UUID().uuidString; x.ask = "serious"; return x }
             offer("ChatGPT", Codex.exe != nil ? "Your own ChatGPT login, through OpenAI's Codex program." : "Needs OpenAI's Codex program, signed in once.", Codex.exe != nil) { var x = Mind(); x.kind = .codex; x.name = "ChatGPT"; x.account = Codex.accounts()[0].id; x.ask = "serious"; return x }
-        } header: { Text("A login you already have") } footer: { foot("Ronin never sees your password or login. Gemini and Antigravity logins are not offered: Google doesn't let other apps think with them. Use a free Gemini key instead, below.") }
+        } header: { Text("A login you already have") } footer: { foot("Ronin never sees your password or login. Gemini and Antigravity logins can't be his brain: Google doesn't let other apps think with them. Use a free Gemini key instead, below. For coding jobs Antigravity works, through T3 Code.") }
         Section {
             offer("Ollama, LM Studio or another server", "Private when it runs on a computer of yours.", true) { var x = Mind(); x.name = "My server"; x.url = "http://localhost:11434/v1"; return x }
         } header: { Text("Your own model") }

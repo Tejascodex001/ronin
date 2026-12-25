@@ -4,12 +4,11 @@ import SwiftUI
 /// The settings window: a list of pages on the left, one short page at a time on the right.
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
-        case general = "General", brain = "Brain", safety = "Safety", voice = "Voice", words = "Words", coding = "Coding", schedules = "Schedules", connections = "Connections", memory = "Memory"
+        case start = "Set up", general = "General", brain = "Brain", safety = "Safety", voice = "Voice", words = "Words", coding = "Coding", schedules = "Schedules", connections = "Connections", memory = "Memory"
         var id: String { rawValue }
-        var icon: String { switch self { case .general: "gearshape"; case .brain: "brain"; case .safety: "hand.raised"; case .voice: "waveform"; case .words: "character.book.closed"; case .coding: "chevron.left.forwardslash.chevron.right"; case .schedules: "calendar.badge.clock"; case .connections: "link"; case .memory: "book.closed" } }
+        var icon: String { switch self { case .start: "sparkles"; case .general: "gearshape"; case .brain: "brain"; case .safety: "hand.raised"; case .voice: "waveform"; case .words: "character.book.closed"; case .coding: "chevron.left.forwardslash.chevron.right"; case .schedules: "calendar.badge.clock"; case .connections: "link"; case .memory: "book.closed" } }
     }
     @ObservedObject var r: Ronin
-    @ObservedObject private var small = Sense.shared
     @State var page: Page? = .general
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var trouble = ""
@@ -25,13 +24,13 @@ struct SettingsView: View {
     @State private var hasKey = false
     private let macVoices = Speech.macVoices
     @State private var allowed: [Screen.Permission] = Screen.permissions()
-    let accounts = T3.accounts()
+    private let workers = T3.workers()
 
     var body: some View {
         HStack(spacing: 0) {
-            List(Page.allCases, selection: $page) { Label($0.rawValue, systemImage: $0.icon).tag($0) }.listStyle(.sidebar).frame(width: 170)
+            List(Page.allCases.filter { $0 != .start || !r.cfg.welcomed || page == .start }, selection: $page) { Label($0.rawValue, systemImage: $0.icon).tag($0) }.listStyle(.sidebar).frame(width: 170)
             Divider()
-            Form { switch page ?? .general { case .general: general; case .brain: BrainPage(r: r); case .safety: safety; case .voice: voice; case .words: words; case .coding: coding; case .schedules: SchedulesPage(); case .connections: ConnectView(); case .memory: memory } }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Form { switch page ?? .general { case .start: StartPage(r: r, page: $page); case .general: general; case .brain: BrainPage(r: r); case .safety: safety; case .voice: voice; case .words: words; case .coding: coding; case .schedules: SchedulesPage(); case .connections: ConnectView(); case .memory: memory } }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
         }.frame(width: 680, height: 500)
             // A permission is given in System Settings, so look again when the user comes back.
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in allowed = Screen.permissions(); login = SMAppService.mainApp.status == .enabled }
@@ -50,18 +49,7 @@ struct SettingsView: View {
             LabeledContent("Open, stop or close him") { Text("Tap ⌃⌥Space").foregroundStyle(.secondary) }
             LabeledContent("Talk to him") { Text("Hold ⌃⌥Space").foregroundStyle(.secondary) }
         } header: { Text("Starting") }
-        guessing
-    }
-    /// The small model: a switch once it is there, a button to get it before that.
-    @ViewBuilder private var guessing: some View {
-        Section {
-            if small.here {
-                row("Understand everyday words", "\"I can barely hear it\" or \"let the third Claude answer\" work at once, without asking a brain.", $r.cfg.sense)
-                LabeledContent("The small model") { Button("Delete it") { small.remove() } }
-            } else if let p = small.part { LabeledContent("Getting the small model") { ProgressView(value: p).frame(width: 120); Button("Stop") { small.stopGetting() } } }
-            else { LabeledContent { Button("Get it, 1.1 GB") { small.get() }.disabled(!small.fits) } label: { Text("Understand everyday words"); Text("\"I can barely hear it\" then works at once, without asking a brain.") } }
-            if !small.trouble.isEmpty { Text(small.trouble).font(.callout).foregroundStyle(.red) }
-        } header: { Text("Understanding") } footer: { foot("A small model that runs on this Mac only. It may change the sound, the music, the screen light and which brain answers, nothing else.") }
+        SmallModelView(r: r)
     }
     @ViewBuilder private var safety: some View {
         Section { Toggle(isOn: Binding { r.cfg.overdrive } set: { on in if on { sure = true } else { r.cfg.overdrive = false } }) { Text("Overdrive"); Text("He asks nothing and does everything you say.") }.tint(.orange)
@@ -113,7 +101,12 @@ struct SettingsView: View {
     }
     @ViewBuilder private var coding: some View {
         Section { Picker("Coding is done by", selection: $r.cfg.coding) { Text("Ask me which Claude").tag("ask"); ForEach(Switch.doors(r.cfg), id: \.mind.id) { Text($0.title).tag($0.mind.id) }; Text("The same brain as everything else").tag("same") } } header: { Text("Fixing bugs and building things") } footer: { foot("Your first brain in the list does everything else and hands real programming over. You can always say \"switch to Claude 2\" or \"use DeepSeek for this\".") }
-        Section { who("Account", $r.cfg.coder); model($r.cfg.coderModel) } header: { Text("New threads in T3 Code") } footer: { foot("Big coding jobs go to T3 Code. An existing thread keeps its own account. Ronin always asks which project and thread, and with \"Ask me which Claude\" also which login; the account here is for when he doesn't ask.") }
+        Section {
+            if workers.isEmpty { Text("Nothing is signed in in T3 Code yet.").foregroundStyle(.secondary) } else {
+                Picker("Done by", selection: Binding { r.cfg.coder } set: { id in r.cfg.coder = id; if let w = workers.first(where: { $0.id == id }) { r.cfg.coderModel = w.claude ? (Claude.models.contains { $0.0 == r.cfg.coderModel } ? r.cfg.coderModel : Config().coderModel) : T3.model(w, r.cfg).id } }) { ForEach(workers) { Text($0.name).tag($0.id) }; if !workers.contains(where: { $0.id == r.cfg.coder }) { Text("Missing: \(r.cfg.coder)").tag(r.cfg.coder) } }
+                if let w = workers.first(where: { $0.id == r.cfg.coder }), !w.claude { Picker("Model", selection: $r.cfg.coderModel) { ForEach(w.models, id: \.id) { Text($0.name).tag($0.id) } } } else { model($r.cfg.coderModel) }
+            }
+        } header: { Text("New threads in T3 Code") } footer: { foot("Big coding jobs go to T3 Code. Everything you set up there can do them: Claude, ChatGPT, Antigravity, Grok, OpenCode and more. An existing thread keeps its own. Ronin always asks which project and thread, and with \"Ask me\" also who does it; the one here is for when he doesn't ask.") }
     }
     @ViewBuilder private var memory: some View {
         Section { if facts.isEmpty { Text("Nothing yet. Say \"remember that…\" and it shows up here.").foregroundStyle(.secondary) }
@@ -126,7 +119,6 @@ struct SettingsView: View {
     // MARK: parts
     private func row(_ t: String, _ about: String, _ b: Binding<Bool>) -> some View { Toggle(isOn: b) { Text(t); if !about.isEmpty { Text(about) } } }
     private func foot(_ t: String) -> some View { Text(t).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
-    private func who(_ t: String, _ b: Binding<String>) -> some View { Picker(t, selection: b) { ForEach(accounts) { Text($0.name).tag($0.id) }; if !accounts.contains(where: { $0.id == b.wrappedValue }) { Text("Missing: \(b.wrappedValue)").tag(b.wrappedValue) } } }
     private func model(_ b: Binding<String>) -> some View { Picker("Model", selection: b) { ForEach(Claude.models, id: \.0) { Text($0.1).tag($0.0) }; if !Claude.models.contains(where: { $0.0 == b.wrappedValue }) { Text(b.wrappedValue).tag(b.wrappedValue) } } }
     private func ask(_ t: String, _ b: Binding<String>) -> some View { Picker(t, selection: b) { Text("Never").tag("never"); Text("Only for serious things").tag("serious"); Text("Always").tag("always") } }
     private static func lines() -> [String] { ((try? String(contentsOf: Config.memory, encoding: .utf8)) ?? "").components(separatedBy: "\n") }

@@ -63,7 +63,7 @@ import SwiftUI
     /// Results to show, unless the answer they belong to was cut off.
     func found(_ h: [Hit]) { if !Task.isCancelled, quietBrain == nil { hits = h } }
     var userTalking: Bool { live && !heard.isEmpty }
-    func show(_ v: Bool) { hide?.cancel(); if v, !headless { brain.wake(cfg); if cfg.sense { Sense.shared.wake() } }; if open != v { open = v; onOpen?(v) } }
+    func show(_ v: Bool) { hide?.cancel(); if v, !headless { brain.wake(cfg); Sense.shared.wake(cfg.small) }; if open != v { open = v; onOpen?(v) } }
     private func settle() {
         guard job == nil, ask == nil, choice == nil, !hearing, !voice.busy else { return }
         if live { return set(.listening) }

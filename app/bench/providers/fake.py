@@ -72,6 +72,8 @@ class H(BaseHTTPRequestHandler):
             return s.text('Sure, I am ready!') if k == 'lazy' else s.call('ready', {})
         if k == 'script':   # the question itself says what to answer, turn by turn: words, or a tool with its arguments
             l = json.JSONDecoder().raw_decode(str(ms[u]['content']).split('SCRIPT ')[1])[0]; x = l[min(len(l) - 1, sum(m['role'] == 'assistant' for m in ms[u:]))]
+            if x == 'ERR': s.wfile.write(b'data: {"error": {"message": "boom", "code": 500}}\n\n'); return
+            if x == 'DIE': s.close_connection = True; return s.connection.shutdown(2)
             return s.text(x) if isinstance(x, str) else s.call(*x)
         if done or b.get('tool_choice') == 'none': return s.text(f'Finished: {end}')
         if k == 'halfdsml' and len(ms) > u + 1: return s.text('I stopped there.')

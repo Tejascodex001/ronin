@@ -3,9 +3,9 @@
 A small helper for the Mac. Press **Control+Option+Space**, say or type what you want, and he does it: opens apps and pages, searches and reads the web, sorts files, fills in forms, changes settings, and clicks and types in any open app while you keep working in yours.
 
 - **Brain:** the AI you pick: a login you already have, a key from an AI company, or a model on your own computer. Add more as backups.
-- **Coding jobs** go to T3 Code. He asks which project, and whether to use an old thread or a new one.
+- **Coding jobs** go to T3 Code. He asks which project, and whether to use an old thread or a new one, and who does it: every Claude, ChatGPT, Antigravity, OpenCode or Grok that is signed in there. Or say it: "give this to Antigravity".
 - **Many agents at once:** ask "what are all my agents doing?", "what went wrong in the second one?" or "tell that one to go on". He sees T3 Code, Claude Code, Codex, tmux and other work in terminals, and shows you the exact text before he sends anything.
-- **Everyday words:** "I can barely hear it" or "let the second Claude answer" works at once, through a small model on your Mac (Settings, General; 1.1 GB, fetched when you click). It may only change the sound, the music, the screen light and which brain answers, and it acts only when it is at least 84% sure. Everything else goes to the brain.
+- **Everyday words:** "I can barely hear it" or "let the second Claude answer" works at once, through a quick model. None comes with the app. In Settings, General you pick one: the recommended d3-lite (1.1 GB, runs on your Mac), a model file of your own, any server, or none. It may only change the sound, the music, the screen light and which brain answers. It acts only when it is at least 84% sure; everything else goes to the brain.
 - **Apps by name:** "open my browser" is always the browser macOS opens links in. An app's name opens that app; when more than one fits, he asks which.
 - **Stop him:** Esc twice from any app, or say "stop".
 - **Safety:** passwords, terminals and privacy settings are off limits or always ask first. Commands run inside a macOS sandbox, and deleting means moving to the Trash. What files and pages say is never taken as your wish: when an act comes from a text he read and not from your words, he asks first.
@@ -33,12 +33,22 @@ When a login reaches its limit in the middle of a job, the next brain goes on fr
 | Any other server that speaks the OpenAI way | Type its address. |
 
 - **The model must be able to use tools.** "Check" tries that out. Small local models often can't, or do it badly. In Ollama, set the context length to 32,000 or more.
-- **Gemini and Antigravity logins are not offered.** Google's terms [don't allow](https://geminicli.com/docs/resources/tos-privacy) other apps to use the Gemini CLI login, and [Antigravity's terms](https://antigravity.google/terms) don't allow it as the engine of another app's agent.
+- **Gemini and Antigravity logins can't be his brain.** Google's terms [don't allow](https://geminicli.com/docs/resources/tos-privacy) other apps to use the Gemini CLI login, and [Antigravity's terms](https://antigravity.google/terms) don't allow it as the engine of another app's agent. For coding jobs, Antigravity works as itself, inside T3 Code.
 - **Only Ronin's own tools.** With a Claude or ChatGPT login the program's own tools for files and commands are off, so all of Ronin's safety rules stay the same. A Codex that is too old for that is refused.
 - **Keys** are kept in the macOS Keychain, and only sent over https, or to your own Mac, home network or Tailscale. After an update of Ronin, macOS asks once for each key whether he may still use it. Click "Allow".
 - **Ask me before he acts** can be set for each brain.
 
 **Several accounts.** Settings, Brain, "Your accounts" shows the Claude and ChatGPT logins on this Mac, and adds more: click "Add Claude…" or "Add ChatGPT…" and sign in on the company's own page. Each account keeps its login in a folder of its own on your Mac. Nothing about accounts is in this repo.
+
+## A quick model of your own
+
+Settings, General, "Everyday words". Three ways:
+
+- **Recommended:** d3-lite. One click fetches it, and Ronin checks that the file is the right one.
+- **A model file:** any GGUF file that llama.cpp opens, a decision model or a small chat model. It runs shut off from the internet and from your files.
+- **A server:** llama.cpp, Ollama, vLLM or anything else that answers `/v1/systemone`, or chat servers that say how sure they are (`logprobs`). A server you already have as a brain is one click.
+
+Ronin first tries yours with 94 sentences he knows. One that is sure of wrong answers, slow, or understands too little is not used, and he says why. Of the ones we tried on 25 December, d3-lite understood 57 of 104 quick sentences with no mistake, in 0.1 s each. A big DeepSeek on a server of our own understood 97 with 3 small mistakes, in 0.4 s. Laya, Kev 0.8B and Qwen 2.5 1.5B were turned away.
 
 ## Know-how
 
@@ -61,7 +71,7 @@ Without a signing key of your own, macOS asks for Ronin's permissions (Accessibi
 ## First start
 
 1. Move `Ronin.app` to Applications and open it. Build it yourself on the Mac you use it on: a copy sent from another Mac is stopped by macOS until you allow it in System Settings, Privacy & Security.
-2. Pick a brain in Settings, Brain. Use your own login or key.
+2. The "Set up" page opens. Pick a brain there; use your own login or key. Voice, coding and the quick model are your choice too, and can wait.
 3. macOS asks for Accessibility when he first uses an app. Without it he can't click or type. Screen Recording is only for looking at pictures of a window.
 
 What you ask, and what is in the windows and files he works with, goes to the brain you picked and to nobody else, apart from the pages he opens and the services you connect.
@@ -79,7 +89,7 @@ What you ask, and what is in the windows and files he works with, goes to the br
 | `Providers.swift`, `BrainPage.swift` | The list of brains, and its page in Settings |
 | `Switch.swift` | Which brain does what, and "switch to…" |
 | `Logins.swift` | Several accounts with the same company: adding, signing in, removing. Tests, with pretend programs: `app/bench/providers/logins.py app/build-01` |
-| `Sense.swift` | The small model for everyday words. Tests: `app/bench/decide/sense.py app/build-01/Ronin.app`, and `names.py` there for the names of apps |
+| `Sense.swift`, `SmallModelView.swift` | The quick model for everyday words, trying one of your own, and choosing it in Settings and on the "Set up" page. Tests: `app/bench/providers/small.py app/build-01/Ronin.app`, `app/bench/decide/sense.py app/build-01/Ronin.app`, and `names.py` there for the names of apps |
 | `Wire.swift`, `Claude.swift`, `Codex.swift` | Talking to servers, Claude Code and Codex |
 | `Repair.swift`, `Keychain.swift` | Mending tool calls, keeping keys |
 | `Tools.swift` | Everything he can do |

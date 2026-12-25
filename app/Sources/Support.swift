@@ -16,7 +16,8 @@ struct Config: Codable {
     var pitch = 0.96
     var metallic = true
     var showSteps = true     // the small "Running a command" lines in the panel
-    var sense = true         // the small model helps the fixed rules, once it is downloaded, see Sense
+    var small = SmallModel() // the small model that helps the fixed rules, see Sense
+    var welcomed = false     // the "Set up" page was gone through
     var overdrive = false    // asks nothing and goes everywhere, see Overdrive
     var pointer = 1.0        // his own pointer: 0 is off, 1 normal, 2 slow
 
@@ -48,10 +49,13 @@ struct Config: Codable {
         listen = try c.decodeIfPresent(Bool.self, forKey: .listen) ?? z.listen
         spot = try c.decodeIfPresent([Double].self, forKey: .spot)
         showSteps = try c.decodeIfPresent(Bool.self, forKey: .showSteps) ?? z.showSteps
-        sense = try c.decodeIfPresent(Bool.self, forKey: .sense) ?? z.sense
+        // Before there was a choice, there was one switch, on from the start, and one model.
+        small = try c.decodeIfPresent(SmallModel.self, forKey: .small) ?? SmallModel(from: (try? d.container(keyedBy: Was.self).decodeIfPresent(Bool.self, forKey: .sense)) == false ? "off" : FileManager.default.fileExists(atPath: Sense.ours.path) ? "ours" : "")
+        welcomed = try c.decodeIfPresent(Bool.self, forKey: .welcomed) ?? !minds.isEmpty
         overdrive = try c.decodeIfPresent(Bool.self, forKey: .overdrive) ?? z.overdrive
         pointer = try c.decodeIfPresent(Double.self, forKey: .pointer) ?? z.pointer
     }
+    private enum Was: String, CodingKey { case sense }
     /// Settings from before there was a list: one DeepSeek server, and Claude behind it. Both come over with their models, switches and "ask me" choices.
     private enum Old: String, CodingKey, CaseIterable { case brainURL, model, brainOn, claudeBackup, claude, claudeModel, askDeep, askClaude }
     private static func old(_ d: Decoder) -> [Mind]? {

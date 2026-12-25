@@ -16,7 +16,7 @@ import Foundation
     static func claudes(_ cfg: Config) -> [Door] {
         let set = cfg.minds.first { $0.kind == .claude }; guard Claude.here, set != nil || cfg.minds.isEmpty == false else { return [] }
         return T3.accounts().map { a in
-            var m = Mind.claude(a.id, cfg.coderModel); m.id = "claude:" + a.id; m.name = a.name.groups("claude") == nil ? "Claude, \(a.name)" : a.name; m.ask = (set ?? cfg.minds.first(where: \.on))?.ask ?? "serious"
+            var m = Mind.claude(a.id, cfg.coderModel.hasPrefix("claude") ? cfg.coderModel : Config().coderModel); m.id = "claude:" + a.id; m.name = a.name.groups("claude") == nil ? "Claude, \(a.name)" : a.name; m.ask = (set ?? cfg.minds.first(where: \.on))?.ask ?? "serious"
             return Door(title: m.name, note: Claude.modelName(m.model), mind: m)
         }
     }

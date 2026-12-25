@@ -210,6 +210,26 @@ open('../pid', 'w').write(str(pid)); threading.Thread(target=lambda: [os.read(fd
     subprocess.run([sys.executable, '-c', code], cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(23)
     o = subprocess.run([app, '--quiet', '--cut', '30000', '--tool', 'agents', '{"action":"list","which":"pty-folder"}'], capture_output=True, text=True, env={**os.environ, 'RONIN_NOTES': d}).stdout; assert '1. sleep (' in o and 'pty-folder' in o and '321' not in o, 'not found'
 
+# Who gets a coding job
+def shop(w, **more):
+    """A made-up T3 Code with programs in every state."""
+    w.project('shop'); M = lambda *l: [{'slug': x, 'name': x.upper(), 'isDefault': i == 1} for i, x in enumerate(l)]
+    all = {'claudeAgent': ('claudeAgent', None, 'ready', True, 'authenticated', M('claude-a')), 'claude2': ('claudeAgent', 'Claude 2', 'ready', True, 'authenticated', M('claude-a')), 'antigravity': ('antigravity', 'Antigravity', 'ready', True, 'authenticated', M('gem-x', 'gem-y')),
+      'grok': ('grok', 'Grok', 'error', False, 'unknown', M('grok-1')), 'opencode': ('opencode', 'OpenCode', 'ready', True, 'unauthenticated', M('oc')), 'codex': ('codex', 'Codex', 'ready', True, 'authenticated', M('gpt')), 'off': ('codex', 'Switched off', 'ready', True, 'authenticated', M('gpt'))}
+    w.write('.t3/userdata/settings.json', json.dumps({'providerInstances': {k: {'driver': v[0], 'enabled': k != 'off', **({'displayName': v[1]} if v[1] else {})} for k, v in all.items()}}))
+    for k, v in all.items(): w.write(f'.t3/caches/{k}.json', json.dumps({'status': v[2], 'installed': v[3], 'auth': {'status': v[4]}, 'models': v[5]}))
+    w.script('t3', 'case "$2" in list) echo "[]";; start) cat >> "$d/sent"; echo "{\\"threadId\\":\\"n1\\"}";; esac'); return w
+def job(w, pick, **a):
+    p = subprocess.run([app, '--quiet', '--cut', '30000', '--t3', w.dir + '/t3', '--coding', 'ask', '--yes', '--pick', pick, '--tool', 'code_task', json.dumps({'task': 'Fix it; $(rm -rf x)', 'project': 'shop', **a})], capture_output=True, text=True, timeout=20, env={**os.environ, 'RONIN_AGENTS': w.dir}); return p.stdout
+@test('coding job: only programs that are signed in are offered, and the picked one gets it with its usual model')
+def _(): w = shop(World()); o = job(w, 'shop|New thread|Antigravity'); has(o, 'Claude 1', 'Claude 2', 'Codex', 'Antigravity | GEM-Y'); hasnt(o, 'Grok', 'OpenCode', 'Switched off', 'own-'); has(w.text('t3.log'), '--provider antigravity --model gem-y'); assert w.text('sent') == 'Fix it; $(rm -rf x)', w.text('sent')
+@test('coding job: a name the user said is not asked again')
+def _(): w = shop(World()); o = job(w, 'shop|New thread', who='codex'); hasnt(o, 'Who does it?'); has(w.text('t3.log'), '--provider codex --model gpt')
+@test('coding job: "Claude" alone asks which one, and offers no other')
+def _(): w = shop(World()); o = job(w, 'shop|New thread|Claude 2', who='Claude'); i = o.index('Who does it?'); hasnt(o[i:i + 200].split('Send this')[0], 'Codex', 'Antigravity'); has(w.text('t3.log'), '--provider claude2 --model claude-')
+@test('coding job: somebody who is not signed in is said, and nothing is sent')
+def _(): w = shop(World()); o = job(w, 'shop|New thread', who='Grok'); has(o, 'Grok is not signed in in T3 Code'); hasnt(w.text('t3.log'), 'start')
+
 def one(t):
     name, f = t; s = time.time()
     try: f(); r = None
