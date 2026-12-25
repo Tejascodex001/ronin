@@ -15,7 +15,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
         var errorDescription: String? {
             switch self {
             case .noTools(let m): "The model \(m.model) can't use tools, so it can't be Ronin's brain. Pick another model for \(m.name) in Settings, Brain."
-            case .noKey(let m): "The key for \(m.name) is missing. Put it in again in Settings, Brain."
+            case .noKey(let m): "The key for \(m.name) is missing, or macOS didn't let me read it. Put it in again in Settings, Brain."
             case .badAddress(let m): Address.place(m.url) == nil ? "The address of \(m.name) is not valid. Check it in Settings, Brain." : Address.refused
             case .small(let m): "The model \(m.model) can't hold enough text at once for Ronin. Give it a bigger context size, or pick another model in Settings, Brain."
             case .declined(let m): "\(m.name) declined to answer that."
