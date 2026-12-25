@@ -135,6 +135,13 @@ import SwiftUI
         if let d = value("--pages") {
             func draw<V: View>(_ v: V, _ w: CGFloat, _ h: CGFloat, _ n: String) async { let x = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled], backing: .buffered, defer: false), c = NSHostingView(rootView: v); x.appearance = NSAppearance(named: args.contains("--light") ? .aqua : .darkAqua); x.isReleasedWhenClosed = false; x.contentView = c; c.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(400)); if let p = c.bitmapImageRepForCachingDisplay(in: c.bounds) { c.cacheDisplay(in: c.bounds, to: p); try? p.representation(using: .png, properties: [:])?.write(to: URL(filePath: "\(d)/\(n).png")) } }
             for p in SettingsView.Page.allCases { await draw(SettingsView(r: ronin, page: p).background(Color(nsColor: .windowBackgroundColor)), 680, 500, "settings-\(p.rawValue.lowercased())") }
+            // The Brain page has more faces than one. Made-up brains, so nobody's address or account ends up in a picture.
+            func brain(_ n: String, _ h: CGFloat, _ v: BrainPage) async { await draw(Form { v }.formStyle(.grouped).background(Color(nsColor: .windowBackgroundColor)), 510, h, "brain-\(n)") }
+            let kept = ronin.cfg.minds; ronin.cfg.minds = []; await brain("empty", 260, BrainPage(r: ronin)); await brain("pick", 1130, BrainPage(r: ronin, step: .pick))
+            var own = Mind.deepseek("http://localhost:1/v1"), paid = Service.all[0].mind(); paid.id = "paid"; paid.model = "gpt-x"; paid.on = false; own.model = "deepseek-x"
+            await brain("new", 560, BrainPage(r: ronin, step: .edit, m: paid, word: .init(ok: false, text: Wire.Trouble.status(401, "", paid).localizedDescription)))
+            ronin.cfg.minds = [own, paid]; await brain("found", 640, BrainPage(r: ronin, found: [.init(url: "http://127.0.0.1:11434/v1", name: "Ollama", place: "This Mac", models: ["qwen-x:8b", "llama-x:8b"]), .init(url: "http://100.64.0.9:8000/v1", name: "vLLM", place: "workshop", models: ["big-model"])]))
+            await brain("change", 480, BrainPage(r: ronin, step: .edit, m: own, word: .init(ok: true, text: "Works, answers in 40 ms. It can't see pictures, so he works from the words on the screen."))); ronin.cfg.minds = kept
             ronin.you = "Tidy my Downloads folder"; ronin.steps = ["Listing Downloads", "Running a command"]; ronin.reply = "Done: 42 files in four folders."
             for on in [true, false] { ronin.cfg.showSteps = on; await draw(Card(r: ronin), 330, 170, on ? "panel-steps" : "panel-plain") }
         }

@@ -41,7 +41,7 @@ struct BrainPage: View {
             Circle().fill(!x.on ? Color.secondary.opacity(0.3) : l?.ok == true ? .green : l?.ok == false ? .red : .secondary.opacity(0.5)).frame(width: 9, height: 9).accessibilityLabel(l?.ok == true ? "Ready" : l?.ok == false ? "Not ready" : "Not checked")
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(i + 1). \(x.by)").lineLimit(1); Text(about(x)).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                if let l, x.on { Text(l.text).font(.callout).foregroundStyle(l.ok == false ? .red : .secondary).fixedSize(horizontal: false, vertical: true) }
+                if let l, x.on { Text(here(l.text)).font(.callout).foregroundStyle(l.ok == false ? .red : .secondary).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 4)
             Button { move(i, -1) } label: { Image(systemName: "arrow.up") }.buttonStyle(.borderless).disabled(i == 0).help("Ask this one earlier").accessibilityLabel("Move \(x.name) up")
@@ -71,7 +71,7 @@ struct BrainPage: View {
             offer("ChatGPT", Codex.exe != nil ? "Your own ChatGPT login, through OpenAI's Codex program." : "Needs OpenAI's Codex program, signed in once.", Codex.exe != nil) { var x = Mind(); x.kind = .codex; x.name = "ChatGPT"; x.account = Codex.accounts()[0].id; x.ask = "serious"; return x }
         } header: { Text("A login you already have") } footer: { foot("Ronin never sees your password or login. Gemini and Antigravity logins are not offered: Google doesn't let other apps think with them. Use a free Gemini key instead, below.") }
         Section {
-            offer("Ollama, LM Studio or another server", "Private: your words stay on your own computers.", true) { var x = Mind(); x.name = "My server"; x.url = "http://localhost:11434/v1"; return x }
+            offer("Ollama, LM Studio or another server", "Private when it runs on a computer of yours.", true) { var x = Mind(); x.name = "My server"; x.url = "http://localhost:11434/v1"; return x }
         } header: { Text("Your own model") }
         Section { ForEach(Service.all) { s in offer(s.name, s.about.isEmpty ? "You pay \(s.maker) for what you use." : s.about, true) { s.mind() } }
         } header: { Text("A key from an AI company") }
@@ -88,7 +88,7 @@ struct BrainPage: View {
     private var fitting: [Wire.Model] { let t = m.model.lowercased(), l = models.filter { $0.tools != false }; let f = l.filter { $0.id.lowercased().contains(t) || $0.name.lowercased().contains(t) }; return Array((t.isEmpty || f.isEmpty || l.contains { $0.id == m.model } ? l : f).prefix(60)) }
     @ViewBuilder private var edit: some View {
         Section { HStack { Button { step = known ? .list : .pick; key = "" } label: { Label("Back", systemImage: "chevron.left") }; Spacer(); Button(busy ? "Checking…" : "Check") { Task { _ = await tryOut() } }.disabled(busy); Button(word?.ok == false ? "Save anyway" : "Save") { Task { await save() } }.keyboardShortcut(.defaultAction).disabled(busy || word?.text == Wire.Trouble.noTools(m).localizedDescription) }
-            if let word { Label(word.text, systemImage: word.ok == true ? "checkmark.circle.fill" : word.ok == false ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(word.ok == true ? .green : word.ok == false ? .red : .secondary).fixedSize(horizontal: false, vertical: true) }
+            if let word { Label(here(word.text), systemImage: word.ok == true ? "checkmark.circle.fill" : word.ok == false ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(word.ok == true ? .green : word.ok == false ? .red : .secondary).fixedSize(horizontal: false, vertical: true) }
         }
         Section {
             TextField("Name", text: $m.name)
@@ -117,8 +117,10 @@ struct BrainPage: View {
         if m.kind == .claude { t += " This is for your own use on your own Mac: Anthropic doesn't allow an app to pass a Claude login on to other people. To give Ronin to others, use an Anthropic key." }
         if m.kind == .codex { t += " It counts towards the limits of your ChatGPT plan." }
         if !m.isLogin, Address.place(m.url) == .outside, m.url.lowercased().hasPrefix("http://") { t += " Careful: this address is not encrypted, so others on the way can read along." }
-        return t + (m.isLogin ? "" : " Keys are kept in your Mac's Keychain.")
+        return t + (m.isLogin ? "" : " Keys are kept in your Mac's Keychain. After an update of Ronin, macOS may ask once if he may still use them.")
     }
+    /// The same words are used on his card, where they have to say where to go. Here you are there already.
+    private func here(_ t: String) -> String { t.replacingOccurrences(of: " in Settings, Brain", with: "") }
     private func foot(_ t: String) -> some View { Text(t).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
 
     // MARK: doing it
