@@ -22,7 +22,7 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ n: Notification) {
         ronin = Ronin(resources: res); Ring.on = ronin.cfg.showRing
-        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--fix", "--borrow"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--fix", "--borrow", "--schedule-test"].contains($0) }) { Task { await headless() }; return }
         if !args.contains("--demo"), NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").count > 1 { NSApp.terminate(nil); return }
         ronin.voice.silent = args.contains("--quiet")
         menus()
@@ -42,11 +42,11 @@ import SwiftUI
         place(); icon.orderFrontRegardless(); hotkey()
         Screen.prepare(); ronin.brain.wake(ronin.cfg)
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.place() } }
-        if args.contains("--demo") { Task { await demo() } }
+        if args.contains("--demo") { Task { await demo() } } else { Schedules.shared.start(ronin) }
     }
     /// Opening the app again, from Spotlight or the Dock, brings him back and opens the panel.
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if card != nil { type() }; return false }
-    func applicationWillTerminate(_ n: Notification) { Servers.quit(); ronin?.brain.claude.quit() }
+    func applicationWillTerminate(_ n: Notification) { Servers.quit(); ronin?.brain.claude.quit(); ronin?.quietBrain?.claude.quit() }
     /// The icon sits where you left it, or in the bottom right corner. The panel opens towards the free side.
     func place() {
         let z = CGFloat(44), main = NSScreen.main?.visibleFrame ?? .zero; var p = NSPoint(x: main.maxX - z - 16, y: main.minY + 16)
@@ -122,12 +122,14 @@ import SwiftUI
     // MARK: test modes
     func headless() async {
         setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; Trail.off = true; ronin.cfg.brainOn = false; ronin.cfg.claudeBackup = false
+        Schedules.place = FileManager.default.temporaryDirectory.appending(path: "ronin-schedules-\(getpid()).json")
         if let f = value("--words") { Words.file = URL(filePath: f) }
         if let c = value("--claude") { ronin.cfg.claude = c; ronin.cfg.claudeBackup = true; ronin.cfg.claudeModel = value("--model") ?? "claude-haiku-5-5" }
         if let t = value("--t3") { T3.cli = t }
         ronin.picks = value("--pick")?.components(separatedBy: "|") ?? []
         if args.contains("--lists") { for a in T3.accounts() { print("account", a.id, "|", a.name) }; for p in T3.projects().prefix(5) { print("project", p.title, "|", p.path) } }
         if let b = value("--brain") { ronin.cfg.brainURL = b; ronin.cfg.brainOn = true }
+        if args.contains("--schedule-test") { let ok = value("--brain") == nil ? await Schedules.test() : await Schedules.rehearse(ronin); exit(ok ? 0 : 1) }
         if let t = value("--say"), let o = value("--out") { let took = ronin.voice.render(t, ronin.cfg, to: URL(filePath: o)); print("made in", took ?? -1) }
         if let f = value("--hear") { do { let h = try await ronin.ear.hear(file: URL(filePath: f), hints: ["Ronin"] + Words.hints + Mac.apps().map(\.name)); print("heard:", h); if Words.fix(h) != h { print("fixed:", Words.fix(h)) } } catch { print("hearing failed:", error) } }
         if let a = value("--borrow")?.components(separatedBy: "|"), a.count == 2 { print(Words.borrow(a[0], into: a[1], Words.hints)) }
@@ -140,6 +142,7 @@ import SwiftUI
         // Pictures of the settings pages and the panel, drawn without showing a window.
         if let d = value("--pages") {
             func draw<V: View>(_ v: V, _ w: CGFloat, _ h: CGFloat, _ n: String) async { let x = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled], backing: .buffered, defer: false), c = NSHostingView(rootView: v); x.appearance = NSAppearance(named: args.contains("--light") ? .aqua : .darkAqua); x.isReleasedWhenClosed = false; x.contentView = c; c.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(400)); if let p = c.bitmapImageRepForCachingDisplay(in: c.bounds) { c.cacheDisplay(in: c.bounds, to: p); try? p.representation(using: .png, properties: [:])?.write(to: URL(filePath: "\(d)/\(n).png")) } }
+            Schedules.shared.sample()
             for p in SettingsView.Page.allCases { await draw(SettingsView(r: ronin, page: p).background(Color(nsColor: .windowBackgroundColor)), 680, 500, "settings-\(p.rawValue.lowercased())") }
             ronin.you = "Tidy my Downloads folder"; ronin.steps = ["Listing Downloads", "Running a command"]; ronin.reply = "Done: 42 files in four folders."
             for on in [true, false] { ronin.cfg.showSteps = on; await draw(Card(r: ronin), 330, 170, on ? "panel-steps" : "panel-plain") }

@@ -43,6 +43,8 @@ import SwiftUI
     var headless = false, agree = false
     lazy var brain = Brain(self)
     private var job: Task<Void, Never>? { didSet { busy = job != nil } }
+    /// A scheduled job at work, with a brain of its own, so your talk and the panel stay as they are.
+    private(set) var quietBrain: Brain?, quietTask: Task<Void, Never>?
     private var latest: Task<Void, Never>?, answer: CheckedContinuation<Bool, Never>?, picked: CheckedContinuation<String?, Never>?, bare = false, hide: Task<Void, Never>?, unsaid = "", hearing = false
     private var appNames: [String] = []
 
@@ -59,7 +61,7 @@ import SwiftUI
     /// What he had done when he was last cut off.
     private(set) var lastSteps: [String] = []
     /// Results to show, unless the answer they belong to was cut off.
-    func found(_ h: [Hit]) { if !Task.isCancelled { hits = h } }
+    func found(_ h: [Hit]) { if !Task.isCancelled, quietBrain == nil { hits = h } }
     var userTalking: Bool { live && !heard.isEmpty }
     func show(_ v: Bool) { hide?.cancel(); if v, !headless { brain.wake(cfg) }; if open != v { open = v; onOpen?(v) } }
     private func settle() {
@@ -71,7 +73,7 @@ import SwiftUI
 
     // MARK: talking to him
     /// Ends whatever he is saying or doing, at once. The talk so far is kept.
-    private func cut() { lastSteps = Array(log.suffix(40)); voice.stop(); unsaid = ""; job?.cancel(); decide(false); pick(nil as String?) }
+    private func cut() { lastSteps = Array(log.suffix(40)); voice.stop(); unsaid = ""; job?.cancel(); quietTask?.cancel(); decide(false); pick(nil as String?) }
     private var names: [String] { ["Ronin"] + Words.hints + (choice?.options.prefix(40).map(\.title) ?? []) + appNames }
     private func noMic() { hearing = false; live = false; reply = "I can't hear you yet. Allow the microphone for Ronin in System Settings, Privacy & Security."; set(.idle); settle() }
 
@@ -164,6 +166,26 @@ import SwiftUI
             tell(error.localizedDescription)
         }
     }
+    // MARK: scheduled jobs
+    /// Nothing is going on that a scheduled job could disturb.
+    var free: Bool { job == nil && quietTask == nil && mood == .idle && !live && !hearing && !waiting && draft.trimmed.isEmpty && !voice.busy }
+    /// Does a scheduled job without touching the panel, and gives back the answer. Your next request ends it first.
+    func quietly(_ text: String) async throws -> String {
+        guard free else { throw Schedules.Cut(acted: false) }
+        guard hasBrain else { throw Schedules.Bad(text: "Both my brains are switched off in Settings.") }
+        let b = Brain(self), start = Date(), old = latest, name = by; b.sawOutside = true   // the job may carry page text, so what it does is checked as after reading
+        quietBrain = b; var out = "", wrong: Error?
+        let t = Task { await old?.value; do { try Task.checkCancellation(); try await b.answer(text, cfg) { out += $0 }; try Task.checkCancellation() } catch { wrong = error } }
+        quietTask = t; latest = t
+        let dog = Task { try? await Task.sleep(for: .seconds(1200)); if !Task.isCancelled { t.cancel() } }
+        await t.value; dog.cancel(); b.claude.quit(); quietBrain = nil; quietTask = nil; by = name
+        if t.isCancelled { if Date().timeIntervalSince(start) >= 1200 { throw Schedules.Bad(text: "It took longer than 20 minutes.", acted: b.acted) }; throw Schedules.Cut(acted: b.acted) }
+        if let wrong { throw b.acted ? Schedules.Bad(text: wrong.localizedDescription, acted: true) : wrong }
+        return out
+    }
+    /// Shows what a scheduled job found, unless you are in the middle of something. The notification is there either way.
+    func report(_ title: String, _ text: String) { guard free else { return }; show(true); you = title; by = ""; steps = []; hits = []; reply = text; settle() }
+
     private func tell(_ s: String) { if Task.isCancelled { return }; reply = s; if aloud { voice.say(s, cfg) } }
     /// Speaks sentence by sentence, so he starts before the whole answer has arrived.
     private func stream(_ c: String) {
@@ -183,13 +205,13 @@ import SwiftUI
 
     // MARK: used by the tools
     /// `quiet` is for hands-on work (clicks, typing, scrolling): it happens on your screen, so the panel says nothing.
-    func step(_ s: String, quiet: Bool = false) { if Task.isCancelled { return }; if !quiet { steps.append(s) }; log.append(s); set(.working); if headless { print(quiet ? "  silent:" : "  step:", s) } }
+    func step(_ s: String, quiet: Bool = false) { if Task.isCancelled || quietBrain != nil { return }; if !quiet { steps.append(s) }; log.append(s); set(.working); if headless { print(quiet ? "  silent:" : "  step:", s) } }
     /// `serious` is for what can't easily be undone. Whether he asks at all is set in Settings, for each brain.
     func confirm(_ title: String, _ detail: String, serious: Bool = false, always: Bool = false) async -> Bool {
-        let level = brain.who.hasPrefix("DeepSeek") ? cfg.askDeep : cfg.askClaude
+        let level = (quietBrain ?? brain).who.hasPrefix("DeepSeek") ? cfg.askDeep : cfg.askClaude
         if !always, level == "never" || (level == "serious" && !serious) { if headless { print("  no need to ask:", title) }; return !Task.isCancelled }
         if headless { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree ? "-> yes" : "-> refused in test mode"); return agree }
-        if Task.isCancelled { return false }
+        if Task.isCancelled || quietBrain != nil { return false }   // nobody is there to press Yes for a scheduled job
         ask = Ask(title: title, detail: detail); show(true); set(.asking); if aloud { voice.say(title, cfg) }
         let ok = await withCheckedContinuation { answer = $0 }
         if Task.isCancelled { return false }; set(job == nil ? .idle : .thinking); return ok
@@ -201,7 +223,7 @@ import SwiftUI
             guard !picks.isEmpty else { print("    -> cancelled in test mode"); return nil }
             let s = picks.removeFirst(), o = Ronin.match(s, options); print("    said \(s) -> \(o?.title ?? "no match")"); return o?.id
         }
-        if Task.isCancelled { return nil }
+        if Task.isCancelled || quietBrain != nil { return nil }
         filter = ""; choice = Choice(title: title, options: options); show(true); set(.asking); if aloud { voice.say(title, cfg) }
         let id = await withCheckedContinuation { picked = $0 }
         if Task.isCancelled { return nil }; set(job == nil ? .idle : .thinking); return id
