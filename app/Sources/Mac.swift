@@ -3,6 +3,12 @@ import EventKit
 
 /// The things Ronin can do on the Mac. Each one returns a plain sentence.
 enum Mac {
+    /// Where the user's Obsidian notes are, the ones in use first. Looked up once, so the instructions stay the same for the whole run and the model server can reuse them.
+    static let vaults: [String] = {
+        guard let d = try? Data(contentsOf: FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/obsidian/obsidian.json")), let l = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["vaults"] as? [String: [String: Any]] else { return [] }
+        return l.values.sorted { ($0["open"] as? Bool == true ? 1 : 0, $0["ts"] as? Double ?? 0) > ($1["open"] as? Bool == true ? 1 : 0, $1["ts"] as? Double ?? 0) }.compactMap { $0["path"] as? String }.filter { $0.count < 300 && !$0.contains("\n") && FileManager.default.fileExists(atPath: $0) }.prefix(3).map { $0 }
+    }()
+
     // MARK: apps
     static func apps() -> [(name: String, url: URL)] {
         let home = NSHomeDirectory()

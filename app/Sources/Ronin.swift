@@ -34,7 +34,7 @@ import SwiftUI
     let pulse = Pulse()
     @Published private(set) var busy = false
     @Published private(set) var mood: Mood = .idle
-    @Published var cfg = Config.load() { didSet { Ring.on = cfg.showRing; if !headless { cfg.save() } } }
+    @Published var cfg = Config.load() { didSet { Hand.pace = cfg.pointer; if !headless { cfg.save() } } }
     let voice: Voice, ear = Ear()
     var onOpen: ((Bool) -> Void)?, onHide: (() -> Void)?
     var onPlace: (() -> Void)?, onLog: (() -> Void)?

@@ -15,7 +15,7 @@ struct Config: Codable {
     var pitch = 0.96
     var metallic = true
     var showSteps = true     // the small "Running a command" lines in the panel
-    var showRing = true      // the blue ring where he clicks
+    var pointer = 1.0        // his own pointer: 0 is off, 1 normal, 2 slow
 
     static let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Ronin")
     static let file = dir.appending(path: "config.json")
@@ -38,7 +38,7 @@ struct Config: Codable {
         listen = try c.decodeIfPresent(Bool.self, forKey: .listen) ?? z.listen
         spot = try c.decodeIfPresent([Double].self, forKey: .spot)
         showSteps = try c.decodeIfPresent(Bool.self, forKey: .showSteps) ?? z.showSteps
-        showRing = try c.decodeIfPresent(Bool.self, forKey: .showRing) ?? z.showRing
+        pointer = try c.decodeIfPresent(Double.self, forKey: .pointer) ?? z.pointer
     }
     /// Settings from before there was a list: one DeepSeek server, and Claude behind it. Both come over with their models, switches and "ask me" choices.
     private enum Old: String, CodingKey, CaseIterable { case brainURL, model, brainOn, claudeBackup, claude, claudeModel, askDeep, askClaude }

@@ -21,9 +21,9 @@ import SwiftUI
     func value(_ f: String) -> String? { args.firstIndex(of: f).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        Config.lock(); ronin = Ronin(resources: res); Ring.on = ronin.cfg.showRing
+        Config.lock(); ronin = Ronin(resources: res); Hand.pace = ronin.cfg.pointer
         #if RONIN_TEST
-        if args.contains(where: { ["--ask", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--job", "--pretend", "--connections"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--ask", "--pointer", "--say", "--hear", "--tool", "--guard", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--job", "--pretend", "--connections"].contains($0) }) { Task { await headless() }; return }
         #endif
         #if RONIN_TEST
         let shown = args.contains("--demo")
@@ -43,6 +43,7 @@ import SwiftUI
         ronin.onPlace = { [weak self] in self?.place() }; ronin.onLog = { [weak self] in self?.trail() }
         ronin.onHide = { [weak self] in self?.ronin.close(); self?.icon.orderOut(nil) }
         // While he clicks or types, his own panels let the mouse through and give the keyboard back.
+        Hand.home = { [weak self] in guard let f = self?.icon.frame, let h = NSScreen.screens.first?.frame.height else { return nil }; return CGPoint(x: f.midX, y: h - f.midY) }
         Screen.aside = { [weak self] on in guard let self else { return }; self.icon.ignoresMouseEvents = on; self.card.ignoresMouseEvents = on; if on, self.card.isKeyWindow { self.card.orderOut(nil); self.card.orderFrontRegardless() } }
         // Esc twice stops him from any app. (Needs Accessibility, like clicking does.)
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in guard e.keyCode == 53, e.cgEvent?.getIntegerValueField(.eventSourceUserData) == 0 else { return }; MainActor.assumeIsolated { self?.farEscape() } }
@@ -142,6 +143,7 @@ import SwiftUI
         if let f = value("--words") { Words.file = URL(filePath: f) }
         if let u = value("--voice-url") { ronin.cfg.voiceFrom = "server"; ronin.cfg.voiceURL = u; ronin.cfg.voiceName = value("--voice") ?? ""; let k = ProcessInfo.processInfo.environment["RONIN_TEST_KEY"]; if let k, let b = Speech.base(u) { print("key kept:", VoiceKey.set(k, b) ?? "true", VoiceKey.get(b) == k) }; defer { if k != nil, let b = Speech.base(u) { VoiceKey.set("", b); print("key gone:", VoiceKey.get(b) == nil) } }; print("address", Speech.base(u)?.absoluteString ?? "not valid"); do { print("voices", try await Speech.voices(ronin.cfg).prefix(5)) } catch { print("voices:", error.localizedDescription) } }
         if args.contains("--mac-voice") { ronin.cfg.voiceFrom = "mac" }
+        if let o = value("--pointer") { await Hand.shared.test(o) }
         if let t = value("--say"), let o = value("--out") { let v = ronin.voice, c = ronin.cfg, took = await Task.detached(operation: { v.render(t, c, to: URL(filePath: o)) }).value; print("made in", took ?? -1, ronin.voice.trouble) }
         if let f = value("--hear") { do { let h = try await ronin.ear.hear(file: URL(filePath: f), hints: ["Ronin"] + Words.hints + Mac.apps().map(\.name)); print("heard:", h); if Words.fix(h) != h { print("fixed:", Words.fix(h)) } } catch { print("hearing failed:", error) } }
         if let a = value("--borrow")?.components(separatedBy: "|"), a.count == 2 { print(Words.borrow(a[0], into: a[1], Words.hints)) }

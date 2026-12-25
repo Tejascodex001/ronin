@@ -39,7 +39,7 @@ struct SettingsView: View {
     @ViewBuilder private var general: some View {
         Section("On screen") {
             row("Show the steps while he works", "The small lines such as \"Running a command\". Questions and answers always show.", $r.cfg.showSteps)
-            row("Show where he clicks", "A short blue ring, when he works in the window in front.", $r.cfg.showRing)
+            Picker(selection: $r.cfg.pointer) { Text("Quick").tag(0.5); Text("Normal").tag(1.0); Text("Slow").tag(2.0); Divider(); Text("Off").tag(0.0) } label: { Text("Ronin's own pointer"); Text("Shows where he goes before he taps. Your own pointer stays free.") }
             LabeledContent("His place on screen") { Button("Back to the corner") { r.cfg.spot = nil; r.onPlace?() }.disabled(r.cfg.spot == nil) }
         }
         Section {

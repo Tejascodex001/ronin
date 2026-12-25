@@ -493,10 +493,11 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         // Found outside what shows: it is brought into view first, or the click would land beside the window.
         if at == nil, let i = item, i.role != "AXMenuItem", i.role != "AXMenuBarItem", !s.frame.contains(CGPoint(x: i.frame.midX, y: i.frame.midY)) || !s.area.isEmpty && seenOutside(i, s) { AXUIElementPerformAction(i.el, "AXScrollToVisible" as CFString); try? await Task.sleep(for: .milliseconds(150)); if let f = read(i.el)?.item.frame { item!.frame = f } }
         let p = at ?? CGPoint(x: item!.frame.midX, y: item!.frame.midY)
-        if risky, !(item?.role == "AXMenuBarItem") { if near { Ring.shared.show(p, hold: true) }; defer { Ring.shared.hide() }; guard await ask(b, "Click \(what.isEmpty ? "here" : what) in \(s.app)?", what.isEmpty ? "I can't read what this button is called.\(near ? " The blue ring shows it." : "")" : s.title, always: must) else { return Tools.no } }
+        if risky, !(item?.role == "AXMenuBarItem") { if near { Ring.shared.show(p) }; defer { Ring.shared.hide() }; guard await ask(b, "Click \(what.isEmpty ? "here" : what) in \(s.app)?", what.isEmpty ? "I can't read what this button is called.\(near ? " The blue ring shows it." : "")" : s.title, always: must) else { return Tools.no } }
+        if !front { await show(b, p, s, "\(right ? "Right-click" : double ? "Double-click" : "Click")\(l.isEmpty ? "" : " \(l)")") }
         if let item, !same(item, s) { return await changed(s) }
         if Task.isCancelled { return "Stopped by the user." }
-        b.ronin.step("Clicking \(what.isEmpty ? "the screen" : what)", quiet: true); if near || front { Ring.shared.show(p) }; watch(b.ronin); let done = "Clicked \(what.isEmpty ? "there" : what)."
+        b.ronin.step("Clicking \(what.isEmpty ? "the screen" : what)", quiet: true); Hand.shared.tap(); watch(b.ronin); let done = "Clicked \(what.isEmpty ? "there" : what)."
         if !front, let item, at == nil {
             let e = item.el; AXUIElementSetMessagingTimeout(e, 1.5)
             if item.text, !double, !right { if AXUIElementSetAttributeValue(e, "AXFocused" as CFString, kCFBooleanTrue) == .success, (get(e, "AXFocused") as? Bool) == true { return await after("The cursor is in \(what).", b, s) } }
@@ -508,9 +509,13 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         }
         let tap: (CGPoint) -> Void = { q in for n in 1...(double ? 2 : 1) { for down in [true, false] { let e = CGEvent(mouseEventSource: source, mouseType: right ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .leftMouseDown : .leftMouseUp), mouseCursorPosition: q, mouseButton: right ? .right : .left)
             e?.setIntegerValueField(.mouseEventClickState, value: Int64(n)); post(e) } } }
-        if front { if let no = await forward(s, { await point(p, s.pid, tap) }) { return no } } else if near { if let no = await point(p, s.pid, tap) { return no } }
+        if front { if let no = await forward(s, { await show(b, p, s, "Click\(l.isEmpty ? "" : " \(l)")"); Hand.shared.tap(); return await point(p, s.pid, tap) }) { return no } } else if near { if let no = await point(p, s.pid, tap) { return no } }
         else { await rouse(s); await quietClick(p, s, double, right) }
         return await after(done, b, s)
+    }
+    /// Lets you see where he is going. Not when the spot is hidden behind another window: there the pointer would seem to tap on yours.
+    private static func show(_ b: Brain, _ p: CGPoint, _ s: Seen, _ words: String) async {
+        guard !b.ronin.headless || b.ronin.agree, s.win?.small != true, top(p) == s.pid else { Hand.shared.hide(); return }; await Hand.shared.go(p, words)
     }
     /// A click handed to the app itself. Your pointer stays where it is and the window stays behind yours.
     private static func quietClick(_ p: CGPoint, _ s: Seen, _ double: Bool, _ right: Bool) async {
@@ -601,7 +606,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         func fill(_ up: Bool) async -> String? {
             if up { aside?(true) }; defer { if up { aside?(false) } }
             if number != nil {
-                if up { Ring.shared.show(mid) }; AXUIElementSetAttributeValue(e, "AXFocused" as CFString, kCFBooleanTrue); try? await Task.sleep(for: .milliseconds(150))
+                await show(b, mid, s, "Type"); Hand.shared.tap(); AXUIElementSetAttributeValue(e, "AXFocused" as CFString, kCFBooleanTrue); try? await Task.sleep(for: .milliseconds(150))
                 if (get(e, "AXFocused") as? Bool) != true {
                     if up { if let no = await point(mid, s.pid, { q in for t in [CGEventType.leftMouseDown, .leftMouseUp] { post(CGEvent(mouseEventSource: source, mouseType: t, mouseCursorPosition: q, mouseButton: .left)) } }) { return no } } else { await quietClick(mid, s, false, false) }
                     try? await Task.sleep(for: .milliseconds(150))
@@ -642,6 +647,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if i.human { return forUser }; let e = i.el, want = Mac.key(text); guard !want.isEmpty else { return "Give the name of the option." }
         if s.id.groups(coder) != nil || guarded(s, i) { guard await ask(b, "Choose \"\(text)\" in \(s.app)?", i.label, always: true) else { return Tools.no } }
         if !same(i, s) { return await changed(s) }
+        await show(b, CGPoint(x: i.frame.midX, y: i.frame.midY), s, "Choose \(text)"); Hand.shared.tap()
         b.ronin.step("Choosing \(text)", quiet: true); watch(b.ronin); func set() -> Bool { let v = Mac.key(raw(e) ?? ""); return v == want || want.count > 2 && v.hasPrefix(want) }
         if set() { return await after("\(text) was chosen already.", b, s) }
         if webby(s) {

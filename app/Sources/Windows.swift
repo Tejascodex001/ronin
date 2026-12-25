@@ -22,17 +22,15 @@ import SwiftUI
     }
 }
 
-/// A short-lived ring where he clicked, so you can follow what he does.
+/// The ring around what a question is about.
 @MainActor final class Ring {
-    static let shared = Ring(); static var on = true; private var w: NSPanel?, gone: Task<Void, Never>?
-    func hide() { gone?.cancel(); w?.orderOut(nil) }
-    func show(_ p: CGPoint, hold: Bool = false) {   // `hold` belongs to a question, so that one always shows. p counts from the top left of the main screen
-        guard hold || Ring.on else { return }
+    static let shared = Ring(); private var w: NSPanel?
+    func hide() { w?.orderOut(nil) }
+    func show(_ p: CGPoint) {   // p counts from the top left of the main screen
         let n = w ?? { let n = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 46, height: 46), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             n.isOpaque = false; n.backgroundColor = .clear; n.hasShadow = false; n.level = .statusBar; n.ignoresMouseEvents = true; n.hidesOnDeactivate = false; n.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             n.contentView = NSHostingView(rootView: Circle().strokeBorder(Color(red: 0.45, green: 0.72, blue: 1), lineWidth: 3).padding(3)); return n }()
         w = n; n.setFrameOrigin(NSPoint(x: p.x - 23, y: (NSScreen.screens.first?.frame.height ?? 0) - p.y - 23)); n.orderFrontRegardless()
-        gone?.cancel(); if hold { return }; gone = Task { try? await Task.sleep(for: .milliseconds(700)); if !Task.isCancelled { n.orderOut(nil) } }
     }
 }
 

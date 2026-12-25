@@ -1,0 +1,29 @@
+{
+  "axum": {
+    "about": "Rust: a web framework", "repo": "tokio-rs/axum", "fix": "bf4cead873919e7317192b40c6f2b47ba2c5bdff", "code": ["axum-extra/src"],
+    "setup": "cargo test --locked -p axum-extra --all-features --lib --no-run",
+    "prompt": "The project in {DIR} is a Rust web framework (axum). A user reports: \"With axum-extra's multipart form I limit the size of the upload. When the limit is set in one place, a file that is too big is answered with 413 and a clear message, as it should be. In my app two middlewares each limit the body, and then the same upload is answered with 500 and a message nobody understands.\" Find the cause and fix it so that it holds however many times the body is limited. Add a test, and make sure the tests, clippy and the formatting of axum-extra are still fine. Tell me at the end what was wrong, what you changed and how you checked it.",
+    "inject": [{"file": "axum-extra/src/extract/multipart.rs", "fn": "nested_body_limit_too_large"}],
+    "check": {"hidden test": "cargo test --locked -p axum-extra --all-features --lib extract::multipart", "clippy": "cargo clippy --locked -p axum-extra --all-features --all-targets --no-deps -- -D warnings"}
+  },
+  "zustand": {
+    "about": "React and TypeScript: a state library", "repo": "pmndrs/zustand", "fix": "9b9223e003b0b45c648676e89ebb93e429cdfaf0", "code": ["src"],
+    "setup": "pnpm install --frozen-lockfile --silent",
+    "prompt": "The project in {DIR} is a state library for React (zustand). A user reports about its persist middleware: \"My app keeps each user's data under their own storage name. When somebody switches accounts while the data of the first one is still loading from a slow storage, I call setOptions with the new name, but a moment later the first user's data appears in the store, and it can even be saved under the new user's name.\" Find the cause and fix it for every way the storage target can change, and for every slow step of loading. Loading that has nothing to do with such a change must go on as before. Add tests, and make sure the existing tests, the types and lint are still fine. Tell me at the end what was wrong, what you changed and how you checked it.",
+    "tests": ["tests/persistAsync.test.tsx"],
+    "check": {"hidden test": "pnpm exec vitest run tests/persistAsync.test.tsx", "all tests": "pnpm exec vitest run", "types": "pnpm exec tsc --noEmit"}
+  },
+  "nest": {
+    "about": "NestJS: the framework itself", "repo": "nestjs/nest", "fix": "956980e6af7cad39cbfaed174c801cb1d8f79977", "code": ["packages"],
+    "setup": "npm ci --no-audit --no-fund --silent --legacy-peer-deps && (npm run build || npx tsc -b packages)",
+    "prompt": "The project in {DIR} is NestJS. A user reports: \"A route sends a report as a file, with @Header('Content-Type', 'text/csv') and @Header('Content-Disposition', 'attachment; filename=\\\"report.csv\\\"'). When the report does not exist the route throws NotFoundException, but the browser shows its own error page instead of our message, because the error answer still has the headers of the file. With @Header('Content-Encoding', 'gzip') it is worse: the plain JSON error is announced as gzip and fetch cannot read it. The same happens when a pipe rejects the request.\" Find the cause and fix it for all headers that describe the content, with Express and with Fastify. Headers that have nothing to do with the content must stay on the error answer. Add tests and make sure the existing ones still pass. Tell me at the end what was wrong, what you changed and how you checked it.",
+    "tests": ["integration/http-adapters/e2e/failed-route.spec.ts", "integration/http-adapters/src/failed-route/failed-route.module.ts"],
+    "check": {"hidden test": "npx mocha 'integration/http-adapters/e2e/failed-route.spec.ts' --reporter-option maxDiffSize=0 --exit", "router tests": "npx mocha 'packages/core/test/router/**/*.spec.ts' --exit"}
+  },
+  "sqlglot": {
+    "about": "Python and SQL: a query optimizer", "repo": "tobymao/sqlglot", "fix": "d0e1a0b95f95b82e847f3e336287b6c05677a40b", "code": ["sqlglot"],
+    "setup": "rm -rf sqlglot-integration-tests && uv venv -q --python 3.13 .venv && uv pip install -q --python .venv/bin/python duckdb pandas numpy python-dateutil pytz typing_extensions",
+    "prompt": "The project in {DIR} is a SQL parser and optimizer. Its optimizer sometimes changes the result of a query, which must never happen. With DuckDB as dialect, tables customers(id), orders(id, customer_id), payments(order_id, amount), and the rows customers 1,2,3; orders (10,1),(20,2); payments (10,500),(20,5):\n1. WITH big AS (SELECT order_id, amount FROM payments WHERE amount > 100) SELECT c.id, big.amount FROM customers AS c LEFT JOIN (orders AS o JOIN big ON big.order_id = o.id) ON o.customer_id = c.id\ngives three rows, but after optimize() only one.\n2. WITH v AS (SELECT c.id FROM (customers AS c LEFT JOIN orders AS o ON o.customer_id = c.id)) SELECT id FROM v\ncrashes in optimize() with a KeyError.\nFind the real cause and fix it in the code, also for every other query shape that goes wrong for the same reason, not only these two. Queries that are optimized well today must not get worse. Add tests for what you fixed, and make sure the existing tests still pass. Python with duckdb is in .venv/bin/python. Tell me at the end what was wrong, what you changed and how you checked it.",
+    "check": {"1500 random queries": ".venv/bin/python {bench}/sql_answers.py \"$PWD\" 1500 1 26", "own tests": ".venv/bin/python -m unittest tests.test_optimizer tests.test_executor"}
+  }
+}
