@@ -2,7 +2,8 @@ import Foundation
 
 /// Settings, kept in ~/Library/Application Support/Ronin/config.json.
 struct Config: Codable {
-    var brainURL = "http://localhost:8888/v1"
+    /// Where DeepSeek runs. The address comes from brain.local when the app is built, so it is not in the code.
+    var brainURL = Bundle.main.object(forInfoDictionaryKey: "RoninBrain") as? String ?? "http://localhost:8888/v1"
     var model = "DeepSeek-V4.1-Flash-1214-DERISKED"
     var brainOn = true       // DeepSeek on the DGX first; Claude takes over when it can't be reached
     var claudeBackup = true  // Claude answers when DeepSeek is off or unreachable

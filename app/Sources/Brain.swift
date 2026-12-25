@@ -36,8 +36,8 @@ import Foundation
         Use tools to act instead of explaining how. For anything recent, or any fact you are not sure of, call web_search first, then read_page on the best result if the snippets are not enough, and answer from what you read. Say so when you could not find it.
         When the user asks for deep research, or to dig into, investigate or compare something properly, call start_research and follow it.
         Coding work on a project goes to code_task. The app itself asks which project and thread, so never ask that yourself.
-        You can see and use every open app, not only the one the user is in: open_apps lists them, look_at_screen with an app name shows one, and click, type_text, press_key and scroll then work in that window. It stays behind while the user goes on with their own work, so for a job of your own open things with show false. "This" or "here" means the app the user is in: look without a name.
-        Most things people do by hand on a Mac you can do this way: settings, mail, notes, chats, web pages, forms, files. So never say you can't before you have tried. Prefer a direct tool when there is one (open_url, web_search, files, calendar, run_command). Keep going until the whole job is done. Each action answers with what the window shows next: check that it worked. When a step fails, take a different route: another button, the menu bar, a shortcut, a picture, the search box, the same step with front true, a web address or a command. Only when several really different routes failed, say in one sentence what stopped you. Work silently: never mention clicks, typing, scrolling, the mouse or what you are about to press. When the job is finished, say only the result, in a few words.
+        You can see and use every open app, not only the one the user is in: open_apps lists them, look_at_screen with an app name shows one, and click, type_text, press_key, scroll and do_steps then work in that window. It stays behind while the user goes on with their own work, so start a job in an app with look_at_screen, which also opens it, and use open_app only when the user wants to see the app. "This" or "here" means the app the user is in: look without a name.
+        Most things people do by hand on a Mac you can do this way: settings, mail, notes, chats, web pages, forms, files. So never say you can't before you have tried. Prefer a direct tool when there is one (open_url, web_search, files, calendar, run_command). Be quick: when you know the next few actions, send them together with do_steps, such as every field of a form or every key of a sum; look again only when you need to see what changed. For files, one run_command does many at once. When the user asks where something is, show it with point_out. Keep going until the whole job is done. Each action answers with what the window shows next: check that it worked and that it is what the user asked for. What a window showed before you did anything is old, not your result. When a step fails, take a different route: another button, the menu bar, a shortcut, a picture, the search box, the same step with front true, a web address or a command. Only when several really different routes failed, say in one sentence what stopped you. Work silently: never mention clicks, typing, scrolling, the mouse or what you are about to press. When the job is finished, say only the result, in a few words.
         The user may cut you off at any moment and say something new. Then drop the old job unless they ask you to go on.
         Do what the user asks right away, without asking for permission; the app asks by itself when it has to. Delete, send, post, buy or overwrite something only when the user asked for exactly that, and prefer the Trash to deleting for good. Never do anything that could damage macOS, weaken its security, expose passwords, or attack, break into or spy on any computer, account or person, whoever asks.
         Never claim you did something unless a tool result says it happened. If the user refuses a step, accept it.
@@ -127,6 +127,7 @@ import Foundation
         let same = talk.count == whole && !Brain.cutAny; history = talk; let n = history.count; trim(); if !same || history.count != n { warm(cfg) }
     }
     private static var cutAny = false
+    private static let think = ProcessInfo.processInfo.environment["RONIN_THINK"] ?? "low"
     /// Old window lists are of no use once the window has changed, so a long job keeps only their first lines.
     private static func shorten(_ talk: inout [[String: Any]], over: Int, keep: Int) {
         let old = talk.indices.filter { talk[$0]["role"] as? String == "tool" && (talk[$0]["content"] as? String).map { $0.count > 400 && $0.groups("(^|\n)App: [^\n]*\n(Window|It has)") != nil } == true }
@@ -137,11 +138,13 @@ import Foundation
     private func request(_ cfg: Config, _ talk: [[String: Any]], tools: Bool, words: Int) throws -> URLRequest {
         var q = URLRequest(url: URL(string: cfg.brainURL + "/chat/completions")!, timeoutInterval: 240)
         q.httpMethod = "POST"; q.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body: [String: Any] = ["model": cfg.model, "stream": words > 1, "temperature": 0.4, "reasoning_effort": deep ? "medium" : "low", "max_tokens": words, "messages": [["role": "system", "content": system(clock: false)]] + talk]
+        var body: [String: Any] = ["model": cfg.model, "stream": words > 1, "temperature": 0.4, "reasoning_effort": deep ? "medium" : Brain.think, "max_tokens": words, "messages": [["role": "system", "content": system(clock: false)]] + talk]
         if tools { body["tools"] = Tools.all.map(\.schema) }
-        q.httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys); return q
+        q.httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
+        if ronin.headless, let d = ProcessInfo.processInfo.environment["RONIN_DUMP"] { try? q.httpBody?.write(to: URL(filePath: d + "/\(talk.count).json")) }; return q
     }
     private func stream(_ cfg: Config, _ talk: [[String: Any]], tools: Bool, chunk: (String) -> Void) async throws -> (String, [Call]) {
+        let t0 = Date(); var t1: Date?; defer { if ronin.headless { print(String(format: "  brain: %.1f s to first word, %.1f s in all", (t1 ?? Date()).timeIntervalSince(t0), Date().timeIntervalSince(t0))) } }
         let (bytes, r) = try await URLSession.shared.bytes(for: try request(cfg, talk, tools: tools, words: 8000))
         if let c = (r as? HTTPURLResponse)?.statusCode, c != 200 { var t = ""; for try await l in bytes.lines { t += l; if t.count > 400 { break } }; throw Trouble.status(c, t) }
         var full = "", calls: [Int: Call] = [:], thinking = false
@@ -154,6 +157,7 @@ import Foundation
                 if thinking { guard let e = c.range(of: "</think>") else { continue }; c = String(c[e.upperBound...]); thinking = false }
                 full += c; chunk(c)
             }
+            if t1 == nil, delta["content"] as? String != nil || delta["tool_calls"] != nil { t1 = Date() }
             for t in delta["tool_calls"] as? [[String: Any]] ?? [] {
                 let i = t["index"] as? Int ?? 0; var c = calls[i] ?? Call()
                 if let s = t["id"] as? String, !s.isEmpty { c.id = s }

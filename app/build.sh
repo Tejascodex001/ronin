@@ -1,0 +1,26 @@
+#!/bin/zsh
+# Builds Ronin.app next to this script.
+set -e; OUT=${1:-build}
+cd "${0:A:h}"; A=$OUT/Ronin.app/Contents
+mkdir -p $A/MacOS $A/Frameworks $A/Resources/voice
+# FAST=1 gives a quick build for testing.
+[ -n "$FAST" ] && O=(-Onone) || O=(-O)
+swiftc $O -swift-version 5 -parse-as-library -target arm64-apple-macosx26.0 -I vendor/include -L vendor/lib -lsherpa-onnx-c-api -Xlinker -rpath -Xlinker @executable_path/../Frameworks -F/System/Library/PrivateFrameworks -framework SkyLight Sources/*.swift -o $A/MacOS/Ronin
+cp vendor/lib/*.dylib $A/Frameworks/; cp vendor/voice/* $A/Resources/voice/; [ -f Ronin.icns ] && cp Ronin.icns $A/Resources/
+cat > $A/Info.plist <<'P'
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.ronin.assistant</string><key>CFBundleName</key><string>Ronin</string><key>CFBundleExecutable</key><string>Ronin</string>
+<key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>0.3</string><key>CFBundleVersion</key><string>3</string><key>CFBundleIconFile</key><string>Ronin</string><key>RoninBrain</key><string>BRAIN</string><key>LSMinimumSystemVersion</key><string>26.0</string><key>LSUIElement</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Ronin listens while he is open, or while you hold Control+Option+Space. Speech is turned into text on this Mac.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Ronin turns your speech into text on this Mac.</string>
+<key>NSAppleEventsUsageDescription</key><string>Ronin reads the page open in your browser when you ask about it.</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Ronin tells you what is on your calendar.</string>
+<key>NSRemindersFullAccessUsageDescription</key><string>Ronin adds the reminders you ask for.</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+</dict></plist>
+P
+# The address of the DeepSeek server is kept out of the code: put it in brain.local, one line.
+plutil -replace RoninBrain -string "$(cat brain.local 2>/dev/null || echo http://localhost:8888/v1)" $A/Info.plist
+./sign.sh $OUT/Ronin.app
+echo "built $(du -sh $OUT/Ronin.app | cut -f1)"

@@ -3,7 +3,7 @@ import EventKit
 
 /// Everything the brain (DeepSeek or Claude) can call. To add a tool, add one entry to `Tools.all`: its name, what it does, what it needs, and the code.
 @MainActor struct Tool {
-    struct Need { var name: String, type: String, about: String, optional = false }
+    struct Need { var name: String, type: String, about: String, optional = false, items: [Need] = [] }
     var name: String, about: String, needs: [Need], run: (Args, Brain) async -> String
     init(_ n: String, _ a: String, _ needs: [Need] = [], _ run: @escaping (Args, Brain) async -> String) { name = n; about = a; self.needs = needs; self.run = run }
     /// The description in the format DeepSeek (and any OpenAI-style model) expects.
@@ -11,7 +11,10 @@ import EventKit
     /// The same description in the format Claude expects.
     var mcp: [String: Any] { ["name": name, "description": about, "inputSchema": inputs] }
     private var inputs: [String: Any] {
-        var p: [String: Any] = [:]; for n in needs { p[n.name] = ["type": n.type, "description": n.about] }
+        Tool.shape(needs)
+    }
+    private static func shape(_ needs: [Need]) -> [String: Any] {
+        var p: [String: Any] = [:]; for n in needs { p[n.name] = n.items.isEmpty ? ["type": n.type, "description": n.about] : ["type": n.type, "description": n.about, "items": shape(n.items)] as [String: Any] }
         return ["type": "object", "properties": p, "required": needs.filter { !$0.optional }.map(\.name)]
     }
 }
@@ -19,6 +22,10 @@ import EventKit
 struct Args {
     let raw: [String: Any]
     init?(_ json: String) { guard let o = (try? JSONSerialization.jsonObject(with: Data((json.trimmed.isEmpty ? "{}" : json).utf8))) as? [String: Any] else { return nil }; raw = o }
+    private init(raw: [String: Any]) { self.raw = raw }
+    /// A list of smaller sets of arguments, also when the model wrote the list as text.
+    func list(_ k: String) -> [Args] { ((raw[k] as? [[String: Any]]) ?? (raw[k] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[String: Any]] } ?? []).map(Args.init(raw:)) }
+    func has(_ k: String) -> Bool { !text(k).isEmpty || (raw[k] as? [Any])?.isEmpty == false }
     func text(_ k: String) -> String { (raw[k] as? String ?? (raw[k] as? NSNumber)?.stringValue ?? "").trimmed }
     func body(_ k: String) -> String { raw[k] as? String ?? "" }
     func int(_ k: String) -> Int? { let k = k == "number" && raw[k] == nil ? ["item", "index", "id"].first { raw[$0] != nil } ?? k : k; return (raw[k] as? NSNumber)?.intValue ?? Int(text(k)) }
@@ -75,7 +82,7 @@ struct Args {
             guard let t = await Mac.tabs() else { return "Could not list tabs. It may need permission in System Settings, Privacy & Security, Automation, or this browser may not support it." }
             b.trust(t.components(separatedBy: "\n").compactMap { $0.components(separatedBy: "\t").last }); return t },
         // MARK: any open app, also behind the user's own window
-        Tool("look_at_screen", "See a window of any open app, also when it is behind others, minimised or on another desktop: a numbered list of its buttons, links and text boxes, with the text around them. click, type_text, press_key and scroll then work in that window, while the user keeps their own app in front.", [need("app", "The app's name. Leave out only for the app the user is in now", optional: true), need("window", "Part of the window's title, when the app has more than one", optional: true), need("picture", "true to also get a picture and the words in it, for when the list is not enough", "boolean", optional: true)]) { a, b in
+        Tool("look_at_screen", "See a window of any app, also when it is behind others, minimised or on another desktop. An app that is not open yet is opened behind the user's window, so open_app is not needed first. You get a numbered list of its buttons, links and text boxes, with the text around them. click, type_text, press_key and scroll then work in that window, while the user keeps their own app in front.", [need("app", "The app's name. Leave out only for the app the user is in now", optional: true), need("window", "Part of the window's title, when the app has more than one", optional: true), need("picture", "true to also get a picture and the words in it, for when the list is not enough", "boolean", optional: true)]) { a, b in
             await Screen.look(b, app: a.text("app"), window: a.text("window"), picture: a.yes("picture")) },
         Tool("click", "Click something in the window you last looked at, by its number in the last list. Answers with the new list.", [need("number", "The number in the list", "integer", optional: true), need("x", "Across, in the last picture. Only when it has no number", "number", optional: true), need("y", "Down, in the last picture", "number", optional: true), need("double", "Double click", "boolean", optional: true), need("right", "Right click", "boolean", optional: true), need("front", "true only when the normal way changed nothing: the window comes forward for a moment", "boolean", optional: true)]) { a, b in
             await Screen.click(b, number: a.int("number"), x: Double(a.text("x")), y: Double(a.text("y")), double: a.yes("double"), right: a.yes("right"), front: a.yes("front")) },
@@ -84,6 +91,10 @@ struct Args {
         Tool("press_key", "Press a key or shortcut in the app you last looked at, such as return, escape, down or cmd+f.", [need("keys", "The key or shortcut"), need("front", "true only when the normal way changed nothing: the window comes forward for a moment", "boolean", optional: true)]) { a, b in await Screen.press(b, a.text("keys"), front: a.yes("front")) },
         Tool("scroll", "Scroll the window you last looked at.", [need("direction", "up, down, left or right"), need("amount", "1 to 20, normally 4; 1 is about five lines", "integer", optional: true), need("number", "Scroll the part this numbered item is in", "integer", optional: true), need("front", "true only when the normal way changed nothing: the window comes forward for a moment", "boolean", optional: true)]) { a, b in
             await Screen.scroll(b, a.text("direction"), a.int("amount") ?? 4, number: a.int("number"), front: a.yes("front")) },
+        Tool("do_steps", "Do several actions in a row in the window you last looked at, in one go. Much faster than one call each, so use it whenever you already know the next two or more: all fields of a form, all keys of a sum, a click and then typing. Give each item by its name as written in the last list, and by its number when it has no name or the name is there twice. It stops by itself when a step fails or a new window comes up, and answers with the new list.", [.init(name: "steps", type: "array", about: "The actions in order, for example [{\"do\":\"type\",\"name\":\"First name\",\"text\":\"Ann\"},{\"do\":\"click\",\"name\":\"Next\"}]", items: [
+            need("do", "click, type, press or scroll"), need("name", "The name of the item to click, or of the text box to type in", optional: true), need("number", "Its number", "integer", optional: true), need("text", "For type: what to type", optional: true), need("replace", "For type: true to replace what is in the box", "boolean", optional: true), need("keys", "For press: the key or shortcut", optional: true), need("direction", "For scroll: up, down, left or right", optional: true), need("double", "For click: double click", "boolean", optional: true)])]) { a, b in await Screen.steps(b, a.list("steps")) },
+        Tool("drag", "Drag something in the window you last looked at: a slider, a file, a clip, a corner. The window comes forward for a moment.", [need("from", "Number of what to drag", "integer", optional: true), need("to", "Number of where to drop it", "integer", optional: true), need("from_x", "Or the spot in the last picture", "number", optional: true), need("from_y", "Down, in the last picture", "number", optional: true), need("to_x", "Where to drop it, in the last picture", "number", optional: true), need("to_y", "Down, in the last picture", "number", optional: true)]) { a, b in await Screen.drag(b, a) },
+        Tool("point_out", "Circle things on the user's screen with a short label, when they ask where something is or how to do it themselves. Call look_at_screen first.", [.init(name: "marks", type: "array", about: "What to circle", items: [need("number", "The item's number in the last list", "integer"), need("label", "Two to five words", optional: true)])]) { a, b in await Screen.pointOut(b, a.list("marks").compactMap { m in m.int("number").map { ($0, m.text("label")) } }) },
         // MARK: files
         Tool("find_files", "Find the user's files by name, or by words inside them. Newest first.", [need("words", "Part of the name or content")]) { a, b in
             b.ronin.step("Finding files: \(a.text("words"))"); let h = await Mac.findFiles(a.text("words")); b.sawPrivate = true; b.ronin.found(h)
@@ -195,8 +206,8 @@ struct Args {
         guard let a = Args(json) else { return "The arguments were not valid JSON. Send them again." }
         if Task.isCancelled { return "Stopped by the user." }
         b.acted = true
-        let missing = t.needs.filter { !$0.optional && a.text($0.name).isEmpty }.map(\.name)
+        let missing = t.needs.filter { !$0.optional && !a.has($0.name) }.map(\.name)
         let t0 = Date(), r = missing.isEmpty ? await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
-        Trail.tool(name, a, r, Date().timeIntervalSince(t0)); return r
+        if b.ronin.headless { print("  \(name): \(String(format: "%.1f", Date().timeIntervalSince(t0))) s") }; Trail.tool(name, a, r, Date().timeIntervalSince(t0)); return r
     }
 }

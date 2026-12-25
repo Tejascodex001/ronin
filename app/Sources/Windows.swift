@@ -65,6 +65,25 @@ struct Icon: View {
     }
 }
 
+/// "Show me where": rings with a few words, over any app. Clicks go through them, and they fade by themselves.
+@MainActor final class Marks {
+    static let shared = Marks(); private var all: [NSPanel] = [], gone: Task<Void, Never>?
+    func hide() { gone?.cancel(); all.forEach { $0.orderOut(nil) }; all = [] }
+    func show(_ l: [(CGRect, String)]) {
+        hide(); let tall = NSScreen.screens.first?.frame.height ?? 0, blue = Color(red: 0.45, green: 0.72, blue: 1)
+        for (r, t) in l.prefix(12) {
+            let ring = r.insetBy(dx: -8, dy: -8), words = !t.isEmpty, w = max(ring.width, words ? 260 : 0), h = ring.height + (words ? 34 : 0), left = max(4, ring.midX - w / 2)
+            let n = NSPanel(contentRect: NSRect(x: left, y: tall - ring.minY - h, width: w, height: h), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            n.isOpaque = false; n.backgroundColor = .clear; n.hasShadow = false; n.level = .statusBar; n.ignoresMouseEvents = true; n.hidesOnDeactivate = false; n.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            n.contentView = NSHostingView(rootView: ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: min(14, ring.height / 2)).strokeBorder(blue, lineWidth: 3).frame(width: ring.width, height: ring.height).offset(x: ring.minX - left)
+                if words { Text(t).font(.system(size: 13, weight: .semibold)).foregroundStyle(.black).lineLimit(1).padding(.horizontal, 9).padding(.vertical, 4).background(blue, in: Capsule()).frame(width: w).offset(y: ring.height + 6) }
+            }.frame(width: w, height: h, alignment: .topLeading)); n.orderFrontRegardless(); all.append(n)
+        }
+        gone = Task { try? await Task.sleep(for: .seconds(8)); if !Task.isCancelled { hide() } }
+    }
+}
+
 final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true }; var onEscape: (() -> Void)?; override func cancelOperation(_ s: Any?) { onEscape?() } }
 
 /// The panel by the icon: your words, his answer, results, Yes/No and the typing box.
