@@ -1,0 +1,30 @@
+# NOCA's recommended settings for DeepSeek V4.1 Flash 1214
+# (agent/examples/models/deepseek-v4.1-flash-1214.toml), written out because the
+# server may call the model by another name and NOCA only matches the exact name.
+# The model's address and name come from the environment at run time (NOCA_AGENT_MODELS__DEFAULT__BASE_URL and __MODEL).
+state_dir = "/var/lib/noca"
+
+[models.default]
+model = "set-at-run-time"
+constrained_planner_schema = true
+repair_json_arguments = true
+omit_tool_patterns = true
+# Our server answers HTTP 400 to a forced tool call whose schema uses $defs, as
+# NOCA's plan does ("Cannot find field $defs in #/$defs/PlanStep"). This is NOCA's
+# own setting for that. It costs one malformed first command in most jobs. Forcing
+# calls for the workers only was tried: requests hung or ran away (177 calls in one
+# job). Whether the setting or the busy server caused that is not settled.
+force_tool_calls = false
+stream = true               # long thinking does not hit the request timeout
+context_window = 262144     # what the server reports; never sent
+
+[services]
+base_host = "target"
+ca_file = "/run/noca/cert.pem"
+auth_token_file = "/run/noca/token"
+
+[parser]
+enabled = false
+
+[limits]
+request_timeout_seconds = 180   # the value NOCA's managed sandbox uses
