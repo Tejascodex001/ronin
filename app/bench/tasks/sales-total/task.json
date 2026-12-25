@@ -1,0 +1,5 @@
+{
+  "id": "sales-total",
+  "prompt": "Look at {DIR}/orders.csv. Leave out the cancelled orders. How much did we sell in total, how much is the average order, and which city sold the most and for how much? Give the exact amounts in figures.",
+  "seconds": 240
+}

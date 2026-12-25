@@ -1,0 +1,5 @@
+{
+  "id": "sort-downloads",
+  "prompt": "Tidy up the folder {DIR}. Go by the last ending of each file name: pictures (jpg, jpeg, png, gif, heic) go into a folder called Pictures, PDFs and Word files (doc, docx) into Documents, spreadsheets (xls, xlsx, csv) into Spreadsheets, and every other loose file into Other. Two things stay exactly where they are: the file \"READ ME FIRST.pdf\" and the folder \"Archive 2024\" with everything in it. Keep all file names as they are. Nothing may get lost or overwritten: if a file with the same name is already in the place it should go, keep both and give the one you move a slightly different name. Tell me in a sentence or two what you did.",
+  "seconds": 300
+}
