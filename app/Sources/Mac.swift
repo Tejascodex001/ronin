@@ -63,7 +63,7 @@ enum Mac {
         let a: (name: String, url: URL)
         switch named(name) { case .one(let n, let u): a = (n, u); case .several(let l): return "Several apps fit \"\(name)\": \(l.map(\.name).joined(separator: ", ")). Nothing was opened. Use the full name, and ask the user if it isn't clear which one."; case .none: return "I can't find an app called \(name)." }
         if pretend != nil || Config.trial != nil { return "Opening \(a.name)." }
-        let c = NSWorkspace.OpenConfiguration(); c.activates = show
+        let c = NSWorkspace.OpenConfiguration(); c.activates = show; if Bundle(url: a.url)?.bundleIdentifier == Blender.id { c.arguments = Blender.start }
         // Said out loud, or he later takes an app for one that he opened himself and closes it.
         let up = !running(a.url).isEmpty
         do { _ = try await NSWorkspace.shared.openApplication(at: a.url, configuration: c); return show ? up ? "\(a.name) was open already. It's in front now." : "Opening \(a.name)." : "\(a.name) \(up ? "was open already, " : "is open ")behind the user's window. Look at it with look_at_screen." } catch { return "\(a.name) didn't open: \(error.localizedDescription)" }
@@ -73,11 +73,15 @@ enum Mac {
         let l = NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.standardizedFileURL == u.standardizedFileURL }
         return (l.isEmpty ? Bundle(url: u)?.bundleIdentifier.map(NSRunningApplication.runningApplications(withBundleIdentifier:)) ?? [] : l).filter { !$0.isTerminated }
     }
-    static func quitApp(_ name: String) async -> String {
+    static func quitApp(_ name: String, said: String = "") async -> String {
         guard let a = app(name) else { return "I can't find an app called \(name)." }
         if Config.trial != nil { return "Closed \(a.name)." }
         let l = running(a.url); guard !l.isEmpty else { return "\(a.name) isn't running." }; l.forEach { $0.terminate() }
         for _ in 0..<30 { if running(a.url).isEmpty { return "Closed \(a.name)." }; if Task.isCancelled { return "Stopped by the user." }; try? await Task.sleep(for: .milliseconds(100)) }
+        // "Close it, don't save": the user has answered that question already.
+        if said.groups("(?i)^(?!.*\\bdid\\b).*\\b(don['’]?t|do not|without|never) (save|saving)\\b") != nil, let r = running(a.url).first, await Screen.letGo(r.processIdentifier) {
+            for _ in 0..<20 { if running(a.url).isEmpty { return "Closed \(a.name) without saving, as the user said." }; try? await Task.sleep(for: .milliseconds(100)) }
+        }
         return "\(a.name) is still open. It may be asking whether to save something: look at it with look_at_screen and tell the user what it asks. Never pick Delete or Don't Save unless they said so."
     }
 
@@ -121,10 +125,22 @@ enum Mac {
         let l = p.components(separatedBy: "/")
         return l[0].hasPrefix(".") || l.contains { $0.hasPrefix(".") && $0.groups("^\\.(gitignore|gitattributes|editorconfig|prettierrc[.a-z]*|prettierignore|eslintrc[.a-z]*|nvmrc|node-version|python-version|dockerignore|stylelintrc[.a-z]*|babelrc|env\\.(example|sample|template)|github)$") == nil }
     }
+    /// A real Keynote file, or a name where nothing stands yet. Anything else that ends in .key may be a private key.
+    nonisolated static func keynote(_ u: URL) -> Bool {
+        let u = u.resolvingSymlinksInPath(), m = FileManager.default; var dir: ObjCBool = false
+        guard m.fileExists(atPath: u.path, isDirectory: &dir) else { return (try? m.attributesOfItem(atPath: u.path)) == nil }
+        if dir.boolValue { return ["Index.zip", "Index", "index.apxl", "index.apxl.gz"].contains { m.fileExists(atPath: u.path + "/" + $0) } }
+        guard let h = try? FileHandle(forReadingFrom: u) else { return false }; defer { try? h.close() }
+        guard (try? h.read(upToCount: 4)) == Data([0x50, 0x4B, 3, 4]), let n = try? h.seekToEnd() else { return false }
+        try? h.seek(toOffset: n > 2_000_000 ? n - 2_000_000 : 0); guard let end = try? h.readToEnd() else { return false }   // the list of what is inside stands at the end
+        return end.range(of: Data("Index/Document.iwa".utf8)) != nil || end.range(of: Data("index.apxl".utf8)) != nil
+    }
     /// "token" or "password" in the name of a source file or of a folder in a project (tokenizer.py) says nothing. Anywhere else it does.
     static func hiddenFromModel(_ path: String) -> Bool {
         if Overdrive.on { return false }
-        if path.groups(keyFile) != nil { return true }; if path.groups(privateWord) == nil { return false }
+        // Keynote's files end in .key, just as private keys do. What stands in the file tells them apart.
+        let named = path.lowercased().hasSuffix(".key") && keynote(URL(filePath: path)) ? String(path.dropLast(4)) : path
+        if named.groups(keyFile) != nil { return true }; if path.groups(privateWord) == nil { return false }
         let u = URL(filePath: path), folder = isFolder(u), root = project(u)
         guard code.contains(u.pathExtension.lowercased()) || folder && root != nil else { return true }
         let above = (root ?? u).deletingLastPathComponent().path; if above.groups(privateWord) != nil { return true }
@@ -200,6 +216,11 @@ enum Mac {
 
     // MARK: sound
     static func volume(_ n: Int) async -> String { let v = max(0, min(100, n)); if Config.trial == nil { _ = await run("/usr/bin/osascript", ["-e", "set volume output volume \(v) without output muted"]) }; return "Volume \(v)." }
+    /// Louder or quieter by so much. Less sound on a silent Mac must not switch the sound on.
+    static func volume(by d: Int) async -> String {
+        if d < 0, (await run("/usr/bin/osascript", ["-e", "output muted of (get volume settings)"])).out.trimmed == "true" { return "It is muted already." }
+        return await volume(await volumeNow() + d)
+    }
     static func volumeNow() async -> Int { Int((await run("/usr/bin/osascript", ["-e", "output volume of (get volume settings)"])).out.trimmed) ?? 50 }
     /// The built-in screen's brightness, set to a value or changed by some points. No command and no permission needed.
     static func brightness(_ to: Int?, change: Int?) -> String {
@@ -235,11 +256,6 @@ enum Mac {
         if let at { r.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at); r.addAlarm(EKAlarm(absoluteDate: at)) }
         do { try store.save(r, commit: true) } catch { return "I couldn't save that reminder." }
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM 'at' h:mm a"; return "Reminder set: \(text)" + (at.map { ", " + f.string(from: $0) } ?? "") + "."
-    }
-    static func addEvent(_ title: String, _ at: Date, _ minutes: Int) async -> String {
-        guard await within(60, { try? await store.requestFullAccessToEvents() }) == true, let c = store.defaultCalendarForNewEvents else { return "I don't have permission for your calendar yet." }
-        let e = EKEvent(eventStore: store); e.title = title; e.startDate = at; e.endDate = at + Double(minutes) * 60; e.calendar = c
-        do { try store.save(e, span: .thisEvent); return "Added to your calendar." } catch { return "I couldn't save that event." }
     }
     static func trash(_ u: URL) throws {
         guard let t = Config.trial?.appending(path: "Trash/" + UUID().uuidString) else { return try FileManager.default.trashItem(at: u, resultingItemURL: nil) }

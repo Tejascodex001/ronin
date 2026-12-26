@@ -8,7 +8,7 @@ enum T3 {
     struct Thread: Sendable { var id: String, title: String, status: String, account: String, model: String, waiting: Bool, settled: Bool, when: Date }
     struct Trouble: LocalizedError { let text: String; var errorDescription: String? { text } }
     nonisolated(unsafe) static var cli = NSHomeDirectory() + "/.local/bin/t3"   // the test mode puts a stand-in here
-    private static let data = Agents.home + "/.t3/userdata/"
+    static let data = Agents.home + "/.t3/userdata/"
 
     /// The Claudes set up in T3 Code. The first one has no name of its own there.
     @MainActor static func accounts() -> [Account] { pretend ?? Logins.more(.claude, accounts("claudeAgent", "Claude 1")) }

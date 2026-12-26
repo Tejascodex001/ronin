@@ -85,7 +85,7 @@ import Foundation
         You can work with files and write code yourself: search_files, read_file, edit_file and write_file, run_command to run and test, local_server to start a website or app, test_page to use a page like a person does, and test_site to test a whole site with one plan. Do scripts, small new programs and pages, and changes to files the user names yourself: read first, change only what is needed, run it, and fix it until it works. Put new things in a folder of their own in Documents unless the user says where. Real programming, such as finding a bug in a project, building a feature or reviewing code, goes to coding_brain first, before you look at the code. Work on one of the user's projects in T3 Code, and anything big, goes to code_task, unless the user tells you to do it yourself; the app itself asks which project and thread, so never ask that. agents shows how that work and all other agents and terminals are doing.
         When asked to test something, really use it: every button, form and link, wrong and empty input, and phone size for a page. For a project, first read its README and pages to learn what it should do and how it starts, start it, then test_site; when something is wrong, find the lines in the code that cause it. Report only what you saw go wrong, how to make it happen, and what works; if nothing is wrong, say so.
         You can see and use every open app, not only the one the user is in: open_apps lists them, look_at_screen with an app name shows one, and click, type_text, press_key, scroll and do_steps then work in that window. It stays behind while the user goes on with their own work, so start a job in an app with look_at_screen, which also opens it, and use open_app only when the user wants to see the app. "This" or "here" means the app the user is in: look without a name.
-        Most things people do by hand on a Mac you can do this way: settings, mail, notes, chats, web pages, forms, files. So never say you can't before you have tried. \(Mac.browserName.map { "The user's browser is \($0); \"my browser\" means that one, and no other is opened. " } ?? "")Prefer a direct tool when there is one (open_url, close_tab, record_screen, web_search, files, calendar, run_command). Be quick: when you know the next few actions, send them together with do_steps, such as every field of a form or every key of a sum; look again only when you need to see what changed. For files, one run_command does many at once. When the user asks where something is, show it with point_out. Keep going until the whole job is done. Each action answers with what the window shows next: check that it worked and that it is what the user asked for. What a window showed before you did anything is old, not your result. When a step fails, take a different route: another button, the menu bar, a shortcut, a picture, the search box, the same step with front true, a web address or a command. Only when several really different routes failed, say in one sentence what stopped you. Work silently: never mention clicks, typing, scrolling, the mouse or what you are about to press. When the job is finished, say only the result, in a few words.
+        Most things people do by hand on a Mac you can do this way: settings, mail, notes, chats, web pages, forms, files. So never say you can't before you have tried. \(Mac.browserName.map { "The user's browser is \($0); \"my browser\" means that one, and no other is opened. " } ?? "")Prefer a direct tool when there is one (open_url, close_tab, record_screen, web_search, files, calendar, run_command). Be quick: when you know the next few actions, send them together with do_steps, such as every field of a form or every key of a sum; look again only when you need to see what changed. For files, one run_command does many at once. When the user asks where something is, show it with point_out. Dark mode, text size, sound, notifications and the like are about the Mac itself, so System Settings, unless the user names an app or a page; open only what you need to get there. "Close the settings" means whatever settings are open, in an app or a page too: close them without saving. A new document in an app stays open and unsaved when the job is done, unless the user asked to save it. Keep going until the whole job is done. Each action answers with what the window shows next: check that it worked and that it is what the user asked for. What a window showed before you did anything is old, not your result. When a step fails, take a different route: another button, the menu bar, a shortcut, a picture, the search box, the same step with front true, a web address or a command. Only when several really different routes failed, say in one sentence what stopped you. Work silently: never mention clicks, typing, scrolling, the mouse or what you are about to press. When the job is finished, say only the result, in a few words.
         Fill in whole forms with what the user gave you and what you remember about them; ask once for what is missing, and never invent it. A check that a person is there, such as "I'm not a robot" with pictures or sound, a password and a one-time code are the user's part: do all the rest, then call wait_for_user, and go on when it returns. Never solve such a check yourself or look for a way around it.
         The user may cut you off at any moment and say something new. Then drop the old job unless they ask you to go on.
         Do what the user asks right away, without asking for permission; \(Overdrive.on ? """
@@ -105,7 +105,7 @@ import Foundation
     /// Answers `text`, calling `chunk` with words as they arrive.
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
         if last != .distantPast, Date().timeIntervalSince(last) > 600 { let l = meanwhile; forget(); meanwhile = l }
-        last = Date(); hear(text); acted = false; deep = false; adrift = false; flowing = nil; turned = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Screen.given = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
+        last = Date(); hear(text); acted = false; deep = false; calm = 0; lost = 0; flowing = nil; turned = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Screen.given = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = "", missed: String?; let out: (String) -> Void = { c in
             // The one you picked is not there: you hear that first, and never get another one without a word.
             if !c.trimmed.isEmpty, !spoke { spoke = true; if let m = missed { chunk("I can't reach \(m) right now, so \(self.mind?.name ?? "another brain") answers this one.\n\n") } }
@@ -210,8 +210,12 @@ import Foundation
     private func warm(_ m: Mind) {
         guard m.mine else { return }; let last = warming; warmed = Date()
         warming = Task { [weak self] in
-            await last?.value; guard !Task.isCancelled, let self, var q = try? Wire.ask(m, Quirks.of(m), system: self.system(clock: false), talk: self.history, tools: Tools.all, use: true, words: 1, effort: Brain.think, stream: false) else { return }
-            self.dump(q.httpBody, self.history.count); q.timeoutInterval = 25; _ = try? await URLSession.shared.data(for: q, delegate: NoDetour.one)
+            await last?.value
+            // With and without thoughts are two different texts for the server, from the first word on. Both are read ahead, or the first quick step costs seven seconds of reading.
+            for e in Brain.quick(m) ? [Brain.think, "none"] : [Brain.think] {
+                guard !Task.isCancelled, let self, var q = try? Wire.ask(m, Quirks.of(m), system: self.system(clock: false), talk: self.history, tools: Tools.all, use: true, words: 1, effort: e, stream: false) else { return }
+                self.dump(q.httpBody, self.history.count); q.timeoutInterval = 25; _ = try? await URLSession.shared.data(for: q, delegate: NoDetour.one)
+            }
         }
     }
     /// The panel opened: check that your server is there and let it read its instructions while you are still talking.
@@ -228,7 +232,7 @@ import Foundation
         // The time rides with the message, not in the instructions: those must stay the same, or the server reads everything again at each step.
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         now = history + [["role": "user", "content": "(\(f.string(from: Date()))) \(text)"]]; defer { picture = nil }
-        var turn = 0, nudges = 0, seen: [String] = [], stuck = false, did: [Check.Did] = [], checks = 0, doubted = false, held = "", kept = "", keptAt = 0, upTo = -1, from = 0, blank = 0, asking: Task<Void, Never>?; defer { asking?.cancel() }
+        var turn = 0, nudges = 0, seen: [String] = [], stuck = false, did: [Check.Did] = [], checks = 0, doubted = false, held = "", kept = "", keptAt = 0, upTo = -1, from = 0, blank = 0, asking: Task<Void, Never>?, mended = 0, before3D = ""; defer { asking?.cancel() }
         while true {
             let last = turn >= Brain.limit || stuck
             if last { now.append(["role": "user", "content": stuck ? "(The app: you keep doing the same thing with the same result, so the tools are off now. Say in plain words what is done, what is not, and what stopped you.)" : "(The app: you have run out of steps, so the tools are off now. Say in plain words what is done and what is not.)"]) }
@@ -236,10 +240,11 @@ import Foundation
             // Words that may be the end of a bigger job wait until they are checked, so nothing is said that turns out wrong.
             let hold = !last && did.count > upTo && Check.due(did, text) && (checks == 0 || checks == 1 && did.dropFirst(max(0, upTo)).contains(where: Check.changed))
             // "Fixed" without having touched anything: such words wait too, and are checked against what really happened.
+            let torn = last || mended > 1 ? nil : Check.loose(did)
             let empty = !last && !doubted && Check.on && Check.wants(text) && !did.contains(where: Check.made)
             if let a = asking { _ = try await unlessCut { _ = await within(20) { await a.value; return true }; return "" }; asking = nil }
             var a: Wire.Reply
-            do { a = try await stream(m, now, tools: !last) { self.piece += $0; if !hold && !empty && held.isEmpty && kept.isEmpty { chunk($0) } } } catch {
+            do { a = try await stream(m, now, tools: !last) { self.piece += $0; if !hold && !empty && torn == nil && held.isEmpty && kept.isEmpty { chunk($0) } } } catch {
                 // The server went away during the last look. The answer that waited for it is not thrown away.
                 let k = held.isEmpty ? kept : held; guard !k.isEmpty, !Task.isCancelled, !(error is CancellationError), !(error is Switch.Handed) else { throw error }
                 if !held.isEmpty { now.removeSubrange(from...) } else { now.append(["role": "assistant", "content": k]) }
@@ -272,26 +277,30 @@ import Foundation
                     if same || last { now.append(["role": "assistant", "content": k]); chunk(k); break }
                     upTo = did.count; now.append(["role": "user", "content": "(The app: the user has seen none of your answers yet, and you changed something since. Say the whole final answer now.)"]); continue
                 }
+                if let torn, !long, !content.trimmed.isEmpty, torn != before3D {
+                    mended += 1; before3D = torn; held = ""; kept = ""; if ronin.headless { print("  check: Blender still measures loose parts") }
+                    now.append(["role": "user", "content": "(The app: the user has not seen that answer yet. Blender still measures this:\n\(torn)\nPut it right now, with move or ring for whole things. Only if the user wants it exactly so, say the answer again.)"]); continue
+                }
                 if empty, held.isEmpty, kept.isEmpty, !long, Check.claims(content) { doubted = true; if ronin.headless { print("  check: says it is done, but nothing was changed") }; now.append(["role": "user", "content": Check.unproven]); continue }
                 if hold, !long, !content.trimmed.isEmpty {
-                    checks += 1; upTo = did.count; ronin.step("Checking that it's all done", quiet: true)
+                    checks += 1; calm = 0; upTo = did.count; ronin.step("Checking that it's all done", quiet: true)
                     held = content; from = now.count; blank = 0; now.append(["role": "user", "content": Check.look(text, did)])
                     continue
                 }
-                guard long || content.trimmed.isEmpty, !last, nudges < 3 else { if hold || empty || !held.isEmpty || !kept.isEmpty { let k = held.isEmpty ? kept : held; chunk(!content.trimmed.isEmpty ? content : k.isEmpty ? "" : k + "\nI couldn't double-check this one.") }; break }; nudges += 1
+                guard long || content.trimmed.isEmpty, !last, nudges < 3 else { if hold || empty || torn != nil || !held.isEmpty || !kept.isEmpty { let k = held.isEmpty ? kept : held; chunk(!content.trimmed.isEmpty ? content : k.isEmpty ? "" : k + "\nI couldn't double-check this one.") }; break }; nudges += 1
                 now.append(["role": "user", "content": content.trimmed.isEmpty ? "(The app: that answer was empty. Go on with the job, or say the result if it is finished.)" : "(The app: that was cut off because it was too long. Go on exactly where you stopped.)"]); continue
             }
-            if !held.isEmpty { kept = held; keptAt = did.count; held = ""; if ronin.headless { print("  check: not done yet, going on") } } else if hold || empty, kept.isEmpty { chunk(content) }
+            if !held.isEmpty { kept = held; keptAt = did.count; held = ""; if ronin.headless { print("  check: not done yet, going on") } } else if hold || empty || torn != nil, kept.isEmpty { chunk(content) }
             chunk("\n"); let before = did.count
             for (c, ok) in zip(calls, whole) {
                 var r = ok ? String(try await unlessCut { await Tools.call(c.name, c.args, self) }.prefix(Tools.room(c.name)))
                     : long ? "Nothing was done: this call was cut off because it was too long. Send it in smaller pieces. For a long file, write_file with the first part, and then write_file with add true for each next part." : "Nothing was done: the arguments were not valid JSON. Send them again."
                 // The same call with the same result again and again leads nowhere.
                 did.append(.init(name: c.name, args: ok ? c.args : "", result: r)); let mark = c.name + c.args + "\n" + r; seen = seen.suffix(15) + [mark]; let n = seen.filter { $0 == mark }.count
-                if n >= 6 { stuck = true } else if n >= 3 { r += "\n(The app: you have now done exactly this \(n) times with the same result. Do something different.)" }
+                if n >= 6 { stuck = true } else if n >= 3 { calm = 0; r += "\n(The app: you have now done exactly this \(n) times with the same result. Do something different.)" }
                 now.append(["role": "tool", "tool_call_id": c.id, "content": r]); if next != nil { throw Switch.Handed() }
             }
-            let round = did.dropFirst(before); flowing = Brain.slow || round.isEmpty || !m.model.lowercased().contains("deepseek") || !round.allSatisfy { $0.name == "look_at_screen" || Brain.smooth($0.name, $0.result) } ? nil : round.last?.name == "look_at_screen" || round.last?.args.contains("what\"") == true ? "minimal" : "none"
+            let round = did.dropFirst(before); flowing = !Brain.quick(m) || round.isEmpty || !round.allSatisfy { $0.name == "look_at_screen" && !$0.result.hasPrefix("There is no app") || Brain.smooth($0.name, $0.result) } ? nil : "none"
             // A short request that takes many steps and has changed nothing yet is often a word heard wrong, or a search for something that isn't there.
             if !deep, !mine, !did.contains(where: { $0.name == "coding_brain" }), turn == 8 || turn == 16, text.split(separator: " ").count <= 25, !did.contains(where: Check.changed), let l = now.last, l["role"] as? String == "tool" {
                 now[now.count - 1]["content"] = (l["content"] as? String ?? "") + "\n(The app: \(turn) steps for a short request, and the user is waiting. If a word may have been heard wrong, take the likeliest meaning. Finish now with what you know, or ask the user one short question. Go on only if you are nearly there.)"
@@ -354,12 +363,15 @@ import Foundation
         for i in old.dropLast(keep) { talk[i]["content"] = String((talk[i]["content"] as? String ?? "").prefix(200)) + "\n[The rest of this old list is left out. Look again if you need it.]" }
     }
 
-    /// He lost himself in thought once in this answer. The rest of it is done without, or every step would cost the same wait again.
-    private var adrift = false
-    /// His last click or key did what it should, and the new list or picture is there. The next one needs no long thought: that was five to twenty seconds before every single click, and three without. After a look he thinks for a moment.
+    /// He lost himself in thought twice in this answer: the next few steps are done without, or each would cost the same wait again. Not all the rest: without any thought he does the same thing over and over, or takes the wrong one of five sums.
+    private var adrift: Bool { calm > 0 }
+    private var calm = 0, lost = 0
+    /// His last click or key did what it should, and the new list or picture is there. The next one needs no long thought: that was three to twenty seconds before every single click, and one or two without.
     /// As soon as something fails, looks the same as before, or stops him, he thinks again.
     private var flowing: String?
     private static let slow = ProcessInfo.processInfo.environment["RONIN_FLOW"] == "0"
+    /// Only DeepSeek so far: there it was measured. "minimal" is the same as "low" for it, only "none" is quick.
+    private static func quick(_ m: Mind) -> Bool { !slow && m.model.lowercased().contains("deepseek") }
     private static func smooth(_ tool: String, _ r: String) -> Bool {
         ["click", "type_text", "press_key", "scroll", "do_steps", "drag"].contains(tool) && r.groups("^(?:Clicked|Typed|Pressed|Scrolled|Dragged|Selected|Chose|Set|The cursor is in|(\\d+) of \\1 steps done)") != nil && r.groups("same as before|stopped it|Stopped after|has closed") == nil
     }
@@ -368,8 +380,8 @@ import Foundation
     /// One round: the whole talk goes out, words and tool calls come back.
     private func stream(_ m: Mind, _ talk: [[String: Any]], tools: Bool, chunk: (String) -> Void) async throws -> Wire.Reply {
         let t0 = Date(); var t1: Date?; defer { if ronin.headless { print(String(format: "  brain: %.1f s to first word, %.1f s in all", (t1 ?? Date()).timeIntervalSince(t0), Date().timeIntervalSince(t0))) } }
-        let a = try await Wire.say(m, system: system(clock: false), talk: talk, tools: Tools.all, use: tools, effort: deep ? "medium" : adrift ? "none" : flowing ?? Brain.think, patience: acted || alone ? 8 : picked ? 2 : 0, ponder: deep || mine ? 120 : adrift || flowing == "none" ? 0 : 20, dump: { self.dump($0, talk.count) }, stumbled: { [ronin] in ronin.step("The line to \(m.name) is bad, trying again", quiet: true) }) { if t1 == nil { t1 = Date() }; chunk($0) }
-        if a.lost { adrift = true }
+        let a = try await Wire.say(m, system: system(clock: false), talk: talk, tools: Tools.all, use: tools, effort: deep ? "medium" : adrift ? "none" : flowing ?? Brain.think, patience: acted || alone ? 8 : picked ? 2 : 0, ponder: deep || mine ? 120 : adrift || flowing == "none" ? 0 : Check.sums(asked) ? 60 : 20, dump: { self.dump($0, talk.count) }, stumbled: { [ronin] in ronin.step("The line to \(m.name) is bad, trying again", quiet: true) }) { if t1 == nil { t1 = Date() }; chunk($0) }
+        if calm > 0 { calm -= 1 }; if a.lost { lost += 1; if lost > 1 { calm = 3 } }
         // One line for each step, so it can be seen later where the time went: in the queue, in thinking or in writing.
         if m.kind != .anthropic { Trail.add(String(format: "  %@: %.1f s, first %.1f s of it waiting, %d letters, %d of them thoughts", m.name, Date().timeIntervalSince(t0), a.wait, a.letters, a.why.count)) }; return a
     }

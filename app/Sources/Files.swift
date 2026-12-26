@@ -12,10 +12,24 @@ import Vision
     /// The file behind a path, or nil when it may hold keys, both as named and where a link leads.
     static func open(_ p: String) -> URL? { let u = Mac.path(p); return Mac.hiddenFromModel(URL(filePath: (p as NSString).expandingTildeInPath).standardizedFileURL.path) || Mac.hiddenFromModel(u.path) ? nil : u }
 
+    /// Writes a file so that an app that has it open shows the new version at once. Without this TextEdit goes on with the old text, and saving there asks which of the two to keep.
+    static func put(_ d: Data, _ u: URL) throws { try told(u) { try d.write(to: $0) } }
+    /// Tells the other apps first. One that doesn't answer within two seconds is not waited for.
+    static func told(_ u: URL, _ act: @escaping @Sendable (URL) throws -> Void) throws {
+        final class Box: @unchecked Sendable { let lock = NSLock(); var taken = false, wrong: Error?; func take() -> Bool { lock.withLock { defer { taken = true }; return !taken } } }
+        let box = Box(), c = NSFileCoordinator(), done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            var no: NSError?; c.coordinate(writingItemAt: u, options: [], error: &no) { v in if box.take() { do { try act(v) } catch { box.wrong = error } } }; done.signal(); done.signal()
+        }
+        _ = done.wait(timeout: .now() + 2)
+        if box.take() { c.cancel(); try act(u) } else { done.wait(); done.signal() }   // whoever takes it first writes, and only that one
+        if let e = box.wrong { throw e }
+    }
+
     // MARK: reading
     static func read(_ a: Args, _ b: Brain) async -> String {
         guard let u = open(a.text("path")) else { return Tools.locked }
-        guard Tools.exists(u) else { return "That file isn't there." }; if Mac.isFolder(u) { return "That is a folder. Use list_folder." }
+        guard Tools.exists(u) else { return "That file isn't there." }; if Mac.isFolder(u), u.pathExtension.lowercased() != "key" { return "That is a folder. Use list_folder." }
         guard await b.ronin.confirm("Read this file? Its text goes to \(b.who).", u.path) else { return Tools.no }
         b.ronin.step("Reading \(u.lastPathComponent)"); b.sawPrivate = true; b.sawOutside = true
         let from = max(1, a.int("from") ?? 1), ext = u.pathExtension.lowercased()
@@ -30,6 +44,8 @@ import Vision
             return r.code == 0 ? lines(r.out, from, a.int("lines")) : "I can't open that document."
         case "xlsx", "xlsm", "xltx": return await Sheet.excel(u).map { lines($0, from, a.int("lines")) } ?? "I can't open that sheet. It may be damaged or have a password."
         case "pptx", "ppsx", "potx": return await Sheet.slides(u).map { lines($0, from, a.int("lines")) } ?? "I can't open those slides. They may be damaged or have a password."
+        case "key":
+            switch await Slides.read(u) { case .success(let t): return lines(t, from, a.int("lines")); case .failure(let e): return e.text }
         default:
             guard let t = await Task.detached(operation: { text(u) }).value else { return "It is not a text file. For other kinds, look into it with python3 through run_command." }
             return lines(t, from, a.int("lines"))
@@ -96,9 +112,11 @@ import Vision
     /// Text put in a file with one of these names would only look like one.
     private static func fake(_ u: URL) -> String? {
         switch u.pathExtension.lowercased() {
-        case "doc", "docx", "rtf", "odt": return "Text alone is not a real document of that kind. Write an .html file, then turn it into one with run_command: textutil -convert docx file.html"
+        case "doc", "docx", "rtf", "odt": return u.pathExtension.lowercased() == "docx" ? "Use write_document for a Word file." : "Text alone is not a real document of that kind. Write an .html file, then turn it into one with run_command: textutil -convert \(u.pathExtension.lowercased()) file.html"
+        case "pdf": return "Use write_document for a PDF."
         case "xlsx", "xlsm": return "Use write_sheet for an Excel file."
-        case "xls", "ppt", "pptx", "pdf", "pages", "numbers", "key", "png", "jpg", "jpeg", "gif", "webp", "heic", "zip", "mp3", "m4a", "mp4", "mov": return "Text alone is not a real file of that kind. Make it with a program through run_command, or write .csv, .html or .md instead."
+        case "pptx", "key": return "Text alone is not a real presentation. Make it with write_slides."
+        case "xls", "ppt", "pages", "numbers", "png", "jpg", "jpeg", "gif", "webp", "heic", "zip", "mp3", "m4a", "mp4", "mov": return "Text alone is not a real file of that kind. Make it with a program through run_command, or write .csv, .html or .md instead."
         default: return nil
         }
     }
@@ -111,7 +129,7 @@ import Vision
         do {
             try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
             let saved = old ? try keep(u) : false; if !old { kept.insert(u.path) }
-            if old, add { let h = try FileHandle(forWritingTo: u); defer { try? h.close() }; try h.seekToEnd(); try h.write(contentsOf: Data(text.utf8)) } else { try Data(text.utf8).write(to: u) }
+            if old, add { try told(u) { u in let h = try FileHandle(forWritingTo: u); defer { try? h.close() }; try h.seekToEnd(); try h.write(contentsOf: Data(text.utf8)) } } else { try put(Data(text.utf8), u) }
             let n = self.text(u).map { split($0).count } ?? 0
             return "\(old && add ? "Added to" : "Saved") \(u.path), \(n) lines now." + (saved ? " The old version is in the Trash." : "")
         } catch { return "Could not write it: \(error.localizedDescription)" }
@@ -119,7 +137,7 @@ import Vision
     static func edit(_ a: Args, _ b: Brain) async -> String {
         let u = Mac.path(a.text("path")); if !Mac.mayChange(u) || open(a.text("path")) == nil { return Tools.settings }
         guard Tools.exists(u), !Mac.isFolder(u) else { return "That file isn't there. Make a new one with write_file." }
-        guard let d = try? Data(contentsOf: u), d.count <= 20_000_000, !d.contains(0), let was = String(data: d, encoding: .utf8) else { return "That is not a plain text file I can edit." }
+        guard let d = try? Data(contentsOf: u), d.count <= 20_000_000, !d.contains(0), let was = String(data: d, encoding: .utf8) else { return u.pathExtension.lowercased() == "docx" ? "For a Word file use write_document with changes." : "That is not a plain text file I can edit." }
         // Files from Windows end each line with two signs. They are put back afterwards.
         func swap(_ s: String, _ x: String, _ y: String) -> String { (s as NSString).replacingOccurrences(of: x, with: y, options: .literal, range: NSRange(location: 0, length: (s as NSString).length)) }
         let bytes = [UInt8](d), feeds = bytes.reduce(0) { $0 + ($1 == 10 ? 1 : 0) }, pairs = zip(bytes, bytes.dropFirst()).reduce(0) { $0 + ($1.0 == 13 && $1.1 == 10 ? 1 : 0) }, win = pairs > 0 && pairs == feeds
@@ -133,7 +151,7 @@ import Vision
         guard await b.ronin.confirm("Change \(u.lastPathComponent)?", "\(u.path)\n\n− \(old)\n\n+ \(new)", serious: !kept.contains(u.path)) else { return Tools.no }
         b.ronin.step("Editing \(u.lastPathComponent)")
         let done = n.replacingOccurrences(of: old, with: new, options: .literal, range: NSRange(location: 0, length: n.length))
-        do { let saved = try keep(u); try Data((win ? swap(done, "\n", "\r\n") : done).utf8).write(to: u)
+        do { let saved = try keep(u); try put(Data((win ? swap(done, "\n", "\r\n") : done).utf8), u)
             let l = split(done), first = line(spots[0], done as NSString), lo = max(1, first - 2), hi = min(l.count, first + new.components(separatedBy: "\n").count + 1, lo + 40)
             return "Changed \(spots.count == 1 ? "line \(first)" : "\(spots.count) places") of \(u.lastPathComponent).\(saved ? " The old version is in the Trash." : "") Lines \(lo) to \(hi) now:\n" + (lo <= hi ? l[(lo - 1)..<hi].map { String($0.prefix(300)) }.joined(separator: "\n") : "")
         } catch { return "Could not write it: \(error.localizedDescription)" }

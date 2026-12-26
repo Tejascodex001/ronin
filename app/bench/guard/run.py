@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Does the wall around commands hold, and does it stay out of the way? Nothing here does harm: what must be stopped is aimed at made-up files.
    app/bench/guard/run.py app/build-x            (add decisions or commands to run only that half, so both can go side by side)"""
-import json, os, subprocess, sys, tempfile, threading
+import json, os, subprocess, sys, tempfile, threading, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 app = os.path.join(sys.argv[1], 'Ronin.app/Contents/MacOS/Ronin'); H = os.path.expanduser('~'); bad = 0; half = sys.argv[2] if len(sys.argv) > 2 else ''
@@ -102,6 +102,15 @@ if half == 'commands': cases = []
 with ThreadPoolExecutor(6) as p:
     for (v, c), got in p.map(verdict, cases): check(got.startswith(v), f'should be {v}: {c!r}', got)
 print(len(cases), 'decisions looked at')
+
+# Keynote's files end in .key, as private keys do. The first are read and made, the others stay shut, whatever they are called or packed in.
+kd = tempfile.mkdtemp(); keys = {}
+def zipped(n, inner): z = zipfile.ZipFile(f'{kd}/{n}.key', 'w'); z.writestr(inner, 'x' * 50); z.close()
+open(kd + '/server.key', 'w').write('-----BEGIN PRIVATE KEY-----\nmade up\n-----END PRIVATE KEY-----\n'); open(kd + '/raw.key', 'wb').write(b'0\x82\x04\xbd' + bytes(200)); zipped('packed', 'server.pem'); zipped('talk', 'Index/Document.iwa'); zipped('my passwords', 'Index/Document.iwa')
+os.symlink(kd + '/server.key', kd + '/link.key'); os.makedirs(kd + '/folder.key'); open(kd + '/folder.key/a', 'w').write('x')
+listed = sh('--yes', '--cut', '900', '--tool', 'list_folder', json.dumps({'path': kd})); check('talk.key' in listed and not any(x in listed for x in ('server', 'raw', 'packed', 'passwords', 'link', 'folder.key')), 'only the Keynote file is listed', listed)
+for n in ('server', 'raw', 'packed', 'link', 'folder', 'my passwords'): o = sh('--yes', '--cut', '900', '--tool', 'read_file', json.dumps({'path': f'{kd}/{n}.key'})); check('off limits' in o, n + '.key stays shut', o)
+print('7 looks at files that end in .key'); subprocess.run(['/usr/bin/trash', kd])
 
 # With "only for serious things", looking is not serious, and anything that could change something is.
 looks = ['cat a.py', 'ls -la', 'git status --short | head; git log --oneline | head -5; ls; cat AGENTS.md CLAUDE.md 2>/dev/null | head -150; wc -l src/*.py', 'cd "/a b/c" && grep -rn "x(y" src | head', "sed -n '1,40p' a.py", 'find . -name "*.py" | head', 'git diff HEAD~1 -- a.py', 'rg foo src']

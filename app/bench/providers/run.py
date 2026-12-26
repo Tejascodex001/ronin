@@ -88,8 +88,10 @@ def _():
 @test('thinking without end is cut short, and many steps for a short request get a word')
 def _():
     t = time.time(); a, o = play('THINK', env={'RONIN_HASTE': '.04'}); has(a, 'Decided.'); assert time.time() - t < 12, o
-    # Once is enough: the rest of that answer goes without.
-    a, o = play(['THINK', ['list_folder', {'path': box}]], 'Seen.', env={'RONIN_HASTE': '.04'}); has(a, 'Seen.'); e = [p.get('reasoning_effort') for p in posts() if p.get('stream')]; assert e == ['low'] * 4 + ['none'] * 3, e
+    # Once may be a hard question: only that step goes without.
+    a, o = play(['THINK', ['list_folder', {'path': box}]], 'Seen.', env={'RONIN_HASTE': '.04'}); has(a, 'Seen.'); e = [p.get('reasoning_effort') for p in posts() if p.get('stream')]; assert e == ['low'] * 4 + ['none'] + ['low'] * 2, e
+    # Twice, and the next three steps go without as well. Then he may think again.
+    a, o = play(*[['THINK', ['run_command', {'command': f'echo {i}'}]] for i in 'ab'], *[['run_command', {'command': f'echo {i}'}] for i in 'cde'], 'Seen.', env={'RONIN_HASTE': '.04'}); has(a, 'Seen.'); e = [p.get('reasoning_effort') for p in posts() if p.get('stream')]; assert e == ['low'] * 4 + ['none', 'low'] + ['none'] * 4 + ['low'] * 2, e   # the second loss, then three
     # Counted in words, so the pretend orders are written without spaces.
     o = ronin([mind('script')], 'SCRIPT ' + json.dumps([['run_command', {'command': f'date;pwd;:{i}'}] for i in range(9)] + ['Done.'], separators=(',', ':'))); has(o, 'many steps: told to finish or ask', 'Done.')
     a, o = play('Short.'); hasnt(o, 'many steps')

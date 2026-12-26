@@ -106,7 +106,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
     // MARK: listening
     /// Asks and listens. A refusal that says what was wrong is answered by asking again without that; nothing has happened yet at that point.
     static func say(_ m: Mind, system: String, talk: [[String: Any]], tools: [Tool], use: Bool, words: Int = 16_000, effort: String, patience: Int = 0, ponder: Double = 0, key: String? = nil, dump: ((Data) -> Void)? = nil, stumbled: (() -> Void)? = nil, _ chunk: (String) -> Void) async throws -> Reply {
-        var q = Quirks.of(m), tries = 0, waits = 0, effort = effort, ponder = ponder, lost = false
+        var q = Quirks.of(m), tries = 0, waits = 0, effort = effort, ponder = ponder, lost = false, talk = talk
         // In the middle of a job, or when there is no other brain, nobody else can take over from here, and an hour of work may hang on it. So a line that breaks, or a server that stumbles or starts again, gets about three minutes.
         // Not when part of the answer was already shown: it would come twice.
         var shown = false; let chunk: (String) -> Void = { shown = true; chunk($0) }
@@ -117,7 +117,11 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
             let r = try ask(m, q, system: system, talk: talk, tools: tools, use: use, words: words, effort: effort, stream: true, key: key); if let b = r.httpBody { dump?(b) }
             do { var a = try await listen(r, m, tools, use, q.effort == "omit" ? 0 : ponder * haste, chunk); if tries > 0 { q.why = q.why ?? Quirks.of(m).why; Quirks.set(q, m) }; a.lost = lost; return a }
             // It only thinks and thinks: asked again without thinking, it acts. Nothing was said or done yet.
-            catch is Lost { Trail.add("  \(m.name) thought for \(Int(ponder)) s without a word, asked again without thinking"); effort = "none"; ponder = 0; lost = true }
+            // What it thought so far goes along, or it would act on nothing and make careless mistakes.
+            catch let l as Lost {
+                Trail.add("  \(m.name) thought for \(Int(ponder)) s without a word, asked again without thinking"); effort = "none"; ponder = 0; lost = true
+                talk.append(["role": "user", "content": "(The app: you have thought long enough, the user is waiting. These were your thoughts so far, only you see them:\n\(l.why.suffix(5000))\nGo on from there: call the next tool now, or give the answer if it is certain.)"])
+            }
             catch let e as URLError where e.code != .cancelled { try Task.checkCancellation(); guard try await hold("line \(e.code.rawValue)", most: e.code == .timedOut ? 2 : 8) else { throw e } }
             catch Trouble.status(let c, let t, _) where [400, 404, 413, 422].contains(c) {
                 let l = t.lowercased()
@@ -133,7 +137,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
             }
         }
     }
-    private struct Lost: Error {}
+    private struct Lost: Error { let why: String }
     private static func listen(_ r: URLRequest, _ m: Mind, _ tools: [Tool], _ use: Bool, _ ponder: Double, _ chunk: (String) -> Void) async throws -> Reply {
         let sent = r.value(forHTTPHeaderField: "x-api-key") ?? r.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "")
         let (bytes, h) = try await URLSession.shared.bytes(for: r, delegate: NoDetour.one)
@@ -144,6 +148,9 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
         }
         let t0 = Date(); var since: Date?, a = Reply(), calls: [Int: Brain.Call] = [:], sieve = Sieve(), blocks: [Int: [String: Any]] = [:]
         func words(_ s: String) { let w = sieve.add(s); if !w.isEmpty { a.text += w; chunk(w) } }
+        // Now and then a model falls into saying the same lines over and over, for minutes. Then what came so far is taken as cut off.
+        var got = 0, looked = 0
+        func circles(_ s: String) -> Bool { let t = String(s.suffix(5000)); guard t.count == 5000 else { return false }; let end = String(t.suffix(150)); return Set(end).count > 6 && t.components(separatedBy: end).count > 6 }
         do { for try await line in bytes.lines {
             guard line.hasPrefix("data:") else { continue }
             let d = line.dropFirst(5).trimmingCharacters(in: .whitespaces); if d == "[DONE]" { a.whole = true; break }
@@ -154,7 +161,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
             if m.kind == .anthropic { let w = try piece(j, &a, &blocks, m); if !w.isEmpty { words(w) }; continue }
             guard let one = (j["choices"] as? [[String: Any]])?.first else { continue }
             if let f = one["finish_reason"] as? String { a.whole = true; if f == "length" { a.long = true } }; guard let delta = one["delta"] as? [String: Any] else { continue }
-            if let w = delta["reasoning_content"] as? String ?? delta["reasoning"] as? String { a.why += w; if since == nil, !w.isEmpty { since = Date() }; if ponder > 0, a.text.isEmpty, calls.isEmpty, let s = since, Date().timeIntervalSince(s) > ponder { throw Lost() } }
+            if let w = delta["reasoning_content"] as? String ?? delta["reasoning"] as? String { a.why += w; if since == nil, !w.isEmpty { since = Date() }; if ponder > 0, a.text.isEmpty, calls.isEmpty, let s = since, Date().timeIntervalSince(s) > (a.why.count > 4000 ? ponder : ponder * 3) { throw Lost(why: a.why) } }
             if let c = delta["content"] as? String, !c.isEmpty { words(c) }
             for t in delta["tool_calls"] as? [[String: Any]] ?? [] {
                 let i = t["index"] as? Int ?? calls.count; var c = calls[i] ?? Brain.Call()
@@ -162,6 +169,7 @@ final class NoDetour: NSObject, URLSessionTaskDelegate, Sendable {
                 if let f = t["function"] as? [String: Any] { c.name += f["name"] as? String ?? ""; c.args += f["arguments"] as? String ?? "" }
                 calls[i] = c
             }
+            got += 1; if got - looked > 400 { looked = got; if circles(a.text) || calls.values.contains(where: { circles($0.args) }) || circles(a.why) && a.text.isEmpty && calls.isEmpty { Trail.add("  \(m.name) went round in circles after \(got) pieces and was cut off"); break } }
         } } catch let e as URLError where e.code != .cancelled && !a.text.isEmpty { Trail.add("  \(m.name) broke off in the middle of an answer: \(e.code.rawValue)") }   // what came is kept, and he is asked to go on from there
         // An answer that simply stops was cut off on the way, whatever it looks like.
         if !a.whole { a.long = true }

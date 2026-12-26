@@ -16,15 +16,16 @@ cat > $A/Info.plist <<'P'
 <key>NSMicrophoneUsageDescription</key><string>Ronin listens while he is open, or while you hold Control+Option+Space. Speech is turned into text on this Mac.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Ronin turns your speech into text on this Mac.</string>
 <key>NSAppleEventsUsageDescription</key><string>Ronin controls the apps you ask him to use, and reads the page open in your browser when you ask about it.</string>
-<key>NSCalendarsFullAccessUsageDescription</key><string>Ronin tells you what is on your calendar.</string>
-<key>NSRemindersFullAccessUsageDescription</key><string>Ronin adds the reminders you ask for.</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Ronin tells you what is on your calendar, and adds or moves events when you ask.</string>
+<key>NSRemindersFullAccessUsageDescription</key><string>Ronin reads your reminders, adds new ones and ticks them off when you ask.</string>
+<key>NSContactsUsageDescription</key><string>Ronin looks up the address of a person you want to write to.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 </dict></plist>
 P
 # The address of your own server is kept out of the code: put it in brain.local, and the name of its model on a second line. Without it, Ronin starts with no brain and helps to pick one.
 M=""; [ -n "$NOBRAIN" ] && B="" || { B=$(sed -n 1p brain.local 2>/dev/null || true); M=$(sed -n 2p brain.local 2>/dev/null || true); }
 plutil -replace RoninBrain -string "$B" $A/Info.plist; plutil -replace RoninModel -string "$M" $A/Info.plist
-cp remote/phone.html $A/Resources/; sips -s format png -z 512 512 Ronin.icns --out $A/Resources/phone.png >/dev/null; [ -f ../android/ronin.apk ] && cp ../android/ronin.apk $A/Resources/ || rm -f $A/Resources/ronin.apk
+cp blender/bridge.py $A/Resources/blender.py; cp remote/phone.html $A/Resources/; sips -s format png -z 512 512 Ronin.icns --out $A/Resources/phone.png >/dev/null; [ -f ../android/ronin.apk ] && cp ../android/ronin.apk $A/Resources/ || rm -f $A/Resources/ronin.apk
 mkdir -p $A/Resources/licences; cp ../NOTICES.md licences/* $A/Resources/licences/
 ./sign.sh $OUT/Ronin.app
 echo "built $(du -sh $OUT/Ronin.app | cut -f1)"

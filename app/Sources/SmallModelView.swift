@@ -13,16 +13,16 @@ struct SmallModelView: View {
     var body: some View {
         Section {
             Picker(selection: Binding { p.from.isEmpty ? "off" : p.from } set: { n in s.stopTrying(); s.verdict = nil; r.cfg.small.from = n; r.cfg.small.sure = 0 }) {
-                Text("Recommended: d3-lite, 1.1 GB, on this Mac").tag("ours"); Text("A model file of my own").tag("file"); Text("A server, mine or online").tag("server"); Text("None").tag("off")
-            } label: { Text("Quick model"); Text("Understands \"I can barely hear it\" or \"let the third Claude answer\" at once, instead of asking a brain.") }.pickerStyle(.radioGroup)
+                Text("Recommended: Ronin Quick, 640 MB, on this Mac").tag("ours"); Text("A model file of my own").tag("file"); Text("A server, mine or online").tag("server"); Text("None").tag("off")
+            } label: { Text("Quick model"); Text("Understands \"the screen hurts my eyes\" or \"let the third Claude answer\" at once, instead of asking a brain.") }.pickerStyle(.radioGroup)
             switch p.from { case "ours": ours; case "file": file; case "server": server; default: EmptyView() }
         } header: { Text("Everyday words") } footer: { Text("Nothing comes with Ronin: you decide. It may change the sound, the music, the screen light and which brain answers, nothing else. Everything it isn't sure about goes to the brain.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
             .onAppear { hasKey = p.from == "server" && SmallKey.get(p.url) != nil }
     }
     @ViewBuilder private var ours: some View {
-        if s.here { LabeledContent { Button("Delete the file") { s.remove(); r.cfg.small = SmallModel(from: "off") } } label: { Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green); Text("d3-lite, runs on this Mac only.") } }
+        if s.here { LabeledContent { Button("Delete the file") { s.remove(); r.cfg.small = SmallModel(from: "off") } } label: { Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green); Text("Ronin Quick, runs on this Mac only. It knows English.") } }
         else if let x = s.part { LabeledContent("Getting it") { ProgressView(value: x).frame(width: 120); Button("Stop") { s.stopGetting() } } }
-        else { LabeledContent { Button("Get it, 1.1 GB") { s.get() }.disabled(!s.fits) } label: { Text("d3-lite"); Text("Tested with Ronin. Free, runs on this Mac only, and what you say stays here.") } }
+        else { LabeledContent { Button("Get it, 640 MB") { s.get() }.disabled(!s.fits) } label: { Text("Ronin Quick"); Text("Trained for Ronin, in English. Free, runs on this Mac only, and what you say stays here.") } }
         if !s.trouble.isEmpty { Text(s.trouble).font(.callout).foregroundStyle(.red) }
     }
     @ViewBuilder private var file: some View {

@@ -9,13 +9,15 @@ struct SmallModel: Codable, Equatable, Sendable {
     var chat = false, sure = 0.0
 }
 
-/// A small model that guesses what a short sentence means when the fixed rules don't know it: "I can barely hear it", "let the third Claude answer".
+/// A small model that guesses what a short sentence means when the fixed rules don't know it: "the screen hurts my eyes", "let the third Claude answer".
 /// It may only do things that are undone with one word: sound, music, screen light, and which brain answers. Everything else goes to the brain as always, and nothing about safety is decided here.
 @MainActor final class Sense: ObservableObject {
     static let shared = Sense()
-    /// d3-lite, Apache-2.0. Pinned: another file under this name is never used.
-    nonisolated static let folder = Config.dir.appending(path: "understand"), ours = folder.appending(path: "d3-lite.gguf"), sha = "14e1d3ad398bdc245b5afe42e4e2a90e12b17fac699d3ab28c3b7632aaacc827"
-    private static let from = URL(string: "https://huggingface.co/ggml-org/vllm-d3-lite-GGUF/resolve/0d544132bc35075d6346013f56454ea6dc19e640/vllm-d3-lite-Q8_0.gguf")!
+    /// Ronin Quick, Qwen3 0.6B trained for Ronin, Apache-2.0. Pinned: another file under this name is never used.
+    nonisolated static let folder = Config.dir.appending(path: "understand"), ours = folder.appending(path: "ronin-quick.gguf"), sha = "dce4e1c1fdc06cba9f812c2d2d7cd74405d386af85b7e55a246e6dba1226c965"
+    /// The one that was recommended before. Ronin fetched it himself, so he also clears it away once the new one is here.
+    nonisolated private static let before = folder.appending(path: "d3-lite.gguf")
+    private static let from = URL(string: "https://huggingface.co/Tejascodex001/ronin-quick-0.6b-GGUF/resolve/4f7dbf13356225f554ce73b37d237164e5a27b10/ronin-quick-0.6b-q8_0.gguf")!
     static let exe = Bundle.main.bundleURL.appending(path: "Contents/Helpers/llama-server")
     @Published private(set) var here = FileManager.default.fileExists(atPath: Sense.ours.path)
     @Published private(set) var part: Double?
@@ -72,8 +74,8 @@ struct SmallModel: Codable, Equatable, Sendable {
     private static let medias = [("play", "play or go on with the music or video that is on"), ("pause", "pause the music or video that is on"), ("next", "skip to the next song"), ("previous", "back to the song before")]
     private static let leave = [("question", "asks something, or wants to know or compare something, also about songs, sound, screens, Claude or DeepSeek"), ("thing", "change something in a photo, design, web page, project, file or app, not the Mac itself"), ("job", "work to do: find, buy, write, read, send, open, stop, fix, move or mark something"), ("talk", "small talk, thanks, or a sentence that is cut off")]
     private static let nth = ["first", "second", "third", "fourth", "fifth"]
-    /// For ours. Measured with bench/decide: at 60% two of 186 sentences went wrong, the surest of them at 77%. From 80% on none did.
-    private static let sure = 0.84
+    /// The least for any model. For ours it is more: the surest wrong guess on the 94 known sentences was at 86%.
+    private static let sure = 0.84, oursSure = 0.88
     /// The brains by the names people use for them, with what is written when the name is misheard.
     static func brains(_ l: [Switch.Door]) -> List {
         guard l.count > 1 else { return [] }; var out: List = [], n = 0
@@ -88,7 +90,7 @@ struct SmallModel: Codable, Equatable, Sendable {
     /// Nil when it is anything else, when it isn't sure, or when the model isn't ready: then the brain takes it as always.
     func read(_ raw: String, _ doors: [Switch.Door], _ p: SmallModel, wait: Double = 1) async -> (act: Act, sure: Double)? {
         let n = raw.split(separator: " ").count; guard trying == nil, ready(p), n > 1, n < 16, !raw.contains("\n") else { return nil }
-        use(p); start(); guard await awake(wait), let a = await guess(raw, doors, wait: 2), a.sure >= (p.from == "ours" ? Sense.sure : max(Sense.sure, p.sure)) else { return nil }; return a
+        use(p); start(); guard await awake(wait), let a = await guess(raw, doors, wait: 2), a.sure >= (p.from == "ours" ? Sense.oursSure : max(Sense.sure, p.sure)) else { return nil }; return a
     }
     private func awake(_ wait: Double) async -> Bool {
         guard file != nil else { return true }; let t0 = Date()
@@ -100,13 +102,20 @@ struct SmallModel: Codable, Equatable, Sendable {
         // More than 26 choices is more than some servers take, and there are 26 letters.
         let fixed = Sense.levels + Sense.medias, all = fixed + Sense.brains(doors).prefix(26 - fixed.count - Sense.leave.count) + Sense.leave
         guard let p = await odds(t, all, wait: wait).odds, let c = all.map(\.0).max(by: { p[$0] ?? 0 < p[$1] ?? 0 }), !Sense.leave.contains(where: { $0.0 == c }) else { return nil }
-        return Sense.stands(c, t).map { ($0, p[c] ?? 0) }
+        return Sense.stands(c, t, trained: trained).map { ($0, p[c] ?? 0) }
+    }
+    /// Our own model learned from thousands of sentences what is not meant for the Mac, so it needs fewer checks on the words than any other.
+    private var trained: Bool {
+        #if RONIN_TEST
+        if CommandLine.arguments.contains("--trained") { return true }
+        #endif
+        return pick.from == "ours"
     }
     /// How likely each choice is. Decision models answer that directly, and llama.cpp, vLLM and Ollama all take the same question. A chat model picks a letter, and the server says how likely each letter was.
     private func odds(_ t: String, _ all: List, wait: Double) async -> (odds: [String: Double]?, code: Int) {
         func q(_ s: String) -> String { (try? JSONSerialization.data(withJSONObject: s, options: .fragmentsAllowed)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\"" }
         let name = pick.model.isEmpty ? "" : "\"model\":\(q(pick.model)),"
-        if !pick.chat {
+        if !pick.chat, pick.from != "ours" {
             let a = await send("/systemone", "{\(name)\"state\":{\"user said\":\(q(t))},\"questions\":{\"a\":{\"type\":\"choice\",\"instructions\":\"What does the user want the assistant on their Mac to do right now?\",\"criteria\":{\(all.map { q($0.0) + ":" + q($0.1) }.joined(separator: ","))}}}}", wait: wait)
             if a.code == 0 { quit() }; return (((a.json["answers"] as? [String: Any])?["a"] as? [String: Any])?["probabilities"] as? [String: Double], a.code)
         }
@@ -189,9 +198,15 @@ struct SmallModel: Codable, Equatable, Sendable {
     ]
     private static let plain = Set("a an the this that these it its is my me i im you we us he to on off of for from in at with and or but so not no dont do does did can could would will want wanna like liked love let lets please ok okay hey ronin now again more another other one ones different next previous last before first back then here there just only really go going get give put turn keep make start stop hold pause halt freeze play playing plays run resume continue skip jump change switch hear second moment minute while bit little sec music song songs track tracks video videos movie film playlist audio sound man bro dude yeah yes".split(separator: " ").map(String.init))
     /// The model is quick to see a brightness in every "bright". These plain checks on the words catch that.
-    static func stands(_ c: String, _ t: String) -> Act? {
+    static func stands(_ c: String, _ t: String, trained: Bool = false) -> Act? {
         if t.groups("^(?:what|which|who|whose|when|where|how|why (?!is it (?:muted|so (?:loud|quiet|dark|bright)))|is|are|was|were|did|does|do you|compare|find|buy|write|explain|open|tell|read|add|fix|send|translate|log)\\b") != nil { return nil }
         let sound = levels.contains { $0.0 == c }, media = medias.contains { $0.0 == c }
+        if (sound || media) && trained {
+            // Not now, or on some other thing than this Mac: the brain takes it.
+            if t.groups("\\b(?:later|tomorrow|tonight|next time|from next|eventually|some ?day|usually|always|until|till|unless|if|remind|every|schedule|timer|at (?:\\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)|in (?:\\w+ ){1,3}(?:minutes?|hours?|seconds?)|(?:when|once|after|before|as soon as) (?:i|we|he|she|they|you|my|the|it) (?!(?:one|song|track|tune|last|previous)\\b))\\b") != nil { return nil }
+            if t.groups("\\b(?:photos?|pictures?|images?|logo|design|figma|pages?|site|website|tabs?|apps?|projects?|files?|folder|documents?|slides?|deck|title|header|heading|hero|section|buttons?|slider|toggle|icon|theme|css|code|config|repo|commit|tests?|server|container|build|download|upload|recording|recoding|record|zoom|teams|slack|meetings?|notifications?|reminders?|alarms?|phone|tv|television|radio|lamps?|lights|bulb|fan|keyboard|mail|emails?|messages?|subscription|named|called|spotify|youtube|netflix|apple|browser|window)\\b") != nil { return nil }
+            if media { return t.groups("\\b(?:close|quit|open|launch|install|find|search|look for|add|delete|remove|save|send|share|buy|by|some|any|new|make|create|write|loop|shuffle)\\b") == nil ? .media(c) : nil }; return .level(c)
+        }
         if sound || media {
             // "The brightness of the photo", "the volume in the design": that is some other thing.
             if t.groups("\\b(?:of|in|on|from|for|at) (?:the |my |a |our |this |that )?(?!(?:\\w+ )?(?:screen|display|mac|sound|volume|music|song|track|video|playlist|audio|light|brightness|bit|little|moment|second|while|now|minute)\\b|(?:here|now|from|it|again|the last|before)\\b)\\w+") != nil { return nil }
@@ -214,7 +229,7 @@ struct SmallModel: Codable, Equatable, Sendable {
                 let w = Watch { x in Task { @MainActor in if Sense.shared.part != nil { Sense.shared.part = x } } }, (tmp, h) = try await URLSession.shared.download(from: Sense.from, delegate: w); defer { try? FileManager.default.removeItem(at: tmp) }
                 guard (h as? HTTPURLResponse)?.statusCode == 200 else { trouble = "The download didn't work. Try again later."; return }
                 part = 1; guard await Task.detached(operation: { Sense.right(tmp) }).value else { trouble = "The file that came is not the right one, so it was thrown away."; return }
-                Config.lock(); try FileManager.default.createDirectory(at: Sense.folder, withIntermediateDirectories: true); try? FileManager.default.removeItem(at: Sense.ours); try FileManager.default.moveItem(at: tmp, to: Sense.ours); here = true
+                Config.lock(); try FileManager.default.createDirectory(at: Sense.folder, withIntermediateDirectories: true); try? FileManager.default.removeItem(at: Sense.ours); try FileManager.default.moveItem(at: tmp, to: Sense.ours); here = true; try? FileManager.default.removeItem(at: Sense.before)
             } catch { if !Task.isCancelled { trouble = "The download broke off: \(error.localizedDescription)" } }
         }
     }
@@ -243,7 +258,7 @@ extension Ronin {
             case "mute": step("Muting"); return await Mac.mute(true)
             case "unmute": step("Unmuting"); return await Mac.mute(false)
             case "brighter", "dimmer": step(w == "brighter" ? "Brighter" : "Dimmer"); return Mac.brightness(nil, change: w == "brighter" ? 15 : -15)
-            default: step(w == "louder" ? "Louder" : "Quieter"); return await Mac.volume(await Mac.volumeNow() + (w == "louder" ? 15 : -15))
+            default: step(w == "louder" ? "Louder" : "Quieter"); return await Mac.volume(by: w == "louder" ? 15 : -15)
             }
         case .media(let w): return await media(w, resume: true)
         case .brain(let n): return await brain.turn("switch to \(n)", cfg).say

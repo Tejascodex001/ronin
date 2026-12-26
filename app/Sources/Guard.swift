@@ -15,6 +15,7 @@ enum Guard {
         ("/dev/(tcp|udp)/|\\b(nc|ncat|netcat)\\b.*\\s-\\w*[ec]\\b|" + at + "(masscan|zmap|hydra|medusa|hashcat|john|aircrack\\S*|airodump\\S*|msfconsole|msfvenom|sqlmap|nikto|ettercap|bettercap|arpspoof|mitmproxy|slowloris|hping3?)\\b", "it is an attack or spying tool"),
         ("\\.ssh/|\\.gnupg|\\.aws/|keychain|login data|cookies\\.(sqlite|binarycookies)|/secrets?/|(^|[\\s/'\"])\\.env(?!\\.(example|sample|template))\\b|(~|\\$\\{?home\\}?|/users/[^/\\s]+)/\\.(npmrc|netrc|docker/config|kube/|config/(gh|gcloud)\\b|codex/auth|claude/\\.cred|\\w+_history)|\\bgh\\s+auth\\s+token\\b|\\blibrary/messages\\b", "it touches passwords, keys or private messages"),
         ("system ?events.*\\b(keystroke|key ?code|key (down|up)|click|perform action|set (the )?value|select (row|menu|ui)|ui elements?|tell (the )?(application )?process|of (application )?process \\\\?[\"']|processes)\\b|\\b(CGEventPost|CGEventCreate|CGEvent\\(|AXUIElement|cliclick|pyautogui|pynput)", "it would click or type outside my rules. Use look_at_screen, click, type_text and press_key instead"),
+        ("--break-system-packages\\b|\\bsudo\\s+(-\\S+\\s+)*pip", "it forces packages into the Mac's own Python and can break other programs. Make a venv for it, or do it without that package"),
         ("\\bfind\\b.*-delete|\\brsync\\b.*--delete|shutil\\.rmtree|os\\.(remove|unlink|rmdir)|\\bunlink\\b|\\bshred\\b|\\bsrm\\b|/bin/rm\\b", "it deletes for good. Use plain rm, which moves things to the Trash"),
     ]
     /// Asked every time, whatever the setting.

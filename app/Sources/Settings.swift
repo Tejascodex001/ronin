@@ -10,6 +10,7 @@ struct SettingsView: View {
     }
     @ObservedObject var r: Ronin
     @State var page: Page? = .general
+    var tall = 500.0
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var trouble = ""
     @State private var sure = false
@@ -31,7 +32,7 @@ struct SettingsView: View {
             List(Page.allCases.filter { $0 != .start || !r.cfg.welcomed || page == .start }, selection: $page) { Label($0.rawValue, systemImage: $0.icon).tag($0) }.listStyle(.sidebar).frame(width: 170)
             Divider()
             Form { switch page ?? .general { case .start: StartPage(r: r, page: $page); case .general: general; case .brain: BrainPage(r: r); case .phone: RemotePage(); case .safety: safety; case .voice: voice; case .words: words; case .coding: coding; case .schedules: SchedulesPage(); case .connections: ConnectView(); case .memory: memory } }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
-        }.frame(width: 680, height: 500)
+        }.frame(width: 680, height: tall)
             // A permission is given in System Settings, so look again when the user comes back.
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in allowed = Screen.permissions(); login = SMAppService.mainApp.status == .enabled }
     }
@@ -51,6 +52,9 @@ struct SettingsView: View {
         } header: { Text("Starting") }
         SmallModelView(r: r)
         EyesView()
+        Section { row("Let other agents use my Mac through him", "Claude Code, Codex and others get his eyes and hands: see a window, click, type, point.", $r.cfg.lend)
+            if r.cfg.lend { ForEach([("Claude Code", "claude mcp add --scope user ronin -- "), ("Codex", "codex mcp add ronin -- "), ("Others: this command", "")], id: \.0) { n, c in LabeledContent(n) { Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(c + Lend.command, forType: .string) } } } }
+        } header: { Text("Other agents") } footer: { foot("Each one needs your Yes when it starts and for every app, and he asks before anything is sent, bought or deleted, in Overdrive too. Your own requests come first, and Esc twice stops them. What they see goes to the company behind that agent.") }
     }
     @ViewBuilder private var safety: some View {
         Section { Toggle(isOn: Binding { r.cfg.overdrive } set: { on in if on { sure = true } else { r.cfg.overdrive = false } }) { Text("Overdrive"); Text("He asks nothing and does everything you say.") }.tint(.orange)
@@ -78,6 +82,7 @@ struct SettingsView: View {
             LabeledContent("Try it") { Button("Hear it") { keepKey(); r.voice.stop(); r.voice.retry(); r.voice.say("This is how I sound now.", r.cfg); Task { try? await Task.sleep(for: .seconds(4)); if r.cfg.voiceFrom == "server", !r.voice.trouble.isEmpty { voiceNote = r.voice.trouble + " You heard the built-in voice." } } } }
         } header: { Text("His voice") } footer: { if r.cfg.voiceFrom == "server" { foot("Any server that works like OpenAI's speech service will do, such as Svara. What he says is sent to it. If it doesn't answer, he uses the built-in voice.") } }
         Section { row("Microphone on when I open him", "", $r.cfg.listen) } header: { Text("Listening") } footer: { foot("Hands-free, he hears everything said near the Mac until you close him, and shows answers instead of speaking. Speech is turned into text on this Mac.") }
+        OwnerView(r: r)
     }
     @ViewBuilder private var words: some View {
         Section { TextField("Word", text: $write, prompt: Text("NOCA")); TextField("Sounds like", text: $heard, prompt: Text("noka, nokia (you can leave this empty)")).onSubmit(teach)
@@ -129,5 +134,21 @@ struct SettingsView: View {
         var l = SettingsView.lines().filter { !$0.trimmed.isEmpty }
         if l.indices.contains(i), l[i] == f || l[i] == "- " + f { l.remove(at: i); try? (l.joined(separator: "\n") + (l.isEmpty ? "" : "\n")).write(to: Config.memory, atomically: true, encoding: .utf8) }
         facts = SettingsView.remembered()
+    }
+}
+
+/// "Only my voice": he learns it here, once.
+struct OwnerView: View {
+    @ObservedObject var r: Ronin
+    @ObservedObject private var o = Owner.shared
+    var body: some View {
+        Section {
+            if o.known { Toggle(isOn: $r.cfg.onlyMe) { Text("Listen only to me"); Text("Hands-free, he leaves alone what others and the TV say.") } }
+            if let x = o.part {
+                LabeledContent("Read this out loud") { ProgressView(value: x).frame(width: 120); Button("Cancel") { o.stop() } }
+                Text(Owner.toRead).font(.title3).fixedSize(horizontal: false, vertical: true)
+            } else { LabeledContent { Button(o.known ? "Learn it again" : "Learn my voice") { r.endLive(); o.learn() }; if o.known { Button("Forget it") { o.forget(); r.cfg.onlyMe = false } } } label: { Text("Your voice"); Text(o.known ? "He knows it." : "Read a few lines out loud, about 15 seconds.") } }
+            if !o.trouble.isEmpty { Text(o.trouble).font(.callout).foregroundStyle(.red) }
+        } header: { Text("Only my voice") } footer: { Text("This keeps other people out of the way, but it is no lock: a recording of you can get through. \"Stop\" works for everybody. With the keys held down he listens to whoever speaks. What he learns are numbers, not sound, and they stay on this Mac.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
     }
 }

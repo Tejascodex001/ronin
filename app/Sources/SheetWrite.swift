@@ -19,7 +19,7 @@ extension Sheet {
         do {
             let (data, unknown) = try await made(u, old, a.text("sheet"), want, bold: !rows.isEmpty && at.row == 1); if Task.isCancelled { return "Stopped by the user." }
             try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); let saved = old ? try Files.keep(u) : false; if !old { Files.kept.insert(u.path) }
-            try data.write(to: u, options: old ? [] : .atomic); let now = await excel(u) ?? ""
+            try Files.put(data, u); let now = await excel(u) ?? ""
             return "Saved \(u.path)." + (saved ? " The old version is in the Trash." : "") + (old ? " An app that has it open still shows the old one: close it there and open it again, don't type the change in there too." : "") + (unknown.isEmpty ? "" : " Not worked out until Excel or Numbers opens it: \(unknown.prefix(8).joined(separator: ", ")).") + "\nIt holds now:\n" + now.prefix(3000)
         } catch let t as Trouble { return t.text } catch { return "Could not write it: \(error.localizedDescription)" }
     }

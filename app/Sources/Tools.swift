@@ -50,6 +50,14 @@ struct Args {
     static let locked = "That may hold passwords or keys, so it is off limits."
     static let settings = "That is outside the user's own files, or a hidden or settings file, so I don't change it."
     static func need(_ n: String, _ a: String, _ t: String = "string", optional: Bool = false, blank: Bool = false) -> Tool.Need { .init(name: n, type: t, about: a, optional: optional, blank: blank) }
+    /// A link that opens a filled-in draft. When the browser is set as the mail app, a mailto: link mostly opens an empty page there, so the web mail itself is asked: Gmail, or Outlook when that is what the user has open.
+    static func letter(to: String, _ subject: String, _ body: String, handler: String? = nil, outlook office: Bool = false) -> (URL?, web: Bool, cut: Bool) {
+        let mail = handler ?? URL(string: "mailto:a@b.c").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }.flatMap { Bundle(url: $0)?.bundleIdentifier } ?? "", web = URL(string: "https://a.b").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }.flatMap { Bundle(url: $0)?.bundleIdentifier }
+        func safe(_ s: String) -> String { s.replacingOccurrences(of: "\n", with: "\r\n").addingPercentEncoding(withAllowedCharacters: .init(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~@,")) ?? "" }
+        let full = safe(body), cut = full.count > 7000, text = cut ? "" : full, t = safe(to), s = safe(subject)
+        guard !mail.isEmpty, mail == web || handler == "browser" else { return (URL(string: "mailto:\(t)?subject=\(s)&body=\(text)"), false, cut) }
+        return (URL(string: office ? "https://outlook.office.com/mail/deeplink/compose?to=\(t)&subject=\(s)&body=\(text)" : "https://mail.google.com/mail/?view=cm&fs=1&to=\(t)&su=\(s)&body=\(text)"), true, cut)
+    }
     static func when(_ d: Date) -> String { let f = DateFormatter(); f.dateFormat = "EEEE d MMMM, h:mm a"; return f.string(from: d) }
     static func exists(_ u: URL) -> Bool { FileManager.default.fileExists(atPath: u.path) }
 
@@ -71,9 +79,9 @@ struct Args {
     static let own: [Tool] = [
         // MARK: apps
         Tool("open_app", "Open an app on the Mac, or bring it to the front.", [need("name", "App name"), need("show", "false when it is only a step in a job you do yourself: then it opens behind the user's window. Leave out when the user wants to see it", "boolean", optional: true)]) { a, b in
-            b.ronin.step("Opening \(a.text("name"))"); return a.hides ? await Screen.behind { await Mac.openApp(a.text("name"), show: false) } : await Mac.openApp(a.text("name")) },
-        Tool("quit_app", "Close an app.", [need("name", "App name")]) { a, b in
-            await b.ronin.confirm("Close \(a.text("name"))?", "The app will be asked to quit.") ? await Mac.quitApp(a.text("name")) : no },
+            b.ronin.step("Opening \(a.text("name"))"); return await Screen.opened(b, a.text("name"), a.hides ? await Screen.behind { await Mac.openApp(a.text("name"), show: false) } : await Mac.openApp(a.text("name"))) },
+        Tool("quit_app", "Close an app. Use this whenever the user says to close an app by its name: cmd+w closes only a window, and the app stays open.", [need("name", "App name")]) { a, b in
+            await b.ronin.confirm("Close \(a.text("name"))?", "The app will be asked to quit.") ? await Mac.quitApp(a.text("name"), said: b.asked) : no },
         Tool("open_apps", "List every app that is open now and its windows, the user's own one first. Any of them can be used with look_at_screen while the user does something else.") { _, b in b.ronin.step("Checking open apps", quiet: true); return await Screen.list(b) },
         // MARK: web
         Tool("web_search", "Search the web. Returns titles, links and snippets.", [need("query", "Search words")]) { a, b in
@@ -137,6 +145,7 @@ struct Args {
         Tool("search_files", "Search inside all files of a folder, or list its files, folders below it included. For finding code, a setting or a sentence. Answers with file, line number and line.", [need("folder", "Full path of the folder or file"), need("words", "Text or regex to look for. Leave out to only list the files", optional: true), need("files", "Only files like this, such as *.py", optional: true)]) { a, b in await Files.search(a, b) },
         Tool("write_sheet", "Make an Excel file (.xlsx), or change cells of one. Looks, formulas and other sheets stay as they are. Always use this for an Excel file, also when it is open in Excel or Numbers: don't click or type in there, and don't use a program. Work with formulas for totals, such as =SUM(B2:B6). Answers with what the sheet holds now.", [need("path", "Full path, ending in .xlsx"), need("rows", "For a table: its rows, one per line, commas between the cells, the headings first", optional: true, blank: true), need("at", "Where the table begins, normally A1. To add rows below others, the first free row, such as A8", optional: true),
             .init(name: "cells", type: "array", about: "For single changes: [{\"cell\":\"C5\",\"value\":\"2015\"}]", optional: true, items: [need("cell", "Such as C5"), need("value", "What it holds from now on: a number, text, or a formula that begins with =", blank: true)]), need("sheet", "Name of the sheet inside the file. Leave out for the first one", optional: true)]) { a, b in await Sheet.write(a, b) },
+        Paper.tool, Slides.tool, Blender.tool, Film.look, Film.tool,
         Tool("write_file", "Create a text or code file, or replace a whole one. The old version goes to the Trash. Send a very long file in parts: the first normally, the next ones with add true.", [need("path", "Full path"), need("text", "The whole content", blank: true), need("add", "true to put the text at the end of the file instead", "boolean", optional: true)]) { a, b in await Files.write(a, b) },
         Tool("move_file", "Move or rename a file or folder. Never overwrites.", [need("from", "Full path now"), need("to", "Full path after, including the name")]) { a, b in
             let f = Mac.path(a.text("from")), t = Mac.path(a.text("to")); if !Mac.mayChange(f) || !Mac.mayChange(t) { return settings }
@@ -156,17 +165,6 @@ struct Args {
             .init(name: "add", type: "array", about: "Lines to put into notes", optional: true, items: [need("file", "The note, as notes_todo writes it"), need("under", "The heading or line it goes under. Leave out for the end of the note", optional: true), need("text", "The line as it should stand there", blank: true)]),
             need("folder", "Full path of the notes, if notes_todo was given one", optional: true)]) { a, b in await Notes.done(a, b) },
         // MARK: calendar, reminders, time
-        Tool("calendar_events", "Read the user's calendar.", [need("start", "First day, YYYY-MM-DD"), need("days", "Number of days, 1 to 31", "integer")]) { a, b in
-            b.ronin.step("Checking your calendar"); b.sawPrivate = true; b.sawOutside = true
-            guard let e = await Mac.events(from: Calendar.current.startOfDay(for: a.date("start") ?? Date()), days: a.int("days") ?? 1) else { return "No calendar permission yet." }
-            return e.isEmpty ? "Nothing on the calendar." : e.joined(separator: "\n") },
-        Tool("add_event", "Put an event on the user's calendar. Invites nobody.", [need("title", "Event name"), need("start", "YYYY-MM-DD HH:MM, local time"), need("minutes", "Length in minutes", "integer")]) { a, b in
-            guard let d = a.date("start") else { return "I need a start like 2026-12-26 10:00." }; let m = max(5, min(1440, a.int("minutes") ?? 60))
-            guard await b.ronin.confirm("Add this to your calendar?", "\(a.text("title"))\n\(when(d)), \(m) minutes") else { return no }
-            b.ronin.step("Adding to your calendar"); return await Mac.addEvent(a.text("title"), d, m) },
-        Tool("add_reminder", "Add a reminder to the Reminders app.", [need("text", "What"), need("at", "When, YYYY-MM-DD HH:MM in local time; leave out for none", optional: true)]) { a, b in
-            if !a.text("at").isEmpty, a.date("at") == nil { return "I need a time like 2026-12-26 10:00." }
-            b.ronin.step("Adding a reminder"); return await Mac.remind(a.text("text"), at: a.date("at")) },
         Tool("set_timer", "Start a countdown. Ronin speaks when it ends.", [need("minutes", "Length in minutes, fractions allowed", "number"), need("label", "What it is for", optional: true)]) { a, b in
             guard let m = Double(a.text("minutes")), m > 0, m <= 1440 else { return "Give me a length between 0 and 1440 minutes." }; return b.ronin.timer(m, a.text("label")) },
         // MARK: the Mac
@@ -183,8 +181,10 @@ struct Args {
             b.ronin.step("Reading the clipboard"); b.sawPrivate = true; b.sawOutside = true; return String((NSPasteboard.general.string(forType: .string) ?? "There is no text on the clipboard.").prefix(12_000)) },
         // MARK: writing
         Tool("draft_email", "Open a filled-in email draft in the user's mail app. Never sends it. Not when they only want to read the text: then just answer with it. The mail is from the user, so never sign it as Ronin.", [need("to", "Address, or empty", optional: true), need("subject", "Subject"), need("body", "The message")]) { a, b in
-            var c = URLComponents(); c.scheme = "mailto"; c.path = a.text("to"); c.queryItems = [.init(name: "subject", value: a.text("subject")), .init(name: "body", value: a.body("body"))]
-            b.ronin.step("Drafting an email"); guard let u = c.url, NSWorkspace.shared.open(u) else { return "No mail app opened." }; return "The draft is open. It has not been sent." },
+            b.ronin.step("Drafting an email"); let office = await Tabs.open()?.tabs.contains { $0.url.groups("^https://outlook\\.") != nil } ?? false, (u, web, cut) = letter(to: a.text("to"), a.text("subject"), a.body("body"), outlook: office)
+            if cut { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(a.body("body"), forType: .string); Screen.ownCopy = NSPasteboard.general.changeCount }
+            guard let u, NSWorkspace.shared.open(u) else { return "No mail app opened." }
+            return "The draft is open\(web ? " in \(u.host() == "mail.google.com" ? "Gmail" : "Outlook") in the browser" : ""). It has not been sent." + (cut ? " The text is too long for a link, so it is on the clipboard and the user has to paste it into the draft." : "") },
         Tool("take_note", "Add a line to the user's notes file.", [need("text", "The note")]) { a, b in b.ronin.step("Writing a note"); return Mac.note(a.text("text")) },
         Tool("remember", "Remember a lasting fact or preference about the user.", [need("fact", "One short sentence")]) { a, b in
             if b.sawOutside, !b.owns(a.text("fact")) { return Brain.notYours }
@@ -215,7 +215,7 @@ struct Args {
         Tool("coding_brain", "Pass a real programming job to the brain that the user keeps for coding, which is better at it and has the same tools. Call it at once, before you read the code: to find or fix a bug in a program or project, build or change a feature, or review or speed up code. Not for a small script, a command, a change of one line, reading or explaining code, testing a site or app, or what goes to code_task.", [need("found", "What you already know that helps, in a few words", optional: true)]) { a, b in await b.handOver(a.text("found")) },
         Tool("code_task", "Hand a coding job to an agent in the T3 Code app (Claude, ChatGPT, Antigravity, whatever is set up there): work on one of the user's projects there, or anything big. Not for a script, a small new thing or a file the user names: do those yourself. The user picks the project and thread on screen. Returns once it is sent, not when the work is done.", [need("task", "The whole job, written clearly for a coding agent that has not heard this conversation. Keep to what the user asked."), need("project", "Project name if the user said one; it is only shown first in the list", optional: true), need("who", "Only if the user named who does it, such as Antigravity or Claude 2. Else leave it out, and they are asked", optional: true)]) { a, b in
             await T3.hand(a.body("task"), project: a.text("project"), who: a.text("who"), b) },
-        Tool("agents", "The user's coding agents (T3 Code, Claude Code, Codex) and other work in terminals. list: what each does, who waits for the user, what failed. week: how much work each project had in the last seven days. read: one of them, with its last messages, commands and errors, to say what went wrong. reply: send one a text; the app asks the user first.", [need("action", "list, week, read or reply"), need("which", "Its number in the last list, or its name or project. For read, leave out for the jobs you handed over last", optional: true), need("text", "For reply: the exact text", optional: true)]) { a, b in await Agents.use(a, b) },
+        Tool("agents", "The user's coding agents (T3 Code, Claude Code, Codex) and other work in terminals. list: what each does, who waits for the user, what failed. week: how much work each project had in the last seven days. worked: what the user worked on in the last days, from their threads and their own commits in all projects. For \"what did I do\" or a stand-up call this first and alone; colleagues commit in the same folders, so git logs would mislead you. read: one of them, with its last messages, commands and errors, to say what went wrong. reply: send one a text; the app asks the user first.", [need("action", "list, week, worked, read or reply"), need("which", "Its number in the last list, or its name or project. For read, leave out for the jobs you handed over last", optional: true), need("text", "For reply: the exact text", optional: true), need("days", "For worked: how many days back, 2 if not said", "integer", optional: true)]) { a, b in await Agents.use(a, b) },
         // MARK: research
         Tool("start_research", "Begin deep research on a topic or question. Returns the steps to follow.", [need("question", "What to find out"), need("parts", "The 3 to 7 smaller questions that together answer it fully, separated by |. Think of what the user would ask next: how it works, numbers, costs, dates, choices, problems, what experts disagree on")]) { a, b in
             b.deep = true; b.ronin.step("Researching: \(a.text("question"))"); Research.plan(a.text("parts"))
@@ -236,18 +236,20 @@ struct Args {
             b.ronin.found([Hit(title: a.text("title"), target: u.path, note: "Report in Documents, Ronin Research", isFile: true)])
             if !b.ronin.headless { _ = Mac.openFile(u) }
             return "Saved and opened: \(u.path)" + (h.gone > 0 ? "\n\(h.gone) link\(h.gone == 1 ? "" : "s") to pages you never read \(h.gone == 1 ? "was" : "were") taken out." : "") + (h.kept == 0 ? "\nThe report links to no page that was read, so tell the user it is not backed by sources." : "") },
-    ] + Schedules.tools
+    ] + Day.tools + Schedules.tools
     /// `Tool` has its own `run`, so the program starter is reached by this name here.
     static func Ronin_run(_ e: String, _ a: [String], _ d: URL, _ t: Double, tidy: Bool = false, env: [String: String] = [:]) async -> Ran { await run(e, a, cwd: d, timeout: t, cap: 4000, tail: 7500, tidy: tidy, low: true, env: Guard.surroundings().merging(env) { $1 }) }
 
     /// Tools that show on the screen, use the user's own data or go online. In the test bench they do nothing.
-    private static let shown: Set<String> = ["open_app", "quit_app", "open_apps", "browser_page", "browser_tabs", "go_to_tab", "close_tab", "record_screen", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_file", "calendar_events", "add_event", "add_reminder", "set_timer", "volume", "brightness", "media", "copy_text", "read_clipboard", "draft_email", "code_task", "agents", "use_connection", "web_search", "gather", "save_report"]
+    private static let shown: Set<String> = ["blender", "watch_video", "edit_video", "open_app", "quit_app", "open_apps", "browser_page", "browser_tabs", "go_to_tab", "close_tab", "record_screen", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_file", "calendar_events", "add_event", "add_reminder", "set_timer", "volume", "brightness", "media", "copy_text", "read_clipboard", "draft_email", "code_task", "agents", "use_connection", "web_search", "gather", "save_report"]
     static func call(_ name: String, _ json: String, _ b: Brain) async -> String {
         guard let t = all.first(where: { $0.name == name }) else { return "There is no tool called \(name)." }
         guard let a = Args(json) else { return "The arguments were not valid JSON. Send them again." }
         if Task.isCancelled { return "Stopped by the user." }
         if a.gap { return "Nothing was done: \"\(Brain.left)\" is only a mark for text that was left out of an old message. Send the real text; read the file again if you need it." }
         if name == "wait_for_user", b !== b.ronin.brain { return "This is a scheduled job, so the user is not here. Leave that part out and say so." }
+        // An open menu is only for the hands. A browser with one open doesn't answer the other tools.
+        if !["click", "do_steps", "point_out", "look_at_screen", "press_key", "type_text", "scroll", "drag"].contains(name) { Screen.shut() }
         b.acted = true; let was = Screen.seen; if Config.trial != nil { print("  call: \(name) \(json.replacingOccurrences(of: "\n", with: " "))") }
         let missing = t.needs.filter { !$0.optional && !a.has($0.name) && !($0.blank && a.raw[$0.name] != nil) }.map(\.name)
         b.weighed = Outside.weighs(name); defer { b.weighed = false }

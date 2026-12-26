@@ -35,10 +35,11 @@ import SwiftUI
     @Published private(set) var live = false
     /// What he hears right now, before the sentence is finished.
     @Published var heard = ""
+    @Published var hint = ""   // why nothing was done with what he heard
     let pulse = Pulse()
     @Published private(set) var busy = false
     @Published private(set) var mood: Mood = .idle
-    @Published var cfg = Config.load() { didSet { Hand.pace = cfg.pointer; if Overdrive.on != cfg.overdrive { Overdrive.on = cfg.overdrive; Trail.add(cfg.overdrive ? "OVERDRIVE ON" : "OVERDRIVE OFF"); if !headless, job == nil { brain.quitLogins() } }; if !headless { cfg.save() } } }
+    @Published var cfg = Config.load() { didSet { Hand.pace = cfg.pointer; if oldValue.lend != cfg.lend { Lend.shared.set(self) }; if guest == nil, Overdrive.on != cfg.overdrive { Overdrive.on = cfg.overdrive; Trail.add(cfg.overdrive ? "OVERDRIVE ON" : "OVERDRIVE OFF"); if !headless, job == nil { brain.quitLogins() } }; if !headless { cfg.save() } } }
     let voice: Voice, ear = Ear()
     var onOpen: ((Bool) -> Void)?, onHide: (() -> Void)?
     var onPlace: (() -> Void)?, onLog: (() -> Void)?
@@ -48,6 +49,8 @@ import SwiftUI
     lazy var brain = Brain(self)
     private var job: Task<Void, Never>? { didSet { busy = job != nil } }
     /// A scheduled job at work, with a brain of its own, so your talk and the panel stay as they are.
+    /// Another agent is using his hands right now, see Lend. Questions name it, and are always asked.
+    var guest: Brain?, guestName = ""
     private(set) var quietBrain: Brain?, quietTask: Task<Void, Never>?
     private var latest: Task<Void, Never>?, answer: CheckedContinuation<Bool, Never>?, picked: CheckedContinuation<String?, Never>?, bare = false, hide: Task<Void, Never>?, unsaid = "", hearing = false
     private var appNames: [String] = []
@@ -77,7 +80,7 @@ import SwiftUI
 
     // MARK: talking to him
     /// Ends whatever he is saying or doing, at once. The talk so far is kept.
-    private func cut() { lastSteps = Array(log.suffix(40)); voice.stop(); unsaid = ""; job?.cancel(); quietTask?.cancel(); decide(false); pick(nil as String?) }
+    private func cut() { Lend.shared.halt(); lastSteps = Array(log.suffix(40)); voice.stop(); unsaid = ""; job?.cancel(); quietTask?.cancel(); decide(false); pick(nil as String?) }
     private var names: [String] { ["Ronin"] + Words.hints + (choice?.options.prefix(40).map(\.title) ?? []) + appNames }
     private func noMic() { hearing = false; live = false; reply = "I can't hear you yet. Allow the microphone for Ronin in System Settings, Privacy & Security."; set(.idle); settle() }
 
@@ -103,7 +106,7 @@ import SwiftUI
         guard !live else { return }; voice.stop(); live = true; heard = ""; show(true); if job == nil, !waiting { set(.listening) }
         Task {
             do {
-                try await ear.live(hints: names, file: file, partial: { t in Task { @MainActor [weak self] in self?.overhear(t) } }, sentence: { t in Task { @MainActor [weak self] in self?.sentence(t) } }, quiet: { Task { @MainActor [weak self] in self?.endLive() } })
+                try await ear.live(hints: names, file: file, mine: cfg.onlyMe, partial: { t in Task { @MainActor [weak self] in self?.overhear(t) } }, sentence: { t in Task { @MainActor [weak self] in self?.sentence(t) } }, other: { t, how in Task { @MainActor [weak self] in self?.stranger(t, how) } }, quiet: { Task { @MainActor [weak self] in self?.endLive() } })
                 if !live { _ = await ear.stop() }
             } catch { noMic() }
         }
@@ -113,6 +116,12 @@ import SwiftUI
         guard live else { return }; heard = t
         // "Stop" works at once, without waiting for the silence after it.
         if job != nil, Ronin.halts(t, whole: false) { cut(); job = nil; set(.listening) }
+    }
+    /// Somebody else said it, or the TV did. Nothing is done with it, and what he is doing goes on. The words themselves are not kept.
+    private func stranger(_ t: String, _ how: Float) {
+        guard live else { return }; heard = ""; if headless { print("  not you (\(String(format: "%.2f", how))):", t) }; Trail.add("  a voice that isn't yours (\(String(format: "%.2f", how))), so nothing was done")
+        if waiting { hint = "That didn't sound like you. Click Yes or No, or say it once more." } else if job == nil { hint = "I only listen to you. If that was you, say it once more, a bit longer." }
+        Task { try? await Task.sleep(for: .seconds(5)); hint = "" }
     }
     private func sentence(_ t: String) {
         guard live else { return }; heard = ""; let t = Words.fix(t)
@@ -143,7 +152,7 @@ import SwiftUI
     private var hasBrain: Bool { !bare && cfg.minds.contains(where: \.on) }
     private var aloud: Bool { cfg.speak && !headless && !live && !far }
     func startTyping() { show(true); typing = true }
-    func stop() { cut(); job = nil; if hearing { cancelListening() }; set(live ? .listening : .idle); if !live { settle() } }
+    func stop() { Lend.shared.halt(true); cut(); job = nil; if hearing { cancelListening() }; set(live ? .listening : .idle); if !live { settle() } }
     func close() { endLive(); stop(); typing = false; draft = ""; show(false) }
 
     func handle(_ raw: String, far: Bool = false) {
@@ -162,7 +171,7 @@ import SwiftUI
         if Date().timeIntervalSince(guessed) < 20, text.groups("^(?:no|not|wrong|undo|i (?:said|did ?n.?t|meant?)|that.?s not|why did)\\b") != nil { Trail.add("  the small model may have guessed wrong: \(text.prefix(100))"); guessed = .distantPast }
         let old = latest; cut(); log = []; asked = Date(); self.far = far; show(true); you = text; by = ""; set(.thinking)
         job = Task {
-            await old?.value   // it leaves at once when cut off, and first writes down how far it got
+            await old?.value; await Lend.shared.settled()   // it leaves at once when cut off, and first writes down how far it got
             if Task.isCancelled { return }
             reply = ""; steps = []; hits = []; unsaid = ""; aside = false; begun = turn
             // Nothing from him for a while: say what he is waiting for, so it doesn't look as if he hadn't heard.
@@ -185,7 +194,7 @@ import SwiftUI
         }
         do {
             try await brain.answer(text + Knowhow.begin(text), cfg) { [weak self] c in self?.stream(c) }
-            try Task.checkCancellation(); Knowhow.end(); flush(); Trail.add("  SAID \(reply.prefix(300))"); if reply.trimmed.isEmpty { tell("Done.") }; if brain.acted { pleased() }
+            try Task.checkCancellation(); Knowhow.end(); flush(); Trail.add("  SAID \(reply.prefix(300))"); if reply.trimmed.isEmpty { tell(brain.acted ? "I stopped without an answer, so I can't say that it worked. Please have a look, or ask me to check." : "I have no answer to that. Say it once more, please.") }; if brain.acted { pleased() }
         } catch is CancellationError {} catch {
             if Task.isCancelled { return }
             unsaid = ""
@@ -206,7 +215,7 @@ import SwiftUI
         let t = Task {
             // Tidied up in here, before your next request can begin: it waits for this task.
             defer { b.quitLogins(); quietBrain = nil; quietTask = nil; if !Task.isCancelled { by = name } }
-            await old?.value; do { try Task.checkCancellation(); try await b.answer(text, cfg) { out += $0 }; try Task.checkCancellation() } catch { wrong = error }
+            await old?.value; await Lend.shared.settled(); do { try Task.checkCancellation(); try await b.answer(text, cfg) { out += $0 }; try Task.checkCancellation() } catch { wrong = error }
         }
         quietTask = t; latest = t
         let dog = Task { try? await Task.sleep(for: .seconds(1200)); if !Task.isCancelled { t.cancel() } }
@@ -246,18 +255,20 @@ import SwiftUI
     /// Test mode: what fits this pattern is refused, also when nobody would have been asked.
     var never = ""
     private func refuses(_ t: String) -> Bool { !never.isEmpty && t.groups(never) != nil }
+    /// Whether an everyday step goes ahead without a question.
+    var trusted: Bool { guest == nil && (Overdrive.on || ((quietBrain ?? brain).mind.map { m in cfg.minds.first { $0.id == m.id }?.ask ?? m.ask } ?? "serious") != "always") }
     func confirm(_ title: String, _ detail: String, serious: Bool = false, always: Bool = false, yours: Bool = false) async -> Bool {
         if headless, !waits, refuses(title.groups("^(?:Run|Press|Did you want)\\b") == nil ? title : title + "\n" + detail) { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), "-> refused in test mode"); return false }
         // `yours`: a question only the user can answer, or a step only they can do. Everything else is a permission, and Overdrive gives them all.
         if Overdrive.on, !yours { if headless { print("  overdrive, not asked:", title) }; Trail.add("  overdrive, not asked: \(title)"); return !Task.isCancelled }
-        let brain = quietBrain ?? brain, level = brain.mind.map { m in cfg.minds.first { $0.id == m.id }?.ask ?? m.ask } ?? (Config.trial == nil ? "serious" : "never")
+        let brain = guest ?? quietBrain ?? brain, level = guest != nil ? "all" : brain.mind.map { m in cfg.minds.first { $0.id == m.id }?.ask ?? m.ask } ?? (Config.trial == nil ? "serious" : "never")
         // Set to never ask? Then he still asks before something serious that you didn't speak of yourself, once he has read text from elsewhere: that text may have put him up to it.
         // Files, commands and links were weighed one by one already, see Outside.
         let planted = serious && level == "never" && brain.sawOutside && !brain.weighed && !brain.told
         if !always, !planted, level == "never" || (level == "serious" && !serious) { if headless { print("  no need to ask:", title) }; return !Task.isCancelled }
         if headless, !waits { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree ? "-> yes" : "-> refused in test mode"); return agree }
         if Task.isCancelled || quietBrain != nil { return false }   // nobody is there to press Yes for a scheduled job
-        ask = Ask(title: title, detail: detail); show(true); set(.asking); if aloud { voice.say(title, cfg) }
+        ask = Ask(title: title, detail: guest == nil || title.contains(guestName) ? detail : "\(guestName) wants this. " + detail); show(true); set(.asking); if aloud { voice.say(title, cfg) }
         let ok = await withCheckedContinuation { answer = $0 }
         if Task.isCancelled { return false }; set(job == nil ? .idle : .thinking); return ok
     }
@@ -336,7 +347,7 @@ import SwiftUI
         let to = g[5].lowercased() == "to" || g[5].lowercased() == "at" || sign == 0
         guard !(to && n == nil) else { return nil }
         if light { return Mac.brightness(to ? n : nil, change: to ? nil : sign * (n ?? 15)) }
-        let v = to ? n! : await Mac.volumeNow() + sign * (n ?? 15); return await Mac.volume(v)
+        return to ? await Mac.volume(n!) : await Mac.volume(by: sign * (n ?? 15))
     }
     private func one(_ t: String, _ raw: String = "") async -> String? {
         if t.groups("^(stop|quiet|shut up|be quiet|never ?mind)$") != nil { return "" }
@@ -374,11 +385,14 @@ import SwiftUI
             let w = g[1].replacing(regex: "^(the|my) | (file|document|folder)$", with: ""); step("Finding \(w)"); found(await Mac.findFiles(w))
             return hits.isEmpty ? "I can't find an app, site or file called \(w)." : "No app by that name, but these files match. Pick one."
         }
-        if let g = t.groups("^(?:quit|close) (.+)$"), let a = Mac.app(g[1]) { step("Closing \(a.name)"); let r = await Mac.quitApp(a.name); return !r.contains("still open") ? r : hasBrain ? nil : "\(a.name) is still open. It may be asking whether to save something." }
+        if let g = t.groups("^(?:quit|close) (.+)$"), let a = Mac.app(g[1]) { step("Closing \(a.name)"); let r = await Mac.quitApp(a.name)
+            // Not running: then "the settings" are the ones on the page or in the window in front of the user, and the brain can see those.
+            if r.hasSuffix("isn't running.") { return hasBrain ? nil : r }
+            return !r.contains("still open") ? r : hasBrain ? nil : "\(a.name) is still open. It may be asking whether to save something." }
         if let s = await level(t) { return s }
         if let g = t.groups("^(?:set |turn |put )?(?:the )?(?:volume|sound)(?: up| down)?(?: to| at)? (\\d{1,3}) ?(?:%|percent)?$") { step("Volume \(g[1])"); return await Mac.volume(Int(g[1]) ?? 50) }
         if let g = t.groups("^(?:turn (?:the )?(?:volume|sound) (up|down)|(?:turn |volume )(up|down)(?: the (?:volume|sound))?|(louder|quieter))$") {
-            let up = ["up", "louder"].contains((g[1] + g[2] + g[3]).lowercased()), now = await Mac.volumeNow(); step(up ? "Louder" : "Quieter"); return await Mac.volume(now + (up ? 15 : -15))
+            let up = ["up", "louder"].contains((g[1] + g[2] + g[3]).lowercased()); step(up ? "Louder" : "Quieter"); return await Mac.volume(by: up ? 15 : -15)
         }
         if t.groups("^mute(?: the)?(?: sound| volume)?$") != nil { step("Muting"); return await Mac.mute(true) }
         if t.groups("^unmute(?: the)?(?: sound| volume)?$") != nil { step("Unmuting"); return await Mac.mute(false) }

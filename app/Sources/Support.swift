@@ -20,6 +20,8 @@ struct Config: Codable {
     var welcomed = false     // the "Set up" page was gone through
     var overdrive = false    // asks nothing and goes everywhere, see Overdrive
     var pointer = 1.0        // his own pointer: 0 is off, 1 normal, 2 slow
+    var lend = false         // other agents may use his eyes and hands, see Lend
+    var onlyMe = false       // hands-free he only listens to your voice, see Owner
 
     static let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Ronin")
     static let file = dir.appending(path: "config.json")
@@ -54,6 +56,8 @@ struct Config: Codable {
         welcomed = try c.decodeIfPresent(Bool.self, forKey: .welcomed) ?? !minds.isEmpty
         overdrive = try c.decodeIfPresent(Bool.self, forKey: .overdrive) ?? z.overdrive
         pointer = try c.decodeIfPresent(Double.self, forKey: .pointer) ?? z.pointer
+        lend = try c.decodeIfPresent(Bool.self, forKey: .lend) ?? z.lend
+        onlyMe = try c.decodeIfPresent(Bool.self, forKey: .onlyMe) ?? z.onlyMe
     }
     private enum Was: String, CodingKey { case sense }
     /// Settings from before there was a list: one DeepSeek server, and Claude behind it. Both come over with their models, switches and "ask me" choices.
@@ -207,7 +211,7 @@ enum Trail {
     static func tool(_ name: String, _ a: Args, _ result: String, _ took: Double) {
         let args = a.raw.filter { plain.contains($0.key) }.sorted { $0.key < $1.key }.map { "\($0.key)=\("\($0.value)".prefix(160))" }.joined(separator: " ")
         // Only the first line: that says what happened. The rest is what a window, page or file holds.
-        let quiet = ["read_page", "browser_page", "browser_tabs", "go_to_tab", "read_file", "read_clipboard", "calendar_events", "run_command", "find_files", "list_folder", "web_search", "gather", "search_files", "notes_todo", "notes_done", "edit_file", "local_server", "test_page", "test_app", "test_site", "agents"].contains(name)
+        let quiet = ["read_page", "browser_page", "browser_tabs", "go_to_tab", "read_file", "read_clipboard", "calendar_events", "reminders", "find_contact", "run_command", "find_files", "list_folder", "web_search", "gather", "search_files", "notes_todo", "notes_done", "edit_file", "local_server", "test_page", "test_app", "test_site", "agents"].contains(name)
         let first = result.components(separatedBy: "\n")[0].components(separatedBy: "now reads:")[0]; add("  \(name) \(args) -> \(quiet && first.count > 60 ? "\(result.count) characters" : String(first.prefix(160))) (\(String(format: "%.1f", took))s)")
     }
 }

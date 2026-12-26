@@ -7,7 +7,7 @@ import Speech
 /// so when you have words of your own it listens along, and only those names are taken from it.
 final class Ear: @unchecked Sendable {
     enum Problem: Error { case noMic, noSpeech }
-    private var engine: AVAudioEngine?, feed: AsyncStream<AnalyzerInput>.Continuation?, analyzer: SpeechAnalyzer?, words: Task<String, Error>?, clock: Task<Void, Never>?, side: Task<Void, Never>?, names = Names()
+    private var engine: AVAudioEngine?, feed: AsyncStream<AnalyzerInput>.Continuation?, analyzer: SpeechAnalyzer?, words: Task<String, Error>?, clock: Task<Void, Never>?, side: Task<Void, Never>?, names = Names(), tape: Tape?
     var onLevel: (@Sendable (Float) -> Void)?
 
     /// Starts listening. `hints` are names he should recognise, such as your apps.
@@ -20,7 +20,7 @@ final class Ear: @unchecked Sendable {
     private func mic(_ fmt: AVAudioFormat, _ push: AsyncStream<AnalyzerInput>.Continuation, _ talk: Talk) throws {
         let e = AVAudioEngine(), input = e.inputNode, from = input.outputFormat(forBus: 0)
         guard from.sampleRate > 0, let conv = AVAudioConverter(from: from, to: fmt) else { throw Problem.noMic }
-        input.installTap(onBus: 0, bufferSize: 2048, format: from) { [onLevel] b, _ in onLevel?(talk.level(b)); if let o = Ear.convert(b, conv, fmt) { push.yield(AnalyzerInput(buffer: o)) } }
+        input.installTap(onBus: 0, bufferSize: 2048, format: from) { [onLevel, tape] b, _ in onLevel?(talk.level(b)); if let o = Ear.convert(b, conv, fmt) { tape?.add(o); push.yield(AnalyzerInput(buffer: o)) } }
         e.prepare(); try e.start(); engine = e
     }
 
@@ -33,7 +33,7 @@ final class Ear: @unchecked Sendable {
 
     /// What has been said since the last finished sentence, and how loud the room is.
     private final class Talk: @unchecked Sendable {
-        private let lock = NSLock(); private var done = "", soft = "", changed = Date(), loud = Date(), floor: Float = 0.01, heard = 0.0, given = -1.0
+        private let lock = NSLock(); private var done = "", soft = "", changed = Date(), loud = Date(), floor: Float = 0.01, heard = 0.0, given = -1.0, began = -1.0
         func level(_ b: AVAudioPCMBuffer) -> Float {
             guard let d = b.floatChannelData?[0], b.frameLength > 0 else { return 0 }
             var t: Float = 0; for i in 0..<Int(b.frameLength) { t += d[i] * d[i] }; let v = (t / Float(b.frameLength)).squareRoot()
@@ -44,7 +44,7 @@ final class Ear: @unchecked Sendable {
         func add(_ s: String, final: Bool, _ at: CMTimeRange) -> String {
             lock.withLock {
                 if at.isValid, at.start.seconds < given - 0.05 { return (done + soft).trimmed }
-                if at.isValid, at.end.seconds.isFinite { heard = max(heard, at.end.seconds) }
+                if at.isValid, at.end.seconds.isFinite { heard = max(heard, at.end.seconds); if began < 0, !s.trimmed.isEmpty { began = max(given, at.start.seconds) } }
                 // Now and then the final version of a sentence is only dots, though it was heard well before. Then what was heard counts.
                 // A final version that starts with a dot has lost its first word, so there the longer one counts.
                 let hurt = s.groups("^\\s*[.,]") != nil, s = s.replacing(regex: "^\\s*[.,]+\\s*", with: done.isEmpty ? "" : " "), n = s.filter(\.isLetter).count, m = soft.filter(\.isLetter).count
@@ -57,19 +57,23 @@ final class Ear: @unchecked Sendable {
             return Date().timeIntervalSince(loud) > (more ? 2 : 1) && still > (more ? 1.2 : 0.4) || still > (more ? 3.2 : 2)
         } }
         var still: Double { lock.withLock { Date().timeIntervalSince(changed) } }
-        func take() -> String { lock.withLock { defer { done = ""; soft = ""; given = heard }; return Words.tidy(done + soft) } }
+        func take() -> String { lock.withLock { defer { done = ""; soft = ""; given = heard; began = -1 }; return Words.tidy(done + soft) } }
+        /// Where in the sound the sentence is.
+        var place: ClosedRange<Double>? { lock.withLock { began >= 0 && heard > began ? began...heard : nil } }
     }
 
     /// Keeps listening and hands over one sentence at a time. A sound file can stand in for the microphone.
-    func live(hints: [String], file: URL?, partial: @escaping @Sendable (String) -> Void, sentence: @escaping @Sendable (String) -> Void, quiet: @escaping @Sendable () -> Void) async throws {
+    /// With `mine`, a sentence in somebody else's voice goes to `other` instead.
+    func live(hints: [String], file: URL?, mine: Bool = false, partial: @escaping @Sendable (String) -> Void, sentence: @escaping @Sendable (String) -> Void, other: @escaping @Sendable (String, Float) -> Void = { _, _ in }, quiet: @escaping @Sendable () -> Void) async throws {
         if file == nil { guard await within(60, { await AVCaptureDevice.requestAccess(for: .audio) }) == true else { throw Problem.noMic } }
-        let talk = Talk()
+        let talk = Talk(); tape = mine && Print.mine != nil ? Tape() : nil; let tape = tape
         let (fmt, push) = try await open(hints: hints) { s, final, at in partial(talk.add(s, final: final, at)) }
         if let file { play(file, fmt, push, talk) } else { try mic(fmt, push, talk) }
         clock = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(80)); if Task.isCancelled { return }
-                if talk.over { try? await self?.analyzer?.finalize(through: nil); try? await Task.sleep(for: .milliseconds(60)); if Task.isCancelled { return }; let t = talk.take(), n = self?.names.take() ?? ""; if !t.isEmpty { sentence(Words.borrow(n, into: t, hints)) } }
+                if talk.over { try? await self?.analyzer?.finalize(through: nil); try? await Task.sleep(for: .milliseconds(60)); if Task.isCancelled { return }; let at = talk.place, t = talk.take(), n = self?.names.take() ?? ""; if t.isEmpty { continue }
+                    if let tape, let at, let v = Print.same(tape.voiced(at)), !v.yes { other(t, v.how); continue }; sentence(Words.borrow(n, into: t, hints)) }
                 if talk.still > 180 { return quiet() }
             }
         }
@@ -79,7 +83,7 @@ final class Ear: @unchecked Sendable {
             guard let f = try? AVAudioFile(forReading: u), let conv = AVAudioConverter(from: f.processingFormat, to: fmt) else { return }
             while f.framePosition < f.length, let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 2048) {
                 guard (try? f.read(into: b)) != nil, b.frameLength > 0 else { return }
-                _ = talk.level(b); if let o = Ear.convert(b, conv, fmt) { push.yield(AnalyzerInput(buffer: o)) }
+                _ = talk.level(b); if let o = Ear.convert(b, conv, fmt) { tape?.add(o); push.yield(AnalyzerInput(buffer: o)) }
                 try? await Task.sleep(for: .seconds(Double(b.frameLength) / f.processingFormat.sampleRate))
             }
         }
@@ -90,7 +94,7 @@ final class Ear: @unchecked Sendable {
         clock?.cancel(); clock = nil
         engine?.inputNode.removeTap(onBus: 0); engine?.stop(); engine = nil
         feed?.finish(); feed = nil
-        try? await analyzer?.finalizeAndFinishThroughEndOfInput(); analyzer = nil
+        try? await analyzer?.finalizeAndFinishThroughEndOfInput(); analyzer = nil; tape = nil
         defer { words = nil; side = nil }
         let t = ((try? await words?.value) ?? "").trimmed; await side?.value; return Words.borrow(names.take(), into: t, Words.hints)
     }

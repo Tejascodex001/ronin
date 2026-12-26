@@ -37,6 +37,7 @@ import SwiftUI
 /// "Show me where": rings with a few words, over any app. Clicks go through them, and they fade by themselves.
 @MainActor final class Marks {
     static let shared = Marks(); private var all: [NSPanel] = [], gone: Task<Void, Never>?
+    var showing: Bool { !all.isEmpty }
     func hide() { gone?.cancel(); all.forEach { $0.orderOut(nil) }; all = [] }
     func show(_ l: [(CGRect, String)], seconds: Double = 8) {
         hide(); let tall = NSScreen.screens.first?.frame.height ?? 0, blue = Color(red: 0.45, green: 0.72, blue: 1)
@@ -83,6 +84,7 @@ struct Card: View {
                     if r.busy { Button { r.stop() } label: { Label("Stop", systemImage: "stop.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 8).frame(height: 22).background(.white.opacity(0.14), in: Capsule()) }.buttonStyle(.plain) }
                     Button { r.live ? r.endLive() : r.beginLive() } label: { Image(systemName: r.live ? "mic.fill" : "mic.slash").font(.system(size: 12, weight: .semibold)).foregroundStyle(r.live ? Ronin.Mood.listening.color : .white.opacity(0.5)).frame(width: 24, height: 22).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(r.live ? "Turn the microphone off" : "Turn the microphone on")
                     Button { r.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.5)).frame(width: 22, height: 22).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Close") }
+                if r.heard.isEmpty, !r.hint.isEmpty { Text(r.hint).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 if !r.heard.isEmpty { Text(r.heard).font(.system(size: 14, weight: .medium)).foregroundStyle(Ronin.Mood.listening.color).lineLimit(5).truncationMode(.head).fixedSize(horizontal: false, vertical: true) }
                 if !r.you.isEmpty { Text(r.you).font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).lineLimit(4).fixedSize(horizontal: false, vertical: true) }
                 if r.cfg.showSteps { ForEach(Array(r.steps.suffix(4).enumerated()), id: \.offset) { _, s in Label(s, systemImage: "chevron.right").font(.system(size: 11, design: .monospaced)).foregroundStyle(tint.opacity(0.9)).lineLimit(1) } }

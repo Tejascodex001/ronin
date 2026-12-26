@@ -40,8 +40,8 @@ import QuartzCore
     func tap() { guard at != nil, w?.isVisible == true else { return }; art.press(); rest() }
     /// Goes along with something he drags.
     func follow(_ p: CGPoint) { guard at != nil, let w, w.isVisible else { return }; art.put(here(p)); at = p; last = p; rest() }
-    /// It stays until the job is done, then fades. After two minutes without a move it goes in any case.
-    private func rest() { gone?.cancel(); gone = Task { var s = 0.0; repeat { try? await Task.sleep(for: .seconds(1.2)); s += 1.2 } while !Task.isCancelled && Hand.busy() && s < 120; guard !Task.isCancelled else { return }; art.fade(); try? await Task.sleep(for: .milliseconds(280)); if !Task.isCancelled { hide() } } }
+    /// It stays until the job is done, then fades. Its words go sooner: they tell of a step that is over, and cover what stands there. After two minutes without a move it goes in any case.
+    private func rest() { gone?.cancel(); gone = Task { var s = 0.0; repeat { try? await Task.sleep(for: .seconds(1.2)); s += 1.2; if s > 2, !Task.isCancelled { art.hush() } } while !Task.isCancelled && Hand.busy() && s < 120; guard !Task.isCancelled else { return }; art.fade(); try? await Task.sleep(for: .milliseconds(280)); if !Task.isCancelled { hide() } } }
     func hide() { gone?.cancel(); at = nil; w?.orderOut(nil) }
 
     /// Where it is this very moment, also in the middle of a move, so a new goal bends its way and never makes it jump.
@@ -111,6 +111,7 @@ import QuartzCore
         pill.bounds = CGRect(x: 0, y: 0, width: w, height: 21); words.frame = CGRect(x: 4, y: 3, width: w - 8, height: 15)
         return CGPoint(x: left ? -w / 2 - 8 : w / 2 + 14, y: up ? -20 : 34)
     }
+    func hush() { guard pill.opacity > 0 else { return }; CATransaction.begin(); CATransaction.setDisableActions(true); pill.opacity = 0; frame.opacity = 0; run(pill, "opacity", [1, 0], 0.3); CATransaction.commit() }
     private func outline(_ box: CGRect?) { frame.path = box.map { let r = $0.insetBy(dx: -4, dy: -4); return CGPath(roundedRect: r, cornerWidth: min(9, r.height / 2), cornerHeight: min(9, r.height / 2), transform: nil) } }
 
     func move(_ a: CGPoint, _ b: CGPoint, _ long: Double, _ text: String, _ box: CGRect?, fresh: Bool) {
