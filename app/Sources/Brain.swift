@@ -105,7 +105,7 @@ import Foundation
     /// Answers `text`, calling `chunk` with words as they arrive.
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
         if last != .distantPast, Date().timeIntervalSince(last) > 600 { let l = meanwhile; forget(); meanwhile = l }
-        last = Date(); hear(text); acted = false; deep = false; adrift = false; turned = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
+        last = Date(); hear(text); acted = false; deep = false; adrift = false; flowing = nil; turned = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = "", missed: String?; let out: (String) -> Void = { c in
             // The one you picked is not there: you hear that first, and never get another one without a word.
             if !c.trimmed.isEmpty, !spoke { spoke = true; if let m = missed { chunk("I can't reach \(m) right now, so \(self.mind?.name ?? "another brain") answers this one.\n\n") } }
@@ -282,7 +282,7 @@ import Foundation
                 now.append(["role": "user", "content": content.trimmed.isEmpty ? "(The app: that answer was empty. Go on with the job, or say the result if it is finished.)" : "(The app: that was cut off because it was too long. Go on exactly where you stopped.)"]); continue
             }
             if !held.isEmpty { kept = held; keptAt = did.count; held = ""; if ronin.headless { print("  check: not done yet, going on") } } else if hold || empty, kept.isEmpty { chunk(content) }
-            chunk("\n")
+            chunk("\n"); let before = did.count
             for (c, ok) in zip(calls, whole) {
                 var r = ok ? String(try await unlessCut { await Tools.call(c.name, c.args, self) }.prefix(Tools.room(c.name)))
                     : long ? "Nothing was done: this call was cut off because it was too long. Send it in smaller pieces. For a long file, write_file with the first part, and then write_file with add true for each next part." : "Nothing was done: the arguments were not valid JSON. Send them again."
@@ -291,6 +291,7 @@ import Foundation
                 if n >= 6 { stuck = true } else if n >= 3 { r += "\n(The app: you have now done exactly this \(n) times with the same result. Do something different.)" }
                 now.append(["role": "tool", "tool_call_id": c.id, "content": r]); if next != nil { throw Switch.Handed() }
             }
+            let round = did.dropFirst(before); flowing = Brain.slow || round.isEmpty || !m.model.lowercased().contains("deepseek") || !round.allSatisfy { $0.name == "look_at_screen" || Brain.smooth($0.name, $0.result) } ? nil : round.last?.name == "look_at_screen" || round.last?.args.contains("what\"") == true ? "minimal" : "none"
             // A short request that takes many steps and has changed nothing yet is often a word heard wrong, or a search for something that isn't there.
             if !deep, !mine, !did.contains(where: { $0.name == "coding_brain" }), turn == 8 || turn == 16, text.split(separator: " ").count <= 25, !did.contains(where: Check.changed), let l = now.last, l["role"] as? String == "tool" {
                 now[now.count - 1]["content"] = (l["content"] as? String ?? "") + "\n(The app: \(turn) steps for a short request, and the user is waiting. If a word may have been heard wrong, take the likeliest meaning. Finish now with what you know, or ask the user one short question. Go on only if you are nearly there.)"
@@ -355,12 +356,19 @@ import Foundation
 
     /// He lost himself in thought once in this answer. The rest of it is done without, or every step would cost the same wait again.
     private var adrift = false
+    /// His last click or key did what it should, and the new list or picture is there. The next one needs no long thought: that was five to twenty seconds before every single click, and three without. After a look he thinks for a moment.
+    /// As soon as something fails, looks the same as before, or stops him, he thinks again.
+    private var flowing: String?
+    private static let slow = ProcessInfo.processInfo.environment["RONIN_FLOW"] == "0"
+    private static func smooth(_ tool: String, _ r: String) -> Bool {
+        ["click", "type_text", "press_key", "scroll", "do_steps", "drag"].contains(tool) && r.groups("^(?:Clicked|Typed|Pressed|Scrolled|Dragged|Selected|Chose|Set|The cursor is in|(\\d+) of \\1 steps done)") != nil && r.groups("same as before|stopped it|Stopped after|has closed") == nil
+    }
     /// He was told once in this answer that a page is read, not scrolled through.
     var turned = false
     /// One round: the whole talk goes out, words and tool calls come back.
     private func stream(_ m: Mind, _ talk: [[String: Any]], tools: Bool, chunk: (String) -> Void) async throws -> Wire.Reply {
         let t0 = Date(); var t1: Date?; defer { if ronin.headless { print(String(format: "  brain: %.1f s to first word, %.1f s in all", (t1 ?? Date()).timeIntervalSince(t0), Date().timeIntervalSince(t0))) } }
-        let a = try await Wire.say(m, system: system(clock: false), talk: talk, tools: Tools.all, use: tools, effort: deep ? "medium" : adrift ? "none" : Brain.think, patience: acted || alone ? 8 : picked ? 2 : 0, ponder: deep || mine ? 120 : adrift ? 0 : 20, dump: { self.dump($0, talk.count) }, stumbled: { [ronin] in ronin.step("The line to \(m.name) is bad, trying again", quiet: true) }) { if t1 == nil { t1 = Date() }; chunk($0) }
+        let a = try await Wire.say(m, system: system(clock: false), talk: talk, tools: Tools.all, use: tools, effort: deep ? "medium" : adrift ? "none" : flowing ?? Brain.think, patience: acted || alone ? 8 : picked ? 2 : 0, ponder: deep || mine ? 120 : adrift || flowing == "none" ? 0 : 20, dump: { self.dump($0, talk.count) }, stumbled: { [ronin] in ronin.step("The line to \(m.name) is bad, trying again", quiet: true) }) { if t1 == nil { t1 = Date() }; chunk($0) }
         if a.lost { adrift = true }
         // One line for each step, so it can be seen later where the time went: in the queue, in thinking or in writing.
         if m.kind != .anthropic { Trail.add(String(format: "  %@: %.1f s, first %.1f s of it waiting, %d letters, %d of them thoughts", m.name, Date().timeIntervalSince(t0), a.wait, a.letters, a.why.count)) }; return a

@@ -16,7 +16,7 @@ struct SmallModel: Codable, Equatable, Sendable {
     /// d3-lite, Apache-2.0. Pinned: another file under this name is never used.
     nonisolated static let folder = Config.dir.appending(path: "understand"), ours = folder.appending(path: "d3-lite.gguf"), sha = "14e1d3ad398bdc245b5afe42e4e2a90e12b17fac699d3ab28c3b7632aaacc827"
     private static let from = URL(string: "https://huggingface.co/ggml-org/vllm-d3-lite-GGUF/resolve/0d544132bc35075d6346013f56454ea6dc19e640/vllm-d3-lite-Q8_0.gguf")!
-    private static let exe = Bundle.main.bundleURL.appending(path: "Contents/Helpers/llama-server")
+    static let exe = Bundle.main.bundleURL.appending(path: "Contents/Helpers/llama-server")
     @Published private(set) var here = FileManager.default.fileExists(atPath: Sense.ours.path)
     @Published private(set) var part: Double?
     @Published private(set) var trouble = ""
@@ -35,17 +35,21 @@ struct SmallModel: Codable, Equatable, Sendable {
         guard let file else { return }; rest?.cancel(); rest = Task { try? await Task.sleep(for: .seconds(600)); if !Task.isCancelled { quit() } }
         if let p, p.isRunning { return }
         quit(again: true); guard let n = Sense.freePort() else { return }; port = n; key = UUID().uuidString
-        let p = Process(), i = Pipe(); func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
-        // It needs neither the internet nor your files, so it gets neither.
-        let wall = "(version 1)(allow default)(deny network-outbound)(deny file-write*)(allow file-write* (subpath \"/private/var/folders\") (subpath \"/dev\"))(deny file-read-data (subpath \"/Users\") (subpath \"/Volumes\"))(allow file-read-data (subpath \(q(Bundle.main.bundleURL.resolvingSymlinksInPath().path))) (literal \(q(file.path))))"
-        // `cat` ends when Ronin does, however he ends, and takes the helper with it. When the helper ends by itself, so does the rest, and he sees that at once.
-        p.executableURL = URL(filePath: "/usr/bin/sandbox-exec")
-        p.arguments = ["-p", wall, "/bin/sh", "-c", "exec 3<&0; \"$0\" \"$@\" </dev/null 3<&- & c=$!; trap 'kill $c' TERM; { cat <&3 >/dev/null; kill $c; } & exec 3<&-; wait $c", Sense.exe.path, "-m", file.path, "--host", "127.0.0.1", "--port", String(port), "-ngl", "99", "-c", "4096", "-b", "2048", "-ub", "2048", "-np", "1", "--offline", "--no-ui", "--no-slots"]
-        p.environment = ["PATH": "/usr/bin:/bin", "LLAMA_API_KEY": key, "TMPDIR": NSTemporaryDirectory()]; p.currentDirectoryURL = URL(filePath: "/"); p.standardInput = i; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        let (p, i) = Sense.helper([file], port, key, ["-c", "4096"])
         do { try p.run() } catch { Trail.add("  the small model didn't start: \(error.localizedDescription)"); return }; self.p = p; line = i
     }
+    /// A model of this Mac's own, shut in: it needs neither the internet nor your files, so it gets neither. The eyes use the same way, see Eyes.
+    static func helper(_ files: [URL], _ port: Int, _ key: String, _ more: [String]) -> (Process, Pipe) {
+        let p = Process(), i = Pipe(); func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
+        let wall = "(version 1)(allow default)(deny network-outbound)(deny file-write*)(allow file-write* (subpath \"/private/var/folders\") (subpath \"/dev\"))(deny file-read-data (subpath \"/Users\") (subpath \"/Volumes\"))(allow file-read-data (subpath \(q(Bundle.main.bundleURL.resolvingSymlinksInPath().path))) \(files.map { "(literal \(q($0.resolvingSymlinksInPath().path)))" }.joined(separator: " ")))"
+        // `cat` ends when Ronin does, however he ends, and takes the helper with it. When the helper ends by itself, so does the rest, and he sees that at once.
+        p.executableURL = URL(filePath: "/usr/bin/sandbox-exec")
+        p.arguments = ["-p", wall, "/bin/sh", "-c", "exec 3<&0; \"$0\" \"$@\" </dev/null 3<&- & c=$!; trap 'kill $c' TERM; { cat <&3 >/dev/null; kill $c; } & exec 3<&-; wait $c", Sense.exe.path, "-m", files[0].resolvingSymlinksInPath().path, "--host", "127.0.0.1", "--port", String(port), "-ngl", "99", "-b", "2048", "-ub", "2048", "-np", "1", "--offline", "--no-ui", "--no-slots"] + more
+        p.environment = ["PATH": "/usr/bin:/bin", "LLAMA_API_KEY": key, "TMPDIR": NSTemporaryDirectory()]; p.currentDirectoryURL = URL(filePath: "/"); p.standardInput = i; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        return (p, i)
+    }
     func quit(again: Bool = false) { if !again { rest?.cancel(); rest = nil }; up = false; try? line?.fileHandleForWriting.close(); line = nil; p = nil }
-    nonisolated private static func freePort() -> Int? {
+    nonisolated static func freePort() -> Int? {
         let s = socket(AF_INET, SOCK_STREAM, 0); guard s >= 0 else { return nil }; defer { close(s) }
         var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_addr.s_addr = inet_addr("127.0.0.1"); var n = socklen_t(MemoryLayout<sockaddr_in>.size)
         return withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, n) == 0 && getsockname(s, $0, &n) == 0 } } ? Int(UInt16(bigEndian: a.sin_port)) : nil
@@ -216,11 +220,11 @@ struct SmallModel: Codable, Equatable, Sendable {
     }
     func stopGetting() { load?.cancel() }
     func remove() { quit(); try? FileManager.default.removeItem(at: Sense.folder); here = false }
-    nonisolated static func right(_ f: URL) -> Bool {
+    nonisolated static func right(_ f: URL, _ want: String = Sense.sha) -> Bool {
         guard let h = try? FileHandle(forReadingFrom: f) else { return false }; defer { try? h.close() }; var s = SHA256()
-        while let d = try? h.read(upToCount: 8 << 20), !d.isEmpty { s.update(data: d) }; return s.finalize().map { String(format: "%02x", $0) }.joined() == sha
+        while let d = try? h.read(upToCount: 8 << 20), !d.isEmpty { s.update(data: d) }; return s.finalize().map { String(format: "%02x", $0) }.joined() == want
     }
-    private final class Watch: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    final class Watch: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let tell: @Sendable (Double) -> Void; private var o: NSKeyValueObservation?
         init(_ t: @escaping @Sendable (Double) -> Void) { tell = t }
         func urlSession(_ s: URLSession, didCreateTask task: URLSessionTask) { let tell = tell; o = task.progress.observe(\.fractionCompleted) { p, _ in tell(p.fractionCompleted) } }

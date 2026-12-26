@@ -50,6 +50,7 @@ struct SettingsView: View {
             LabeledContent("Talk to him") { Text("Hold ⌃⌥Space").foregroundStyle(.secondary) }
         } header: { Text("Starting") }
         SmallModelView(r: r)
+        EyesView()
     }
     @ViewBuilder private var safety: some View {
         Section { Toggle(isOn: Binding { r.cfg.overdrive } set: { on in if on { sure = true } else { r.cfg.overdrive = false } }) { Text("Overdrive"); Text("He asks nothing and does everything you say.") }.tint(.orange)

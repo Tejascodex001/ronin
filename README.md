@@ -50,6 +50,14 @@ Settings, General, "Everyday words". Three ways:
 
 Ronin first tries yours with 94 sentences he knows. One that is sure of wrong answers, slow, or understands too little is not used, and he says why. Of the ones we tried on 25 December, d3-lite understood 57 of 104 quick sentences with no mistake, in 0.1 s each. A big DeepSeek on a server of our own understood 97 with 3 small mistakes, in 0.4 s. Laya, Kev 0.8B and Qwen 2.5 1.5B were turned away.
 
+## Sharp eyes
+
+Many things on a screen have no name a program can read: the tools of a photo app, clips on a timeline, a spot in a drawing. In Settings, General, "Sharp eyes" gets a small model (Holo 3.1 4B by H Company, Apache-2.0, 3.4 GB) that finds them by their looks. Ronin's brain says "the brush tool in the bar on the left", the model says where that is, and he clicks, drags or circles it.
+
+- It runs on your Mac only, shut off from the internet and your files. It says where, never whether: all rules about what may be clicked stay the same.
+- It needs about 4 GB of memory while he uses it, gives it back after two quiet minutes, and stays off when the Mac is short of memory.
+- Measured on 26 December on an M5 with 16 GB, with 30 small things in four drawn windows (`app/bench/eyes`): it hit 27, in 0.55 s each once it has read the picture (2.2 s, which happens while the brain thinks). NorthCUA-Nano 9B hit 21 in 1.05 s. A big DeepSeek that sees pictures hit 4 in 4.6 s.
+
 ## Know-how
 
 When a job needed a few tries, Ronin notes the way that worked and starts with it next time. The notes are short text files in `~/Library/Application Support/Ronin/knowhow`: one per app or kind of job. Read them, or delete one to make him forget it. He builds them only from fixed words (programs, options, kinds of files, keys, an app's own button names), never from what a page or file says, and never with your file names or typed text.

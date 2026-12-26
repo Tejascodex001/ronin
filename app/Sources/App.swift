@@ -43,7 +43,7 @@ import SwiftUI
         ronin.onPlace = { [weak self] in self?.place() }; ronin.onLog = { [weak self] in self?.trail() }
         ronin.onHide = { [weak self] in self?.ronin.close(); self?.icon.orderOut(nil) }
         // While he clicks or types, his own panels let the mouse through and give the keyboard back.
-        Hand.home = { [weak self] in guard let f = self?.icon.frame, let h = NSScreen.screens.first?.frame.height else { return nil }; return CGPoint(x: f.midX, y: h - f.midY) }
+        Hand.busy = { [weak ronin] in ronin?.busy == true }
         Screen.aside = { [weak self] on in guard let self else { return }; self.icon.ignoresMouseEvents = on; self.card.ignoresMouseEvents = on; if on, self.card.isKeyWindow { self.card.orderOut(nil); self.card.orderFrontRegardless() } }
         // Esc twice stops him from any app. (Needs Accessibility, like clicking does.)
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in guard e.keyCode == 53, e.cgEvent?.getIntegerValueField(.eventSourceUserData) == 0 else { return }; MainActor.assumeIsolated { self?.farEscape() } }
@@ -58,7 +58,7 @@ import SwiftUI
     }
     /// Opening the app again, from Spotlight or the Dock, brings him back and opens the panel.
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if card != nil { type() }; return false }
-    func applicationWillTerminate(_ n: Notification) { Remote.shared.quit(); Recorder.quit(); Sense.shared.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
+    func applicationWillTerminate(_ n: Notification) { Remote.shared.quit(); Recorder.quit(); Sense.shared.quit(); Eyes.shared.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
     /// The icon sits where you left it, or in the bottom right corner. The panel opens towards the free side.
     func place() {
         let z = CGFloat(44), main = NSScreen.main?.visibleFrame ?? .zero; var p = NSPoint(x: main.maxX - z - 16, y: main.minY + 16)
@@ -149,8 +149,6 @@ import SwiftUI
         if let u = value("--voice-url") { ronin.cfg.voiceFrom = "server"; ronin.cfg.voiceURL = u; ronin.cfg.voiceName = value("--voice") ?? ""; let k = ProcessInfo.processInfo.environment["RONIN_TEST_KEY"]; if let k, let b = Speech.base(u) { print("key kept:", VoiceKey.set(k, b) ?? "true", VoiceKey.get(b) == k) }; defer { if k != nil, let b = Speech.base(u) { VoiceKey.set("", b); print("key gone:", VoiceKey.get(b) == nil) } }; print("address", Speech.base(u)?.absoluteString ?? "not valid"); do { print("voices", try await Speech.voices(ronin.cfg).prefix(5)) } catch { print("voices:", error.localizedDescription) } }
         if args.contains("--mac-voice") { ronin.cfg.voiceFrom = "mac" }
         if let o = value("--pointer") { await Hand.shared.test(o) }
-        // Where the pointer sets out from, as the icon does in the real app: "--home 1440,900".
-        if let h = value("--home")?.split(separator: ",").compactMap({ Double($0) }), h.count == 2 { Hand.home = { CGPoint(x: h[0], y: h[1]) } }
         if let t = value("--say"), let o = value("--out") { let v = ronin.voice, c = ronin.cfg, took = await Task.detached(operation: { v.render(t, c, to: URL(filePath: o)) }).value; print("made in", took ?? -1, ronin.voice.trouble) }
         if let f = value("--hear") { do { let h = try await ronin.ear.hear(file: URL(filePath: f), hints: ["Ronin"] + Words.hints + Mac.apps().map(\.name)); print("heard:", h); if Words.fix(h) != h { print("fixed:", Words.fix(h)) } } catch { print("hearing failed:", error) } }
         if let a = value("--borrow")?.components(separatedBy: "|"), a.count == 2 { print(Words.borrow(a[0], into: a[1], Words.hints)) }

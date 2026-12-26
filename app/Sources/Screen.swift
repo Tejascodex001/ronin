@@ -349,10 +349,21 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if let m = Mac.browser(mine: true), s.id == m { t = pageHint + "\n" + t }
         // Slack, Obsidian and the like name nothing while they are out of sight: then the picture is all there is.
         let thin = s.win != nil && s.items.filter { !["AXMenuBarItem", "AXMenuItem"].contains($0.role) && !$0.sub.hasSuffix("Button") }.count < 3
-        if picture || thin && CGPreflightScreenCaptureAccess() { if let p = await shot() { if b.sees { b.picture = p.0 }; let w = await words(p.3); if !w.isEmpty { t += "\nWords found in the picture, which click takes by number too:\n" + w }; if b.aims { t += "\nThe picture of this window is \(p.1) by \(p.2). click also takes x and y in that picture." } }
+        if picture || thin && CGPreflightScreenCaptureAccess() { if let p = await shot() { if b.sees { b.picture = p.0 }; Eyes.shared.ahead(p.0); let w = await words(p.3); if !w.isEmpty { t += "\nWords found in the picture, which click takes by number too:\n" + w }; if b.aims { t += "\nThe picture of this window is \(p.1) by \(p.2). click also takes x and y in that picture." } else if Eyes.shared.ready { t = (b.sees ? "The picture of this window comes with this answer: you need no second look and no screenshot. " : "") + byEye + "\n" + t } }
             else { t += CGPreflightScreenCaptureAccess() ? "\n(No picture of this window right now\(s.win?.small == true ? ", because it is minimised" : ""). Go by the list.)" : "\n(No picture: Screen Recording isn't allowed yet for Ronin in System Settings, Privacy & Security.)" } }
         return t
     }
+    private static let byEye = "What has no name in the list can still be used: click, drag, point_out and do_steps take `what`, a few words that say what it looks like and where, such as \"the brush tool in the bar on the left\". When you know two or more clicks already, do them in one do_steps."
+    /// Where a thing is that has no name, found by its looks. The answer comes from a fresh picture, for the window may have changed since the last one.
+    private static func sight(_ what: String) async -> CGPoint? {
+        guard Eyes.shared.ready, let p = await shot(), let s = seen, let q = await Eyes.shared.find(what, p.0) else { return nil }; looked = true; pic = p.0
+        return CGPoint(x: s.frame.minX + q.x * s.frame.width, y: s.frame.minY + q.y * s.frame.height)
+    }
+    private static let blind = "I can't find things by their looks: the pointing model isn't there (Settings, General), the Mac is short of memory, or there is no picture of this window. Use a number from the list."
+    /// He worked by looks, so the list won't tell what came of it: the answer brings a new picture.
+    private static var looked = false
+    /// The last click by looks: where, and whether the window looked different after it. A second one on the same spot would switch it back, so he is asked first whether he means it.
+    private static var pic: Data?, hit: (at: CGPoint, pid: pid_t, when: Date, changed: Bool)?
     /// A picture of that one window, also when others cover it.
     private static func shot() async -> (Data, Int, Int, CGImage)? {
         guard CGPreflightScreenCaptureAccess() else { CGRequestScreenCaptureAccess(); return nil }; guard let s = seen else { return nil }
@@ -453,6 +464,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         giveBack(s.pid); var n = await again(a, s)
         if n.text == s.text, n.title == s.title { try? await Task.sleep(for: .milliseconds(380)); if Task.isCancelled { return "Stopped by the user." }; giveBack(s.pid); n = await again(a, s) }
         let still = n.text == s.text && n.title == s.title
+        if looked { looked = false; if let p = await shot() { hit?.changed = pic != p.0; if b.sees { b.picture = p.0 }; Eyes.shared.ahead(p.0); return did + (b.sees ? " The picture that comes with this shows the window as it is now, so there is no need to look again: check in it that the right thing happened, and go on." : "") + "\n" + said(n) } }
         return did + (still ? " The list below is the same as before. Some things change nothing in the list, so look with picture true before doing it again; if it really did not work, take another way: another item, a key, a menu, or front true." : "") + "\n" + said(n)
     }
     /// Several actions in a row without looking in between. The numbers stay those of the last list, and each action still passes every check.
@@ -475,7 +487,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             went = false; let kind = a.text("do").lowercased(), front = a.yes("front"), n = named(a, s), r: String
             switch kind {
             case _ where n == 0: r = "There is not exactly one \"\(a.text("name"))\" in the list\(a.int("number").map { ", and [\($0)] is something else" } ?? "")."
-            case "click": r = await click(b, number: n, x: Double(a.text("x")), y: Double(a.text("y")), double: a.yes("double"), right: a.yes("right"), front: front)
+            case "click": r = await click(b, number: n, x: Double(a.text("x")), y: Double(a.text("y")), thing: a.text("what"), double: a.yes("double"), right: a.yes("right"), front: front)
             case "type", "type_text", "choose", "select": r = await type(b, a.body("text"), number: n, replace: a.yes("replace"), front: front)
             case "press", "press_key": r = await press(b, a.text("keys").isEmpty ? a.text("key") : a.text("keys"), front: front)
             case "scroll": r = await scroll(b, a.text("direction"), a.int("amount") ?? 4, number: a.int("number"), front: front)
@@ -526,25 +538,33 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     private static func seenOutside(_ i: Item, _ s: Seen) -> Bool { !s.area.intersects(i.frame) && s.frame.intersects(i.frame) && s.pane.map { p in var x: AXUIElement? = i.el; for _ in 0..<40 { guard let y = x else { return false }; if CFEqual(y, p) { return true }; x = el(get(y, "AXParent")) }; return false } == true }
 
     // MARK: click
-    static func click(_ b: Brain, number: Int?, x: Double?, y: Double?, double: Bool, right: Bool, front: Bool) async -> String {
+    /// The named thing at a spot, or nil when there is only a picture there.
+    private static func under(_ p: CGPoint, _ s: Seen) -> Item? {
+        var h: AXUIElement?; guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(s.pid), Float(p.x), Float(p.y), &h) == .success, let h, let r = read(h) else { return nil }
+        if useful[r.item.role] == nil, !r.named || r.item.role == "AXWindow" || !actions(h).contains("AXPress") { return nil }
+        var i = r.item; if !r.named { i.label = inner(h) }; return i
+    }
+    static func click(_ b: Brain, number: Int?, x: Double?, y: Double?, thing: String = "", double: Bool, right: Bool, front: Bool) async -> String {
         if let n = await ready(b) { return n }; guard let s = seen else { return moved }; var item: Item?, at: CGPoint?
         if let number { guard number > 0, number <= s.items.count else { return "There is no [\(number)]. Look at the screen again." }; item = s.items[number - 1] }
         else if let x, let y { guard b.aims else { return "You can't aim in a picture well enough. Use a number; a picture also gives numbers for the words in it." }; guard s.scale > 0 else { return "Take a picture with look_at_screen first, or use a number." }
-            let p = CGPoint(x: s.frame.minX + x / s.scale, y: s.frame.minY + y / s.scale); guard s.frame.contains(p) else { return "That is outside the window." }; at = p
-            var h: AXUIElement?; if AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(s.pid), Float(p.x), Float(p.y), &h) == .success, let h, let r = read(h) { item = r.item; if useful[r.item.role] == nil, !r.named || r.item.role == "AXWindow" || !actions(h).contains("AXPress") { item = nil } else if !r.named { item!.label = inner(h) } }
-        } else { return "Give the number of what to click, or x and y in the picture." }
+            let p = CGPoint(x: s.frame.minX + x / s.scale, y: s.frame.minY + y / s.scale); guard s.frame.contains(p) else { return "That is outside the window." }; at = p; item = under(p, s)
+        } else if !thing.isEmpty { b.ronin.step("Looking for \(thing)", quiet: true); guard let p = await sight(thing) else { return Task.isCancelled ? "Stopped by the user." : blind }; at = p; item = under(p, s)
+            if let h = hit, h.changed, h.pid == s.pid, hypot(h.at.x - p.x, h.at.y - p.y) < 14, Date().timeIntervalSince(h.when) < 60 { hit = nil; looked = false; return "Not clicked: this is the spot you clicked just before, and the window did change then. A second click could switch it back. If the last picture shows what the user wanted, it is done: say so. If you do mean a second click, ask for it once more." }
+            hit = (p, s.pid, Date(), false)
+        } else { return "Give the number of what to click, or say in `what` what it looks like." }
         if let w = item, w.role == "word" { at = CGPoint(x: w.frame.midX, y: w.frame.midY) }
         if item?.secure == true, !Overdrive.on { return "That is a password box. The user must fill it in: call wait_for_user." }
         if item?.human == true || s.human.map({ h in (at ?? item.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }).map(h.contains) == true }) == true { return forUser }
         if let i = item, i.role == "AXPopUpButton", !i.value.isEmpty, webby(s), !right, !front { return "Nothing was clicked: this is a drop-down, now set to \"\(i.value)\". Set it with {\"do\":\"choose\",\"name\":\"\(i.label)\",\"text\":\"the option\"} in do_steps, or type_text with its number; a wrong name answers with the options." }
-        let l = item?.label ?? "", what = l.isEmpty ? (item?.text == true ? "the text box" : "") : "\"\(l)\""; let kind = item.flatMap { useful[$0.role] }, code = s.id.groups(coder) != nil
-        let must = guarded(s, item) || code && serious(l), risky = must || !(toy(s) && item?.role == "AXButton") && (serious(l) || what.isEmpty || (at != nil && kind == nil && item?.role != "word") || code || (double && s.id == "com.apple.finder"))
+        let own = item?.label ?? "", l = own.isEmpty ? thing : own, what = l.isEmpty ? (item?.text == true ? "the text box" : "") : "\"\(l)\""; let kind = item.flatMap { useful[$0.role] }, code = s.id.groups(coder) != nil
+        let must = guarded(s, item) || code && serious(l), risky = must || !(toy(s) && item?.role == "AXButton") && (serious(l) || what.isEmpty || own.isEmpty && !thing.isEmpty || serious(thing) || (at != nil && kind == nil && item?.role != "word") || code || (double && s.id == "com.apple.finder"))
         // Found outside what shows: it is brought into view first, or the click would land beside the window.
         if at == nil, let i = item, i.role != "AXMenuItem", i.role != "AXMenuBarItem", !s.frame.contains(CGPoint(x: i.frame.midX, y: i.frame.midY)) || !s.area.isEmpty && seenOutside(i, s) { AXUIElementPerformAction(i.el, "AXScrollToVisible" as CFString); try? await Task.sleep(for: .milliseconds(150)); if let f = read(i.el)?.item.frame { item!.frame = f } }
         let p = at ?? CGPoint(x: item!.frame.midX, y: item!.frame.midY)
-        if Overdrive.on, Overdrive.noTap(l, menu: item?.role == "AXMenuItem", app: s.id) { return Overdrive.noTapWord }
-        if risky, !(item?.role == "AXMenuBarItem") { if near { Ring.shared.show(p) }; defer { Ring.shared.hide() }; guard await ask(b, "Click \(what.isEmpty ? "here" : what) in \(s.app)?", what.isEmpty ? "I can't read what this button is called.\(near ? " The blue ring shows it." : "")" : s.title, always: must) else { return Tools.no } }
-        if !front { await show(b, p, s, "\(right ? "Right-click" : double ? "Double-click" : "Click")\(l.isEmpty ? "" : " \(l)")") }
+        if Overdrive.on, Overdrive.noTap(own.isEmpty || thing.isEmpty ? l : own + " " + thing, menu: item?.role == "AXMenuItem", app: s.id) { return Overdrive.noTapWord }
+        if risky, !(item?.role == "AXMenuBarItem") { if near { Ring.shared.show(p) }; defer { Ring.shared.hide() }; guard await ask(b, "Click \(what.isEmpty ? "here" : what) in \(s.app)?", own.isEmpty ? "I can't read what this button is called\(thing.isEmpty ? "" : ", I found it by its looks").\(near ? " The blue ring shows it." : "")" : s.title, always: must) else { return Tools.no } }
+        if !front { await show(b, p, s, "\(right ? "Right-click" : double ? "Double-click" : "Click")\(l.isEmpty ? "" : " \(l)")", item?.frame) }
         if let item, !same(item, s) { return await changed(s) }
         if Task.isCancelled { return "Stopped by the user." }
         b.ronin.step("Clicking \(what.isEmpty ? "the screen" : what)", quiet: true); Hand.shared.tap(); watch(b.ronin); let done = "Clicked \(what.isEmpty ? "there" : what)."
@@ -559,13 +579,13 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         }
         let tap: (CGPoint) -> Void = { q in for n in 1...(double ? 2 : 1) { for down in [true, false] { let e = CGEvent(mouseEventSource: source, mouseType: right ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .leftMouseDown : .leftMouseUp), mouseCursorPosition: q, mouseButton: right ? .right : .left)
             e?.setIntegerValueField(.mouseEventClickState, value: Int64(n)); post(e) } } }
-        if front { if let no = await forward(s, { await show(b, p, s, "Click\(l.isEmpty ? "" : " \(l)")"); Hand.shared.tap(); return await point(p, s.pid, tap) }) { return no } } else if near { if let no = await point(p, s.pid, tap) { return no } }
+        if front { if let no = await forward(s, { await show(b, p, s, "Click\(l.isEmpty ? "" : " \(l)")", item?.frame); Hand.shared.tap(); return await point(p, s.pid, tap) }) { return no } } else if near { if let no = await point(p, s.pid, tap) { return no } }
         else { await rouse(s); await quietClick(p, s, double, right) }
         return await after(done, b, s)
     }
     /// Lets you see where he is going. Not when the spot is hidden behind another window: there the pointer would seem to tap on yours.
-    private static func show(_ b: Brain, _ p: CGPoint, _ s: Seen, _ words: String) async {
-        guard !b.ronin.headless || b.ronin.agree, s.win?.small != true, top(p) == s.pid else { Hand.shared.hide(); return }; await Hand.shared.go(p, words)
+    private static func show(_ b: Brain, _ p: CGPoint, _ s: Seen, _ words: String, _ box: CGRect? = nil) async {
+        guard !b.ronin.headless || b.ronin.agree, s.win?.small != true, top(p) == s.pid else { Hand.shared.hide(); return }; await Hand.shared.go(p, words, box: box)
     }
     /// A click handed to the app itself. Your pointer stays where it is and the window stays behind yours.
     private static func quietClick(_ p: CGPoint, _ s: Seen, _ double: Bool, _ right: Bool) async {
@@ -603,11 +623,15 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     private static func post(_ e: CGEvent?) { e?.setIntegerValueField(.eventSourceUserData, value: mine); e?.post(tap: .cghidEventTap) }
 
     /// Shows you where something is: the window comes forward, with a ring and a few words around it.
-    static func pointOut(_ b: Brain, _ marks: [(Int, String)]) async -> String {
+    static func pointOut(_ b: Brain, _ marks: [(Int, String, String)]) async -> String {
         if let no = trusted(b) { return no }; guard let s = seen, let a = NSRunningApplication(processIdentifier: s.pid) else { return "Call look_at_screen first." }
-        let l = marks.filter { $0.0 > 0 && $0.0 <= s.items.count }; guard !l.isEmpty else { return "Give the number of an item in the last list." }
+        let l = marks.filter { $0.0 > 0 && $0.0 <= s.items.count }; var found: [(CGRect, String)] = []
+        // Found by its looks: a ring around the spot, or around the thing itself when the app says how big it is.
+        for m in marks.prefix(6) where m.0 < 1 && !m.2.isEmpty { b.ronin.step("Looking for \(m.2)", quiet: true); guard let p = await sight(m.2) else { return Task.isCancelled ? "Stopped by the user." : blind }
+            let f = under(p, s)?.frame; found.append((f.flatMap { $0.width < 300 && $0.height < 120 ? $0 : nil } ?? CGRect(x: p.x - 16, y: p.y - 16, width: 32, height: 32), m.1.isEmpty ? m.2 : m.1)) }
+        looked = false; guard !l.isEmpty || !found.isEmpty else { return "Give the number of an item in the last list, or say in `what` what it looks like." }
         if !inFront(s.pid) || s.win?.small == true { if let w = s.win { if w.small { AXUIElementSetAttributeValue(w.el, "AXMinimized" as CFString, kCFBooleanFalse) }; AXUIElementPerformAction(w.el, "AXRaise" as CFString) }; bring(a); try? await Task.sleep(for: .milliseconds(s.win?.away == true || s.win?.small == true ? 900 : 300)) }
-        let at = l.map { n, t -> (CGRect, String) in let i = s.items[n - 1]; return (i.role == "word" ? i.frame : read(i.el)?.item.frame ?? i.frame, t) }.filter { $0.0.width > 1 }
+        let at = found + l.map { n, t, _ -> (CGRect, String) in let i = s.items[n - 1]; return (i.role == "word" ? i.frame : read(i.el)?.item.frame ?? i.frame, t) }.filter { $0.0.width > 1 }
         guard !at.isEmpty else { return "That isn't visible any more. Look again." }
         b.ronin.step("Showing you", quiet: true); if !b.ronin.headless || b.ronin.agree { Marks.shared.show(at) }; went = true
         return "It is circled on the screen now, for eight seconds. Tell the user in a few words what they see there."
@@ -615,16 +639,19 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     /// Dragging needs the real pointer, so the window comes forward for it.
     static func drag(_ b: Brain, _ a: Args) async -> String {
         if let n = await ready(b) { return n }; guard let s = seen else { return moved }
-        func spot(_ n: String, _ x: String, _ y: String) -> (CGPoint, Item?)? {
+        func spot(_ n: String, _ x: String, _ y: String) async -> (CGPoint, Item?)? {
             if let k = a.int(n) { guard k > 0, k <= s.items.count else { return nil }; let i = s.items[k - 1]; return (CGPoint(x: i.frame.midX, y: i.frame.midY), i) }
+            let w = a.text(n + "_what"); if !w.isEmpty { b.ronin.step("Looking for \(w)", quiet: true); guard let p = await sight(w) else { return nil }; return (p, under(p, s)) }
             guard b.aims, s.scale > 0, let x = Double(a.text(x)), let y = Double(a.text(y)) else { return nil }; let p = CGPoint(x: s.frame.minX + x / s.scale, y: s.frame.minY + y / s.scale); return s.frame.contains(p) ? (p, nil) : nil
         }
-        guard let (p, i) = spot("from", "from_x", "from_y"), let (q, j) = spot("to", "to_x", "to_y") else { return "Give the numbers to drag from and to." }
+        guard let (p, i) = await spot("from", "from_x", "from_y"), var (q, j) = await spot("to", "to_x", "to_y") else { return a.text("from_what").isEmpty && a.text("to_what").isEmpty ? "Give the numbers to drag from and to." : blind }
+        // A slider or a clip moves by a distance: only the way he names counts, the other one stays.
+        switch a.text("along").lowercased() { case "across": q.y = p.y; case "down": q.x = p.x; default: break }
         guard s.frame.contains(p), s.frame.contains(q) else { return "That ends outside the window." }
         if let h = s.human, h.contains(p) || h.contains(q) { return forUser }
-        let names = [i, j].compactMap { $0?.label }.filter { !$0.isEmpty }.joined(separator: " to "), must = guarded(s, i) || s.id.groups(coder) != nil
+        let names = [i?.label ?? a.text("from_what"), j?.label ?? a.text("to_what")].filter { !$0.isEmpty }.joined(separator: " to "), must = guarded(s, i) || s.id.groups(coder) != nil
         if must || s.id == "com.apple.finder" || serious(names) { guard await ask(b, "Drag \(names.isEmpty ? "this" : names) in \(s.app)?", s.title, always: must) else { return Tools.no } }
-        for x in [i, j].compactMap({ $0 }) where !same(x, s) { return await changed(s) }
+        let j2 = j; for x in [i, j2].compactMap({ $0 }) where !same(x, s) { return await changed(s) }
         b.ronin.step("Dragging", quiet: true); watch(b.ronin)
         let no = await forward(s) {
             await show(b, p, s, "Drag\(i.map { $0.label.isEmpty ? "" : " \($0.label)" } ?? "")")
@@ -701,7 +728,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if i.human { return forUser }; let e = i.el, want = Mac.key(text); guard !want.isEmpty else { return "Give the name of the option." }
         if s.id.groups(coder) != nil || guarded(s, i) { guard await ask(b, "Choose \"\(text)\" in \(s.app)?", i.label, always: true) else { return Tools.no } }
         if !same(i, s) { return await changed(s) }
-        await show(b, CGPoint(x: i.frame.midX, y: i.frame.midY), s, "Choose \(text)"); Hand.shared.tap()
+        await show(b, CGPoint(x: i.frame.midX, y: i.frame.midY), s, "Choose \(text)", i.frame); Hand.shared.tap()
         b.ronin.step("Choosing \(text)", quiet: true); watch(b.ronin); func set() -> Bool { let v = Mac.key(raw(e) ?? ""); return v == want || want.count > 2 && v.hasPrefix(want) }
         if set() { return await after("\(text) was chosen already.", b, s) }
         if webby(s) {

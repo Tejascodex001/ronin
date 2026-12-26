@@ -10,6 +10,6 @@ These are not in this repo. `app/get-parts.sh` fetches them, and `app/build.sh` 
 | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3), the built-in voice: its code | Supertone Inc. | MIT |
 | Supertonic 3: the voice model itself | Supertone Inc. | [OpenRAIL-M](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE). It forbids some uses, such as passing the voice off as a real person, and those rules must be passed on with it |
 
-Not in the app, but fetched by it when you click "Get it" in Settings: [d3-lite](https://huggingface.co/ggml-org/vllm-d3-lite-GGUF), the small model that understands everyday words, Apache-2.0.
+Not in the app, but fetched by it when you click "Get it" in Settings: [d3-lite](https://huggingface.co/ggml-org/vllm-d3-lite-GGUF), the small model that understands everyday words, Apache-2.0, and [Holo 3.1 4B](https://huggingface.co/Hcompany/Holo-3.1-4B) by H Company, the model that finds things by their looks, Apache-2.0, in the [GGUF form](https://huggingface.co/mradermacher/Holo-3.1-4B-GGUF) made by mradermacher.
 
 The `LICENSE` file that comes with the voice files is only about the code.

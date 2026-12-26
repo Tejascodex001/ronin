@@ -59,6 +59,19 @@ struct SmallModelView: View {
     }
 }
 
+/// Settings, General: the model that finds things by their looks. Yours to get or leave.
+struct EyesView: View {
+    @ObservedObject private var e = Eyes.shared
+    var body: some View {
+        Section {
+            if e.here { LabeledContent { Button("Delete the files") { e.remove() } } label: { Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green); Text("Holo 3.1 4B, runs on this Mac only.") } }
+            else if let x = e.part { LabeledContent("Getting it") { ProgressView(value: x).frame(width: 120); Button("Stop") { e.stopGetting() } } }
+            else { LabeledContent { Button("Get it, 3.4 GB") { e.get() } } label: { Text("Holo 3.1 4B"); Text("Free. Pictures of your windows stay on this Mac.") } }
+            if !e.trouble.isEmpty { Text(e.trouble).font(.callout).foregroundStyle(.red) }
+        } header: { Text("Sharp eyes") } footer: { Text("Finds buttons that have no name: tools in a photo app, clips in a video, spots in a drawing. Takes about 4 GB of memory while he uses it, and gives it back after two quiet minutes.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+    }
+}
+
 /// The first page a new user sees: everything Ronin is made of, and that each part is your choice.
 struct StartPage: View {
     @ObservedObject var r: Ronin
@@ -72,6 +85,7 @@ struct StartPage: View {
             part("3. Coding", T3.workers().isEmpty ? "Not needed. With T3 Code he can hand big jobs to Claude, ChatGPT and others." : "Big jobs go to the programs you have in T3 Code.", !T3.workers().isEmpty, .coding)
         }
         SmallModelView(r: r)
+        EyesView()
         Section { ForEach(allowed, id: \.name) { p in LabeledContent(p.name) { if p.ok { Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green) } else { Button("Allow…") { p.ask() } } } }
         } header: { Text("What macOS lets him do") }
         Section { HStack { Text(r.cfg.minds.isEmpty ? "Without a brain he only does simple things." : "Tap ⌃⌥Space to open him.").foregroundStyle(.secondary); Spacer(); Button("Done") { r.cfg.welcomed = true; page = r.cfg.minds.isEmpty ? .brain : .general }.keyboardShortcut(.defaultAction) } }
