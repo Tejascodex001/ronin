@@ -32,6 +32,15 @@ When a login reaches its limit in the middle of a job, the next brain goes on fr
 | A key from OpenAI, Anthropic, OpenRouter, DeepSeek, Mistral, xAI, Groq or Together | Choose the company and paste the key. |
 | Ollama, LM Studio, llama.cpp, vLLM | Start it and click "Look for models near me". It looks on this Mac and on your own computers in Tailscale. |
 | Any other server that speaks the OpenAI way | Type its address. |
+| Nobody else, only this Mac | Get the "Sharp eyes" in Settings, General, then add "This Mac, private". |
+
+**This Mac, private.** The small model of the sharp eyes reads the window itself, and nothing leaves the Mac. It is good for questions about what is in front of you and for short jobs, and weak at long ones: on 27 December it answered 4 of 4 questions about a window (4 to 10 s) and did 7 of 19 jobs on practice pages. It never sends, deletes, pays or accepts: the app stops it there, and that click stays yours.
+
+## Hearing and talking
+
+- He knows the names in the window in front, your apps and your own words, so "new time" becomes "new tab" and "audio browser" your browser called Ardia. Of 320 spoken lines, half of them in noise, 181 were right word for word before and 236 after, and none got worse. 405 ordinary sentences stayed as they were.
+- He starts to think while you finish your sentence, and touches nothing as long as you talk.
+- You can correct him while he works: "make it Friday, not Thursday". He goes on with that and doesn't start again. "No", "stop" and "instead" stop him at once.
 
 - **The model must be able to use tools.** "Check" tries that out. Small local models often can't, or do it badly. In Ollama, set the context length to 32,000 or more.
 - **Gemini and Antigravity logins can't be his brain.** Google's terms [don't allow](https://geminicli.com/docs/resources/tos-privacy) other apps to use the Gemini CLI login, and [Antigravity's terms](https://antigravity.google/terms) don't allow it as the engine of another app's agent. For coding jobs, Antigravity works as itself, inside T3 Code.

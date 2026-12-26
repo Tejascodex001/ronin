@@ -36,6 +36,13 @@ import AppKit
     private static var last: (host: String, at: Date)?, made = ""
     /// Every tab he opened since he was started. The others are the user's.
     private static var own: Set<String> = []
+    /// "Open a new tab", and then "go to …": the page belongs into that empty tab and not into one more.
+    static var blank: Date?
+    private static func filled(_ u: URL) async -> Bool {
+        guard let d = blank, Date().timeIntervalSince(d) < 90 else { return false }; blank = nil
+        guard let (id, tabs, _) = await open(), let t = tabs.first(where: { $0.front && $0.window == 1 }), t.url.isEmpty || t.url == "missing value" || t.url.groups("^(?:about:blank|[a-z-]+://(?:newtab|new-tab|new-tab-page|startpage)/?|favorites://)") != nil else { return false }
+        let r = await run("/usr/bin/osascript", ["-e", on(id, t, "set URL of t to \(quoted(u.absoluteString))\nactivate")], timeout: 20); if !t.id.isEmpty, r.out.contains("done") { own.insert(t.id); made = t.id }; return r.out.contains("done")
+    }
     private static func again(_ u: URL, front: Bool) async -> Bool {
         guard let h = u.host(), let l = last, l.host == h, Date().timeIntervalSince(l.at) < 300 else { return false }
         guard let (id, tabs, _) = await open() else { Trail.add("  same tab: the browser didn't list its tabs"); return false }
@@ -53,6 +60,7 @@ import AppKit
         guard Web.allowed(u), Config.trial == nil else { return Mac.openURL(u) }
         let h = u.host() ?? "the page", tail = front ? "" : " The browser stays behind the user's window. browser_page reads it."
         let same = await again(u, front: front); defer { last = u.host().map { ($0, Date()) } }; if same { return "Opened it in the tab of \(h) that was there already." + tail }
+        if front, await filled(u) { return "Opened \(h) in the new tab." }
         if await fresh(u, front: front) { return "Opened \(h) in a new tab." + tail }
         return Task.isCancelled ? "Stopped by the user." : front ? Mac.openURL(u) : await Mac.openBehind(u)
     }

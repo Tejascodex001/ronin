@@ -71,6 +71,8 @@ import SwiftUI
     func found(_ h: [Hit]) { if !Task.isCancelled, quietBrain == nil { hits = h } }
     var userTalking: Bool { live && !heard.isEmpty }
     func show(_ v: Bool) { hide?.cancel(); if v, !headless { brain.wake(cfg); Sense.shared.wake(cfg.small) }; if open != v { open = v; onOpen?(v) } }
+    /// The names in the window in front go to the recogniser, again and again while you talk, for the window may change.
+    private func listenFor() { guard !headless || Config.only != nil else { return }; Task { let l = await Screen.glance(); ear.expect(l) } }
     private func settle() {
         guard job == nil, ask == nil, choice == nil, !hearing, !voice.busy else { return }
         if live { return set(.listening) }
@@ -79,8 +81,12 @@ import SwiftUI
     }
 
     // MARK: talking to him
+    /// The job he was cut off in, so "no, the green one" finishes it the other way.
+    private var middle: (note: String, at: Date)?
     /// Ends whatever he is saying or doing, at once. The talk so far is kept.
-    private func cut() { Lend.shared.halt(); lastSteps = Array(log.suffix(40)); voice.stop(); unsaid = ""; job?.cancel(); quietTask?.cancel(); decide(false); pick(nil as String?) }
+    private func cut() {
+        if job != nil, brain.acted, !log.isEmpty { middle = ("\n(The app: you were in the middle of \"\(you.prefix(300))\" and were cut off by these words. Done so far: \(log.suffix(12).joined(separator: "; ").prefix(600)).)", Date()) }
+        Lend.shared.halt(); lastSteps = Array(log.suffix(40)); voice.stop(); unsaid = ""; job?.cancel(); quietTask?.cancel(); decide(false); pick(nil as String?) }
     private var names: [String] { ["Ronin"] + Words.hints + (choice?.options.prefix(40).map(\.title) ?? []) + appNames }
     private func noMic() { hearing = false; live = false; reply = "I can't hear you yet. Allow the microphone for Ronin in System Settings, Privacy & Security."; set(.idle); settle() }
 
@@ -91,17 +97,17 @@ import SwiftUI
         set(.listening)
         Task {
             do { try await ear.start(hints: names) { t in Task { @MainActor [weak self] in if self?.hearing == true { self?.heard = t } } }
-                if !hearing { _ = await ear.stop() }
+                if !hearing { _ = await ear.stop() }; listenFor()
             } catch { noMic() }
         }
     }
     func endListening() {
         guard hearing else { return }; hearing = false; set(.thinking)
-        Task { let t = Words.fix(await ear.stop()); heard = ""; if t.isEmpty { if waiting { set(.asking) } else { reply = "I didn't catch that."; settle() } } else { handle(t) } }
+        Task { let t = clear(Words.fix(await ear.stop())); heard = ""; if t.isEmpty { if waiting { set(.asking) } else { reply = "I didn't catch that."; settle() } } else { handle(t) } }
     }
     func cancelListening() { hearing = false; heard = ""; Task { _ = await ear.stop() }; set(waiting ? .asking : .idle) }
 
-    /// Hands-free. He listens until you end it, or after three quiet minutes. Answers are shown, not spoken, so he doesn't hear himself.
+    /// Hands-free. He listens until you end it, or after three quiet minutes. When he speaks, he knows his own words again if they come back through the microphone, and is quiet as soon as you talk.
     func beginLive(file: URL? = nil) {
         guard !live else { return }; voice.stop(); live = true; heard = ""; show(true); if job == nil, !waiting { set(.listening) }
         Task {
@@ -113,9 +119,15 @@ import SwiftUI
     }
     func endLive() { guard live else { return }; live = false; heard = ""; pulse.level = 0; Task { _ = await ear.stop() }; if mood == .listening { set(.idle); settle() } }
     private func overhear(_ t: String) {
-        guard live else { return }; heard = t
+        guard live else { return }
+        // You speak into his words, so both are in there: a "stop" that he didn't say is yours.
+        if voice.busy, let w = t.lowercased().groups("\\b(stop|wait|quiet|enough|hold on)\\b"), !aloudNow.contains(where: { $0.text.lowercased().contains(w[1]) }) { voice.stop(); unsaid = ""; if job != nil { stop() }; heard = ""; hushed = Date(); if headless { print("  told to be quiet") }; return }
+        // His own voice out of the speakers is not you.
+        if echo(t) { return }
+        if heard.isEmpty { listenFor(); if job == nil { brain.wake(cfg) } }; heard = t
+        if voice.busy, Sound.strange(t, aloudNow.map(\.text).joined(separator: " ")) >= 2 { voice.stop(); unsaid = "" }   // you talk, so he is quiet
         // "Stop" works at once, without waiting for the silence after it.
-        if job != nil, Ronin.halts(t, whole: false) { cut(); job = nil; set(.listening) }
+        if job != nil, Ronin.halts(t, whole: false) { cut(); middle = nil; job = nil; set(.listening) }
     }
     /// Somebody else said it, or the TV did. Nothing is done with it, and what he is doing goes on. The words themselves are not kept.
     private func stranger(_ t: String, _ how: Float) {
@@ -124,7 +136,12 @@ import SwiftUI
         Task { try? await Task.sleep(for: .seconds(5)); hint = "" }
     }
     private func sentence(_ t: String) {
-        guard live else { return }; heard = ""; let t = Words.fix(t)
+        guard live else { return }; spoken(t)
+    }
+    /// One whole sentence, as heard while the microphone stays on.
+    func spoken(_ t: String) {
+        heard = ""; let his = aloudNow.map(\.text).joined(separator: " "), mixed = !his.isEmpty && (voice.busy || Date().timeIntervalSince(voice.ended) < 12) && Sound.strange(t, his) < t.split(separator: " ").count - 3 ? Sound.after(t, his) : nil
+        if mixed == nil, echo(t) { if headless { print("  own voice:", t) }; return }; let t = clear(Words.fix(mixed ?? t))
         if headless { print("  heard:", t) }
         guard draft.trimmed.isEmpty, t.contains(where: \.isLetter) else { return }   // you are typing, or it was only noise
         if t.groups("^(?:(?:h+m+|u[hm]+|a+h+|o+h+|e+r+m*)[,.!? ]*)+$") != nil { return }
@@ -137,10 +154,32 @@ import SwiftUI
             if t.groups("^(?:(?:h+m+|u[hm]+|ah|oh|ok|okay|yeah|yes|yep|right|so|and|in|to|the|or|no|well|like|good|nice|great|cool|thanks|thank you)[,.!? ]*){1,3}$") != nil { return }
             // Nothing was done or said yet, so this belongs to what you said just before: people stop for breath in the middle of a request.
             if !old.isCancelled, !brain.acted, log.isEmpty, reply.trimmed.isEmpty, Date().timeIntervalSince(asked) < 15, Switch.hear(t, names: []) == nil { return handle(you + " " + t) }
+            // He is in the middle of it. "No, the green one" stops the wrong thing at once; anything else goes along with the job, which carries on.
+            if !old.isCancelled, brain.acted, Switch.hear(t, names: []) == nil, !Screen.known(Words.tidy(t).lowercased().replacing(regex: "[.!?]+$", with: "")), t.groups("^(?:(?:oh|hey|ronin|sorry|um|uh)[,. ]+)*(?:no|not|don.?t|wrong|actually|instead|forget|never ?mind|undo|leave it|start over|new (?:task|job))\\b") == nil {
+                brain.nudge(t); you += "\n" + t; if headless { print("  goes along with the job:", t) }; Trail.add("ALSO \(t)"); return
+            }
         }
         handle(t)
     }
     private var asked = Date.distantPast
+    /// "New time" where a tab can be opened is "new tab". And how else it may have been heard goes to the brain.
+    private func clear(_ t: String) -> String {
+        let bare = Words.tidy(t).lowercased().replacing(regex: "[.!?]+$", with: "")
+        if let c = Sound.command(bare, Screen.known), Screen.inBrowser { Trail.add("  heard \"\(bare)\", taken for \"\(c)\""); return c }
+        let o = ear.second, maybe = Sound.maybe(t, ear.names), other = Sound.differs(t, o) ? o : ""
+        brain.doubt = other.isEmpty && maybe.isEmpty ? "" : "\n(The app, about the hearing: " + (other.isEmpty ? "" : "a second recogniser heard \"\(other.prefix(300))\". ") + (maybe.isEmpty ? "" : "Names in the window that sound like something they said: \(maybe.map { "\"\($0)\"" }.joined(separator: ", ")). ") + "Take what makes sense there.)"
+        return t
+    }
+    /// What he said himself in the last seconds.
+    private var hushed = Date.distantPast
+    private var aloudNow: [(text: String, at: Date)] = []
+    private func speak(_ s: String) { aloudNow = aloudNow.filter { Date().timeIntervalSince($0.at) < 40 } + [(s, Date())]; voice.say(s, cfg) }
+    private func echo(_ t: String) -> Bool {
+        // The end of what he said may come a while after it, as one long sentence.
+        let long = t.split(separator: " ").count > 5; guard !aloudNow.isEmpty, voice.busy || Date().timeIntervalSince(voice.ended) < (long ? 12 : 1.5) else { return false }
+        if long, Date().timeIntervalSince(hushed) < 12, Sound.within(t.replacing(regex: "(?i)\\b(?:stop|wait|quiet|enough|hold on)\\b", with: ""), aloudNow.map(\.text).joined(separator: " ")) { return true }
+        return Sound.within(t, aloudNow.map(\.text).joined(separator: " "))
+    }
     /// When the small model last did something, see Sense.
     var guessed = Date.distantPast
     /// "Stop", also as "okay, can you stop". `whole`: nothing else was said.
@@ -150,9 +189,9 @@ import SwiftUI
 
     private var waiting: Bool { ask != nil || choice != nil }
     private var hasBrain: Bool { !bare && cfg.minds.contains(where: \.on) }
-    private var aloud: Bool { cfg.speak && !headless && !live && !far }
+    private var aloud: Bool { !far && (headless ? voice.silent && ProcessInfo.processInfo.environment["RONIN_ALOUD"] != nil : cfg.speak) }
     func startTyping() { show(true); typing = true }
-    func stop() { Lend.shared.halt(true); cut(); job = nil; if hearing { cancelListening() }; set(live ? .listening : .idle); if !live { settle() } }
+    func stop() { Lend.shared.halt(true); cut(); middle = nil; job = nil; if hearing { cancelListening() }; set(live ? .listening : .idle); if !live { settle() } }
     func close() { endLive(); stop(); typing = false; draft = ""; show(false) }
 
     func handle(_ raw: String, far: Bool = false) {
@@ -160,7 +199,7 @@ import SwiftUI
         if let c = choice {   // say a name, a number or "new thread"
             if text.groups("^(no|nope|cancel|stop|never ?mind)\\b[^a-z]*$") != nil { return pick(nil as String?) }
             if let o = Ronin.match(text, c.options) { return pick(o.id) }
-            set(.asking); reply = "I don't see that one. Say its name or number."; if aloud { voice.say(reply, cfg) }; return
+            set(.asking); reply = "I don't see that one. Say its name or number."; if aloud { speak(reply) }; return
         }
         if ask != nil {   // you can answer a Yes/No card by voice too
             if text.groups("^(yes|yeah|yep|sure|ok|okay|do it|go ahead)\\b[^a-z]*$") != nil { return decide(true) }
@@ -169,14 +208,14 @@ import SwiftUI
             guard text.split(separator: " ").count > 2 else { return set(.asking) }
         }
         if Date().timeIntervalSince(guessed) < 20, text.groups("^(?:no|not|wrong|undo|i (?:said|did ?n.?t|meant?)|that.?s not|why did)\\b") != nil { Trail.add("  the small model may have guessed wrong: \(text.prefix(100))"); guessed = .distantPast }
-        let old = latest; cut(); log = []; asked = Date(); self.far = far; show(true); you = text; by = ""; set(.thinking)
+        let old = latest; cut(); if let m = middle, Date().timeIntervalSince(m.at) < 60 { brain.doubt += m.note }; middle = nil; log = []; asked = Date(); self.far = far; show(true); you = text; by = ""; set(.thinking)
         job = Task {
             await old?.value; await Lend.shared.settled()   // it leaves at once when cut off, and first writes down how far it got
             if Task.isCancelled { return }
-            reply = ""; steps = []; hits = []; unsaid = ""; aside = false; begun = turn
+            reply = ""; steps = []; hits = []; unsaid = ""; spoke = 0; aside = false; begun = turn
             // Nothing from him for a while: say what he is waiting for, so it doesn't look as if he hadn't heard.
             let dog = Task { try? await Task.sleep(for: .seconds(7)); if !Task.isCancelled, reply.trimmed.isEmpty, log.isEmpty { step("Waiting for \(brain.mind?.name ?? "an answer")", quiet: true) } }; defer { dog.cancel() }
-            await work(text); if !Task.isCancelled { job = nil; if voice.busy, mood == .working || mood == .thinking { set(.speaking) }; settle() }
+            await work(text); if !Task.isCancelled { job = nil; let left = brain.nudged(); if !left.isEmpty { return handle(left.joined(separator: " ")) }; if voice.busy, mood == .working || mood == .thinking { set(.speaking) }; settle() }
         }
         latest = job
     }
@@ -184,7 +223,7 @@ import SwiftUI
     func finished() async { while job != nil || voice.busy { try? await Task.sleep(for: .milliseconds(50)) } }
     /// Does the whole job; also used by the headless test mode.
     func work(_ text: String) async {
-        smile?.cancel(); glad = false
+        smile?.cancel(); glad = false; defer { brain.doubt = "" }
         var text = text; let (said, job) = await brain.turn(text, cfg); if Task.isCancelled { return }; if let said { Trail.add("ASKED \(text)"); Trail.add("  \(said)"); brain.beside(text, said); tell(said); return }; text = job
         if let s = Knowhow.teach(text) { tell(s); return }
         if Config.only == nil, let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); brain.beside(text, done); tell(done); return }
@@ -227,20 +266,23 @@ import SwiftUI
     /// Shows what a scheduled job found, unless you are in the middle of something. The notification is there either way.
     func report(_ title: String, _ text: String) { guard free else { return }; show(true); you = title; by = ""; steps = []; hits = []; reply = text; settle() }
 
-    private func tell(_ s: String) { if Task.isCancelled { return }; reply = s; if aloud { voice.say(s, cfg) } }
+    private func tell(_ s: String) { if Task.isCancelled { return }; reply = s; if aloud { speak(s) } }
     /// Speaks sentence by sentence, so he starts before the whole answer has arrived.
     private func stream(_ c: String) {
         if Task.isCancelled { return }
         // "I'm looking it up now" and then the answer: the first was only about the way there, so it moves up to the steps.
-        if aside, !c.trimmed.isEmpty { aside = false; let was = reply.trimmed; if was.count < 260 { steps.append(was); reply = "" } else { reply = was + "\n\n" } }
+        if aside, !c.trimmed.isEmpty { aside = false; spoke = 0; let was = reply.trimmed; if was.count < 260 { steps.append(was); reply = "" } else { reply = was + "\n\n" } }
         if !(reply.isEmpty && c.trimmed.isEmpty) { reply += c }; unsaid += c
         while let r = unsaid.range(of: "[.!?…][\"”']?\\s+|\\n+", options: .regularExpression) {
-            let s = String(unsaid[..<r.upperBound]); unsaid.removeSubrange(..<r.upperBound); if aloud, cfg.speakAll { voice.say(s, cfg) }
+            let s = String(unsaid[..<r.upperBound]); unsaid.removeSubrange(..<r.upperBound); guard aloud else { continue }
+            // The first sentence is said as soon as it is there, so nobody waits for the rest. Unless you want to hear everything, two of them are enough.
+            if cfg.speakAll { speak(s) } else if spoke < 2, s.contains(where: \.isLetter) { spoke += 1; speak(s) }
         }
     }
     /// He has said something and then went on working.
     private var aside = false
-    private func flush() { reply = reply.trimmed; if aloud { voice.say(cfg.speakAll ? unsaid : Ronin.gist(reply), cfg) }; unsaid = "" }
+    private var spoke = 0
+    private func flush() { reply = reply.trimmed; if aloud, cfg.speakAll || spoke < 2, unsaid.contains(where: \.isLetter) { speak(cfg.speakAll ? unsaid : Ronin.gist(unsaid)) }; unsaid = ""; spoke = 0 }
     /// What is worth saying out loud: the first two sentences of the last part, which is where the result stands.
     static func gist(_ s: String) -> String {
         let part = s.components(separatedBy: "\n").map(\.trimmed).last { $0.contains(where: \.isLetter) } ?? ""; var out = "", n = 0
@@ -268,7 +310,7 @@ import SwiftUI
         if !always, !planted, level == "never" || (level == "serious" && !serious) { if headless { print("  no need to ask:", title) }; return !Task.isCancelled }
         if headless, !waits { print("  asks:", title, "|", detail.replacingOccurrences(of: "\n", with: " / "), agree ? "-> yes" : "-> refused in test mode"); return agree }
         if Task.isCancelled || quietBrain != nil { return false }   // nobody is there to press Yes for a scheduled job
-        ask = Ask(title: title, detail: guest == nil || title.contains(guestName) ? detail : "\(guestName) wants this. " + detail); show(true); set(.asking); if aloud { voice.say(title, cfg) }
+        ask = Ask(title: title, detail: guest == nil || title.contains(guestName) ? detail : "\(guestName) wants this. " + detail); show(true); set(.asking); if aloud { speak(title) }
         let ok = await withCheckedContinuation { answer = $0 }
         if Task.isCancelled { return false }; set(job == nil ? .idle : .thinking); return ok
     }
@@ -280,7 +322,7 @@ import SwiftUI
             let s = picks.removeFirst(), o = Ronin.match(s, options); print("    said \(s) -> \(o?.title ?? "no match")"); return o?.id
         }
         if Task.isCancelled || quietBrain != nil { return nil }
-        filter = ""; choice = Choice(title: title, options: options, detail: detail); show(true); set(.asking); if aloud { voice.say(title, cfg) }
+        filter = ""; choice = Choice(title: title, options: options, detail: detail); show(true); set(.asking); if aloud { speak(title) }
         let id = await withCheckedContinuation { picked = $0 }
         if Task.isCancelled { return nil }; set(job == nil ? .idle : .thinking); return id
     }
@@ -309,7 +351,7 @@ import SwiftUI
     func timer(_ minutes: Double, _ label: String) -> String {
         let n = minutes < 1 ? { "\($0) second\($0 == 1 ? "" : "s")" }(Int((minutes * 60).rounded())) : minutes == 1 ? "1 minute" : "\(minutes.formatted(.number.precision(.fractionLength(0...1)))) minutes"
         step("Timer: \(n)")
-        Task { try? await Task.sleep(for: .seconds(minutes * 60)); show(true); if !headless { NSSound(named: "Glass")?.play() }; let s = label.isEmpty ? "Your \(n) are up." : "Time's up: \(label)."; if job == nil { you = "Timer"; steps = []; hits = []; tell(s) } else if aloud { voice.say(s, cfg) }; if headless { print("  timer:", s) } }
+        Task { try? await Task.sleep(for: .seconds(minutes * 60)); show(true); if !headless { NSSound(named: "Glass")?.play() }; let s = label.isEmpty ? "Your \(n) are up." : "Time's up: \(label)."; if job == nil { you = "Timer"; steps = []; hits = []; tell(s) } else if aloud { speak(s) }; if headless { print("  timer:", s) } }
         return "Timer set for \(n)."
     }
     func pick(_ h: Hit) {
@@ -364,7 +406,8 @@ import SwiftUI
         // "Go to my browser", "go to YouTube", "open a new tab and go to Wikipedia". Words that are also parts of a page or of the settings stay with the brain, which knows what is open.
         if let g = t.groups("^(?:open|make|get)(?: me)?(?: an?| one)? new tab,?(?: and)?(?: then)? (?:go to|goto|open) (.+)$"), let u = Mac.site(g[1]) { step("Opening \(u.host() ?? "")"); return await Tabs.show(u) }
         // "My RDR browser": a name that was heard wrong. When no app is called that, it is the one browser that is yours.
-        if let g = t.groups("^(?:open|launch|start|go(?: back)? to|switch to|bring up|take me to) ((?:the |my )?((?:[a-z.]+ ){1,2})browser)$"), Mac.app(g[1]) == nil, Mac.app(g[2]) == nil, g[2].groups("\\b(?:tor|private|new|other|another|different|second|phone|file|test)\\b") == nil, let id = Mac.browser(mine: true), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { let n = u.deletingPathExtension().lastPathComponent; step("Opening \(n)"); return await Mac.openApp(n) }
+        if let g = t.groups("^(?:open|launch|start|go(?: back)? to|switch to|bring up|take me to) ((?:the |my )?((?:[a-z.]+ ){1,2})browser)$"), let a = [g[1], g[2].trimmed].lazy.compactMap({ Mac.app($0) }).first(where: { Mac.surfs($0.url) }) { step("Opening \(a.name)"); return await Mac.openApp(a.name) }
+        if let g = t.groups("^(?:open|launch|start|go(?: back)? to|switch to|bring up|take me to) ((?:the |my )?((?:[a-z.]+ ){1,2})browser)$"), g[2].groups("\\b(?:tor|private|new|other|another|different|second|phone|file|test)\\b") == nil, let id = Mac.browser(mine: true), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { let n = u.deletingPathExtension().lastPathComponent; step("Opening \(n)"); return await Mac.openApp(n) }
         if let g = t.groups("^(?:go|switch|jump|take me|get me|bring me)(?: back)?(?: over)? to (.+)$"), g[1].groups("^(?:the |my )?(?:settings?|system settings|calendar|mail|messages|notes|photos|music|contacts|maps|reminders|home|news|files|store|x)$") == nil {
             if browser(g[1]), let id = Mac.browser(mine: true), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { let n = u.deletingPathExtension().lastPathComponent; step("Opening \(n)"); return await Mac.openApp(n) }
             let n = g[1].replacing(regex: "^(?:the|my) | app$", with: ""); if Mac.exact(n), let a = Mac.app(n) { step("Opening \(a.name)"); return await Mac.openApp(a.name) }

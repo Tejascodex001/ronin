@@ -79,6 +79,9 @@ final class Voice: @unchecked Sendable {
             play(a.samples, a.rate, mine)
         }
     }
+    /// When he last stopped talking.
+    var ended: Date { lock.withLock { over } }
+    private var over = Date.distantPast
     var busy: Bool { lock.withLock { waiting > 0 } }
 
     /// The next sentence may come from another voice with another sample rate, while the player keeps the one it started with.
@@ -107,7 +110,7 @@ final class Voice: @unchecked Sendable {
     }
 
     private func finished(_ mine: Int) {
-        let last = lock.withLock { () -> Bool in guard mine == turn, waiting > 0 else { return false }; waiting -= 1; return waiting == 0 }
+        let last = lock.withLock { () -> Bool in guard mine == turn, waiting > 0 else { return false }; waiting -= 1; over = Date(); return waiting == 0 }
         if last { onLevel?(0); onDone?(); rest() }
     }
     private func rest() {
@@ -118,7 +121,7 @@ final class Voice: @unchecked Sendable {
     var hostMB: Int { q.sync { host.map { memoryMB($0.pid) } ?? 0 } }
     func dropNow() { q.sync { unload() } }
     private func closeAudio() { player?.removeTap(onBus: 0); player?.stop(); engine?.stop(); engine = nil; player = nil }
-    func stop() { lock.withLock { turn += 1; waiting = 0; fetch?.cancel() }; q.async { [self] in closeAudio(); onLevel?(0) }; rest() }
+    func stop() { lock.withLock { turn += 1; if waiting > 0 { over = Date() }; waiting = 0; fetch?.cancel() }; q.async { [self] in closeAudio(); onLevel?(0) }; rest() }
 
     /// Writes one line to a sound file (used by `--say`).
     func render(_ text: String, _ cfg: Config, to url: URL) -> Double? {

@@ -3,17 +3,28 @@ import CoreMedia
 import Speech
 
 /// Hearing: Apple's on-device recogniser. Sound never leaves the Mac.
-/// The main one is the best at plain sentences, also in a noisy room, but it can't be told which names to expect. The dictation one can,
-/// so when you have words of your own it listens along, and only those names are taken from it.
+/// The main one is the best at plain sentences, also in a noisy room, but it can't be told which names to expect. The dictation one can:
+/// it listens along and knows your apps, your own words and what the window in front shows. Names are taken from it, see Sound.
 final class Ear: @unchecked Sendable {
     enum Problem: Error { case noMic, noSpeech }
-    private var engine: AVAudioEngine?, feed: AsyncStream<AnalyzerInput>.Continuation?, analyzer: SpeechAnalyzer?, words: Task<String, Error>?, clock: Task<Void, Never>?, side: Task<Void, Never>?, names = Names(), tape: Tape?
+    private var engine: AVAudioEngine?, feed: AsyncStream<AnalyzerInput>.Continuation?, analyzer: SpeechAnalyzer?, words: Task<String, Error>?, clock: Task<Void, Never>?, side: Task<Void, Never>?, also = Names(), tape: Tape?, held: Talk?
     var onLevel: (@Sendable (Float) -> Void)?
+    private let lock = NSLock(); private var there: [String] = [], apps: [String] = [], other = "", ms = [Int]()
+    /// The names in the window you are talking about. They may change while you talk.
+    func expect(_ l: [String]) {
+        guard lock.withLock({ if l == there { return false }; there = l; return true }), let a = analyzer else { return }
+        let c = AnalysisContext(); c.contextualStrings[.general] = expected; Task { try? await a.setContext(c) }
+    }
+    private var expected: [String] { lock.withLock { there.prefix(150) + apps } }
+    /// What the second recogniser made of the last sentence, for the brain, and the names it could have meant.
+    var names: [String] { lock.withLock { there } }
+    var second: String { lock.withLock { other } }
+    private func mend(_ t: String, _ n: String) -> String { let (w, a) = lock.withLock { other = n; return (there, apps) }; return Sound.mend(t, n, there: w, apps: a) }
 
     /// Starts listening. `hints` are names he should recognise, such as your apps.
     func start(hints: [String], partial: @escaping @Sendable (String) -> Void) async throws {
         guard await within(60, { await AVCaptureDevice.requestAccess(for: .audio) }) == true else { throw Problem.noMic }
-        let talk = Talk()
+        let talk = Talk(); held = talk
         let (fmt, push) = try await open(hints: hints) { s, final, at in partial(talk.add(s, final: final, at)) }
         try mic(fmt, push, talk)
     }
@@ -51,10 +62,13 @@ final class Ear: @unchecked Sendable {
                 if final { done += hurt && n < m || n * 2 < m ? soft : s; soft = "" } else { soft = s }; changed = Date(); return Words.tidy(done + soft)
             }
         }
-        /// About a second of silence ends a sentence, and longer when it sounds as if more is coming ("open my mail and…"). In a loud room, words that stop coming do.
+        /// Most of a second of silence ends a sentence, and longer when it sounds as if more is coming ("open my mail and…"). In a loud room, words that stop coming do.
         var over: Bool { lock.withLock {
             let t = Words.tidy(done + soft); if t.isEmpty { return false }; let still = Date().timeIntervalSince(changed), more = Words.unfinished(t)
-            return Date().timeIntervalSince(loud) > (more ? 2 : 1) && still > (more ? 1.2 : 0.4) || still > (more ? 3.2 : 2)
+            // "Scroll down" is complete as it stands. What was cut too early is put together again, see Ronin.sentence.
+            if Words.whole(t) { return Date().timeIntervalSince(loud) > 0.4 && still > 0.25 || still > 1.2 }
+            // Half a second is a short breath for some. That does no harm: he only starts to think, touches nothing while you talk on, and takes both parts as one.
+            return Date().timeIntervalSince(loud) > (more ? 1.8 : t.split(separator: " ").count > 3 ? 0.5 : 0.7) && still > (more ? 1.2 : 0.3) || still > (more ? 3 : 1.6)
         } }
         var still: Double { lock.withLock { Date().timeIntervalSince(changed) } }
         func take() -> String { lock.withLock { defer { done = ""; soft = ""; given = heard; began = -1 }; return Words.tidy(done + soft) } }
@@ -72,8 +86,8 @@ final class Ear: @unchecked Sendable {
         clock = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(80)); if Task.isCancelled { return }
-                if talk.over { try? await self?.analyzer?.finalize(through: nil); try? await Task.sleep(for: .milliseconds(60)); if Task.isCancelled { return }; let at = talk.place, t = talk.take(), n = self?.names.take() ?? ""; if t.isEmpty { continue }
-                    if let tape, let at, let v = Print.same(tape.voiced(at)), !v.yes { other(t, v.how); continue }; sentence(Words.borrow(n, into: t, hints)) }
+                if talk.over { try? await self?.analyzer?.finalize(through: nil); try? await Task.sleep(for: .milliseconds(60)); if Task.isCancelled { return }; let at = talk.place, t = talk.take(), n = self?.also.take() ?? ""; if t.isEmpty { continue }
+                    if let tape, let at, let v = Print.same(tape.voiced(at)), !v.yes { other(t, v.how); continue }; if let self { sentence(self.mend(t, n)) } }
                 if talk.still > 180 { return quiet() }
             }
         }
@@ -96,26 +110,36 @@ final class Ear: @unchecked Sendable {
         feed?.finish(); feed = nil
         try? await analyzer?.finalizeAndFinishThroughEndOfInput(); analyzer = nil; tape = nil
         defer { words = nil; side = nil }
-        let t = ((try? await words?.value) ?? "").trimmed; await side?.value; return Words.borrow(names.take(), into: t, Words.hints)
+        let t = ((try? await words?.value) ?? "").trimmed; await side?.value; let n = also.take(), along = held?.take() ?? ""; held = nil
+        return mend(Ear.best(t, along, n), n)
+    }
+    /// The final version is now and then empty or only dots, though the words stood there while you spoke. Then those count, and at last what the second recogniser heard: "I didn't catch that" is only for silence.
+    static func best(_ final: String, _ along: String, _ second: String) -> String {
+        func n(_ s: String) -> Int { s.filter(\.isLetter).count }
+        if n(final) > 0, n(final) * 2 >= n(along) { return final }; return n(along) > 0 ? along : n(second) > 0 ? second : final
     }
 
     /// The same path as the microphone, fed from a sound file (used by `--hear`).
-    func hear(file: URL, hints: [String]) async throws -> String {
+    func hear(file: URL, hints: [String]) async throws -> String { let b = try await both(file: file, hints: hints); return mend(Ear.best(b.0, "", b.1), b.1) }
+    /// What each of the two recognisers heard.
+    func both(file: URL, hints: [String]) async throws -> (String, String) {
         let f = try AVAudioFile(forReading: file), (fmt, push) = try await open(hints: hints) { _, _, _ in }
         guard let conv = AVAudioConverter(from: f.processingFormat, to: fmt) else { throw Problem.noSpeech }
         while f.framePosition < f.length {
             let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 2048)!; try f.read(into: b); if b.frameLength == 0 { break }
             if let o = Ear.convert(b, conv, fmt) { push.yield(AnalyzerInput(buffer: o)) }
         }
-        return await stop()
+        feed?.finish(); feed = nil; try? await analyzer?.finalizeAndFinishThroughEndOfInput(); analyzer = nil; let t = ((try? await words?.value) ?? "").trimmed; await side?.value; words = nil; side = nil
+        return (t, also.take())
     }
 
     /// `news` gets the new words and whether they are final.
     private func open(hints: [String], news: @escaping @Sendable (String, Bool, CMTimeRange) -> Void) async throws -> (AVAudioFormat, AsyncStream<AnalyzerInput>.Continuation) {
         let t = SpeechTranscriber(locale: Locale(identifier: "en-IN"), preset: .progressiveTranscription)
         if let r = try await AssetInventory.assetInstallationRequest(supporting: [t]) { try await r.downloadAndInstall() }
-        names = Names(); let also = names; var parts: [any SpeechModule] = [t]; side = nil
-        if !Words.hints.isEmpty {
+        also = Names(); let also = also; var parts: [any SpeechModule] = [t]; side = nil
+        lock.withLock { apps = Sound.names(hints) }
+        do {
             let d = DictationTranscriber(locale: Locale(identifier: "en-IN"), contentHints: [], transcriptionOptions: [], reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [])
             // Not on this Mac yet: it is fetched for the next time, and nobody waits for it now.
             if await AssetInventory.status(forModules: [d]) == .installed {
@@ -123,7 +147,7 @@ final class Ear: @unchecked Sendable {
             } else { Task.detached { try? await AssetInventory.assetInstallationRequest(supporting: [d])?.downloadAndInstall() } }
         }
         guard let fmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: parts) else { throw Problem.noSpeech }
-        let a = SpeechAnalyzer(modules: parts), ctx = AnalysisContext(); ctx.contextualStrings[.general] = hints; try await a.setContext(ctx)
+        let a = SpeechAnalyzer(modules: parts), ctx = AnalysisContext(); ctx.contextualStrings[.general] = expected; try await a.setContext(ctx)
         words = Task {
             var done = ""
             for try await r in t.results { let s = String(r.text.characters); if r.isFinal { done += s }; news(s, r.isFinal, r.range) }

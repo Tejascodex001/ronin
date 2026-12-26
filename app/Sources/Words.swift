@@ -9,6 +9,7 @@ enum Words {
     private static let most = 300
     /// Words that steer him. Turning one of these into something else could make "stop" stop working, so they are never replaced.
     private static let kept: Set<String> = ["yes", "yeah", "yep", "no", "nope", "ok", "okay", "stop", "wait", "cancel", "sure", "don't", "do it", "go ahead", "hold on", "never mind", "delete", "send", "ronin"]
+    static func steers(_ w: String) -> Bool { kept.contains(w) }
 
     // Read again only when the file has changed.
     private static let lock = NSLock(); nonisolated(unsafe) private static var known: [Word] = [], read: Date?
@@ -54,6 +55,8 @@ enum Words {
     static func tidy(_ s: String) -> String { s.trimmed.replacing(regex: "^[\\s.,;:!?…-]+(?=\\S)", with: "").trimmed.replacing(regex: "^[.,;:!?…-]+$", with: "") }
     /// Whether a sentence sounds as if more is coming.
     static func unfinished(_ s: String) -> Bool { s.groups("\\b(?:claude|clause|claud|clot|clod|cloud) (?:to|for)$") == nil && s.groups("[a-z]$|,$") != nil && s.groups("(?:\\b(?:and|or|but|so|to|the|a|an|my|your|in|on|of|for|with|from|like|that|if|because|then|is|are|was|i|you|it|can|could|please|want|also|um|uh)|,)$") != nil }
+    /// A short command that is complete as it stands, so there is no need to wait for more.
+    static func whole(_ s: String) -> Bool { s.groups("^(?:(?:hey|ok|okay|ronin|please|now|just)[, ]+)*(?:scroll (?:up|down)(?: a (?:bit|little)| more)?|(?:a (?:bit|little) )?more|(?:open (?:a )?)?new tab|(?:next|previous) tab|go (?:back|forward)|reload|refresh|zoom (?:in|out)|stop|cancel|never ?mind|yes|no|yeah|nope|pause|resume|mute|unmute|play it|pause it|louder|quieter|go ahead|do it|hello|thanks?|thank you|(?:turn )?(?:the )?volume (?:up|down))[.!?]*$") != nil }
     /// Puts misheard words right in something that was said. Whole words only, everything in one pass, so a fix is never fixed again.
     static func fix(_ s: String, _ words: [Word] = all, common: (String) -> Bool = english) -> String {
         guard !words.isEmpty, !s.isEmpty else { return s }

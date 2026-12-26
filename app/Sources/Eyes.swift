@@ -11,8 +11,14 @@ import Foundation
     nonisolated private static let parts: [(name: String, file: String, sha: String, size: Int64)] = [
         ("model.gguf", "Holo-3.1-4B.Q4_K_M.gguf", "cfdd26e8e9ee34de0c052ea68fb5c61dd8f34986fa3e1b631e2bab6ab1b44ac9", 3_066_386_464),
         ("eyes.gguf", "Holo-3.1-4B.mmproj-Q8_0.gguf", "5118fd0455a94250a52ef741d5c3c836a6187e0ca18f851caf4abd746769aeac", 366_895_424)]
-    nonisolated private static func file(_ n: String) -> URL { folder.appending(path: n) }
-    nonisolated private static func there() -> Bool { parts.allSatisfy { p in ((try? FileManager.default.attributesOfItem(atPath: file(p.name).path))?[.size] as? NSNumber)?.int64Value == p.size } }
+    #if RONIN_TEST
+    /// Tests try other models here.
+    nonisolated private static let other = ProcessInfo.processInfo.environment["RONIN_EYES"].map { URL(filePath: $0) }
+    #else
+    nonisolated private static let other: URL? = nil
+    #endif
+    nonisolated private static func file(_ n: String) -> URL { (other ?? folder).appending(path: n) }
+    nonisolated private static func there() -> Bool { other != nil || parts.allSatisfy { p in ((try? FileManager.default.attributesOfItem(atPath: file(p.name).path))?[.size] as? NSNumber)?.int64Value == p.size } }
     @Published private(set) var here = Eyes.there()
     @Published private(set) var part: Double?
     @Published private(set) var trouble = ""
@@ -61,6 +67,18 @@ import Foundation
         guard let t = await send("/completion", q, wait: 30)?["content"] as? String, let o = try? JSONSerialization.jsonObject(with: Data(t.utf8)) as? [String: Any], let x = (o["x"] as? NSNumber)?.doubleValue, let y = (o["y"] as? NSNumber)?.doubleValue else { Trail.add("  the eyes gave no answer"); return nil }
         Trail.add("  the eyes: \"\(ask)\" is at \(Int(x)), \(Int(y)) of 1000, in \(Int(Date().timeIntervalSince(began) * 1000)) ms"); return CGPoint(x: min(0.999, x / 1000), y: min(0.999, y / 1000))
     }
+
+    /// One answer in a fixed form, for the private brain. The rules come first and never change, so they are read only once.
+    func think(_ rules: String, _ ask: String, _ pic: Data?, _ grammar: String) async -> [String: Any]? {
+        guard ready, await up() else { return nil }; reading = nil
+        let text = "<|im_start|>system\n\(rules)<|im_end|>\n<|im_start|>user\n\(pic == nil ? "" : mark)\(ask)<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+        let q: [String: Any] = ["prompt": pic.map { ["prompt_string": text, "multimodal_data": [$0.base64EncodedString()]] as [String: Any] } ?? text, "n_predict": 400, "temperature": 0, "cache_prompt": true, "grammar": grammar]
+        guard let r = await send("/completion", q, wait: 60), let t = r["content"] as? String else { return nil }
+        if let m = r["timings"] as? [String: Any] { if ProcessInfo.processInfo.environment["RONIN_EYES"] != nil { print("  read \((m["prompt_n"] as? NSNumber)?.intValue ?? 0) in \((m["prompt_ms"] as? NSNumber)?.intValue ?? 0) ms, wrote \((m["predicted_n"] as? NSNumber)?.intValue ?? 0) in \((m["predicted_ms"] as? NSNumber)?.intValue ?? 0) ms") }; Trail.add("  this Mac read \((m["prompt_n"] as? NSNumber)?.intValue ?? 0) in \((m["prompt_ms"] as? NSNumber)?.intValue ?? 0) ms, wrote \((m["predicted_n"] as? NSNumber)?.intValue ?? 0) in \((m["predicted_ms"] as? NSNumber)?.intValue ?? 0) ms") }
+        return (try? JSONSerialization.jsonObject(with: Data(t.utf8))) as? [String: Any]
+    }
+    /// Loads it ahead of time, while the user still talks.
+    func wake(_ rules: String) { guard ready, p?.isRunning != true || mark.isEmpty else { return }; Task { if await up() { _ = await send("/completion", ["prompt": "<|im_start|>system\n\(rules)<|im_end|>\n<|im_start|>user\n", "n_predict": 0, "cache_prompt": true], wait: 30) } } }
 
     // MARK: getting it
     private var load: Task<Void, Never>?

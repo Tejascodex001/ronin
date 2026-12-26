@@ -28,6 +28,14 @@ import Foundation
         p = nil
     }
 
+    /// Nothing was said in this session yet.
+    private var blank = false
+    /// Starts the session while the user is still talking. No question is asked, so it costs nothing; it saves most of a second.
+    func wake(account: T3.Account, model: String, effort: String, system: String) {
+        let k = account.id + "|" + model + "|" + effort + "|" + Connect.mark; guard turn == nil, !winding else { return }
+        if k != key || pid == nil { quit(); guard (try? start(account, model, effort, system)) != nil else { return }; key = k; blank = true; send(["type": "control_request", "request_id": "start", "request": ["subtype": "initialize"]]) }
+        rest()
+    }
     /// Answers one message. `earlier` is the talk so far, used only when a new session has to start.
     /// Cancelling the task cuts the answer off but keeps the session, so Claude still knows what was said and done.
     func ask(_ text: String, earlier: String, account: T3.Account, model: String, effort: String = "low", system: String, brain: Brain, chunk: @escaping (String) -> Void) async throws {
@@ -35,9 +43,9 @@ import Foundation
         // The answer before this one was cut off: Claude needs a moment to put it down.
         let since = Date(), k = account.id + "|" + model + "|" + effort + "|" + Connect.mark; while winding, k == key, pid != nil, Date().timeIntervalSince(since) < 4 { try await Task.sleep(for: .milliseconds(15)) }
         try Task.checkCancellation()
-        let fresh = k != key || pid == nil || winding; if fresh { quit(); try start(account, model, effort, system); key = k }
+        let early = blank && k == key && pid != nil && !winding, fresh = !early && (k != key || pid == nil || winding); blank = false; if fresh { quit(); try start(account, model, effort, system); key = k }
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
-        let t = Turn(brain, "[Now: \(f.string(from: Date()))]\n" + (fresh && !earlier.isEmpty ? "[Earlier in this conversation]\n\(earlier)\n[New message]\n" : "") + text)
+        let t = Turn(brain, "[Now: \(f.string(from: Date()))]\n" + ((fresh || early) && !earlier.isEmpty ? "[Earlier in this conversation]\n\(earlier)\n[New message]\n" : "") + text)
         turn = t; heard = Date()
         if fresh { send(["type": "control_request", "request_id": "start", "request": ["subtype": "initialize"]]) } else if ready { speak(t) }
         let guardDog = Task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled, turn === t, t.running == 0, Date().timeIntervalSince(heard) > 90 { t.out.finish(throwing: Trouble(text: "\(account.name) went quiet, so I stopped waiting.")); return } } }

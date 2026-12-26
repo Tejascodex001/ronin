@@ -72,6 +72,7 @@ struct BrainPage: View {
             offer("ChatGPT", Codex.exe != nil ? "Your own ChatGPT login, through OpenAI's Codex program." : "Needs OpenAI's Codex program, signed in once.", Codex.exe != nil) { var x = Mind(); x.kind = .codex; x.name = "ChatGPT"; x.account = Codex.accounts()[0].id; x.ask = "serious"; return x }
         } header: { Text("A login you already have") } footer: { foot("Ronin never sees your password or login. Gemini and Antigravity logins can't be his brain: Google doesn't let other apps think with them. Use a free Gemini key instead, below. For coding jobs Antigravity works, through T3 Code.") }
         Section {
+            offer("This Mac, private", Eyes.shared.ready ? "Nothing leaves this Mac. A small model reads the window, answers questions about it and does short jobs in it. It never sends, deletes or pays: that click stays yours. It often fails at jobs with many steps; for those take a bigger brain." : "Needs the sharp eyes, a download of 3.4 GB in Settings. Then nothing leaves this Mac.", Eyes.shared.ready) { var x = Private.mind(); x.id = UUID().uuidString; return x }
             offer("Ollama, LM Studio or another server", "Private when it runs on a computer of yours.", true) { var x = Mind(); x.name = "My server"; x.url = "http://localhost:11434/v1"; return x }
         } header: { Text("Your own model") }
         Section { ForEach(Service.all) { s in offer(s.name, s.about.isEmpty ? "You pay \(s.maker) for what you use." : s.about, true) { s.mind() } }
@@ -93,16 +94,16 @@ struct BrainPage: View {
         }
         Section {
             TextField("Name", text: $m.name)
-            if m.isLogin { if accounts.count > 1 { Picker("Account", selection: $m.account) { ForEach(accounts) { Text($0.name).tag($0.id) }; if !accounts.contains(where: { $0.id == m.account }) { Text("Missing").tag(m.account) } } } }
+            if m.kind == .here { Text("Runs on this Mac. No address, no key.").foregroundStyle(.secondary) } else if m.isLogin { if accounts.count > 1 { Picker("Account", selection: $m.account) { ForEach(accounts) { Text($0.name).tag($0.id) }; if !accounts.contains(where: { $0.id == m.account }) { Text("Missing").tag(m.account) } } } }
             else {
                 if service == nil || known { TextField("Address", text: $m.url, prompt: Text("http://localhost:11434/v1")).autocorrectionDisabled() }
                 SecureField(m.locked ? "New key" : m.mine ? "Key, if it needs one" : "Key", text: $key, prompt: Text(m.locked ? "Kept in your Keychain" : "Paste it here"))
                 if let s = service, !m.locked { LabeledContent("No key yet?") { Link("Get one from \(s.maker)", destination: URL(string: s.keys)!) } }
                 if !Address.mayCarryKey(m.url), !m.url.isEmpty, !key.isEmpty || m.locked { Text(Address.refused).font(.callout).foregroundStyle(.red) }
             }
-            HStack { TextField("Model", text: $m.model, prompt: Text(m.kind == .codex ? "The usual one" : "Pick one, or type its name")).autocorrectionDisabled()
+            if m.kind != .here { HStack { TextField("Model", text: $m.model, prompt: Text(m.kind == .codex ? "The usual one" : "Pick one, or type its name")).autocorrectionDisabled()
                 Menu("Pick") { ForEach(fitting, id: \.id) { x in Button(x.name == x.id ? x.id : "\(x.name)  (\(x.id))") { m.model = x.id } } }.fixedSize().disabled(models.isEmpty)
-                Button("Get the list") { Task { await fetch() } }.disabled(busy) }
+                Button("Get the list") { Task { await fetch() } }.disabled(busy) } }
         } header: { Text(known ? "Change this brain" : "New brain") } footer: { foot(privacy) }
         Section {
             Picker("Ask me before he acts", selection: $m.ask) { Text("Never").tag("never"); Text("Only for serious things").tag("serious"); Text("Always").tag("always") }
@@ -125,7 +126,7 @@ struct BrainPage: View {
     private func foot(_ t: String) -> some View { Text(t).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
 
     // MARK: doing it
-    private func open(_ x: Mind) { m = x; key = ""; models = []; word = nil; more = false; step = .edit; if x.isLogin || x.locked || x.mine { Task { await fetch(quiet: true) } } }
+    private func open(_ x: Mind) { m = x; key = ""; models = []; word = nil; more = false; step = .edit; if x.kind != .here, x.isLogin || x.locked || x.mine { Task { await fetch(quiet: true) } } }
     private func move(_ i: Int, _ d: Int) { guard r.cfg.minds.indices.contains(i + d) else { return }; r.cfg.minds.swapAt(i, i + d) }
     private func remove(_ x: Mind) { if x.locked { Keys.forget(x) }; r.cfg.minds.removeAll { $0.id == x.id }; lights[x.id] = nil }
     private func add(_ f: Near.Found, _ model: String) {
@@ -135,6 +136,7 @@ struct BrainPage: View {
     /// A quick look whether it is there. Asks nothing of the model, so it costs nothing.
     private func knock(_ x: Mind) async {
         guard lights[x.id] == nil else { return }
+        if x.kind == .here { lights[x.id] = .init(ok: Private.ready, text: Private.ready ? "Ready on this Mac" : "The sharp eyes aren't downloaded yet"); return }
         if x.isLogin { lights[x.id] = x.kind == .claude ? (Claude.here ? .init(ok: true, text: "Claude Code is installed") : .init(ok: false, text: "Claude Code isn't installed")) : Codex.exe != nil ? .init(ok: true, text: "Codex is installed") : .init(ok: false, text: "Codex isn't installed"); return }
         do { _ = try await Wire.models(x); lights[x.id] = .init(ok: true, text: "Connected") } catch let e as Wire.Trouble { if case .status(let c, _, _) = e, [404, 405, 501].contains(c) { lights[x.id] = .init(ok: true, text: "Connected") } else { lights[x.id] = .init(ok: false, text: e.localizedDescription) } } catch { if !Task.isCancelled { lights[x.id] = .init(ok: false, text: "Can't be reached") } }
     }
@@ -144,6 +146,7 @@ struct BrainPage: View {
     }
     /// A login is asked whether it is signed in; a server has to use a real tool once.
     static func check(_ x: Mind, key: String?) async -> Wire.Checkup {
+        if x.kind == .here { var c = Wire.Checkup(); c.ok = Private.ready; c.text = c.ok ? "It is ready on this Mac." : "Download the sharp eyes first, in Settings."; return c }
         guard x.isLogin else { return await Wire.check(x, key: key) }
         let l = x.kind == .codex ? Codex.accounts() : T3.accounts(); guard let a = l.first(where: { $0.id == x.account }) ?? (x.account.isEmpty ? l.first : nil) else { return .init(text: "This account isn't set up any more. Pick another one.") }
         let s = x.kind == .codex ? await Codex.look(a) : await Claude.look(a); var c = Wire.Checkup(); c.models = s.models
@@ -157,7 +160,7 @@ struct BrainPage: View {
         catch { if !quiet { word = .init(ok: false, text: (error as? Wire.Trouble)?.localizedDescription ?? "Can't be reached. Is the address right, and is the server running?") } }
     }
     private func tidied(quiet: Bool = false) -> Bool {
-        if m.isLogin { return true }; guard let u = Address.tidy(m.url) else { if !quiet { word = .init(ok: false, text: "That address is not valid. It looks like this: http://localhost:11434/v1") }; return false }; if u != m.url { m.url = u }
+        if m.isLogin || m.kind == .here { return true }; guard let u = Address.tidy(m.url) else { if !quiet { word = .init(ok: false, text: "That address is not valid. It looks like this: http://localhost:11434/v1") }; return false }; if u != m.url { m.url = u }
         // The old key belongs to the old address, so it is not sent to the new one.
         if let old = r.cfg.minds.first(where: { $0.id == m.id }), old.locked, old.host != m.host { m.locked = false }; return true
     }
@@ -167,10 +170,10 @@ struct BrainPage: View {
     }
     private func save() async {
         guard tidied() else { return }; if m.name.trimmed.isEmpty { m.name = service?.name ?? "My brain" }
-        if m.model.trimmed.isEmpty, m.kind != .codex { word = .init(ok: nil, text: "Pick a model first."); return }
+        if m.model.trimmed.isEmpty, m.kind != .codex, m.kind != .here { word = .init(ok: nil, text: "Pick a model first."); return }
         // Tried out once before it is saved, unless you already saw what is wrong and want it anyway.
         if word?.ok != true, word?.ok != false { guard await tryOut() else { return } }
-        if !m.isLogin, Quirks.of(m).tools == false { word = .init(ok: false, text: Wire.Trouble.noTools(m).localizedDescription); return }
+        if !m.isLogin, m.kind != .here, Quirks.of(m).tools == false { word = .init(ok: false, text: Wire.Trouble.noTools(m).localizedDescription); return }
         if !key.trimmed.isEmpty { guard Address.mayCarryKey(m.url) else { word = .init(ok: false, text: Address.refused); return }; if let t = Keys.save(key, m) { word = .init(ok: false, text: t); return }; m.locked = true }
         key = ""; let i = r.cfg.minds.firstIndex { $0.id == m.id }; if let i { let old = r.cfg.minds[i]; if old.locked, old.host != m.host { Keys.forget(old) }; r.cfg.minds[i] = m } else { r.cfg.minds.append(m) }
         r.brain.knockAgain(); lights[m.id] = word.map { .init(ok: $0.ok, text: $0.text) }; step = .list

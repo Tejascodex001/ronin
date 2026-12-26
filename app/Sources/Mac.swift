@@ -185,6 +185,8 @@ enum Mac {
     }
     /// The browser in use: the front one, else the default one, else any that is running.
     /// `mine`: the user's own default browser, running or not. Some other apps take web links too, so a browser is one that says it browses the web.
+    /// Whether it is a browser. "Audio" also fits Audio MIDI Setup, but nobody means that by "my audio browser".
+    static func surfs(_ u: URL) -> Bool { (Bundle(url: u)?.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String])?.contains("NSUserActivityTypeBrowsingWeb") == true }
     static func browser(mine: Bool = false) -> String? {
         let probe = URL(string: "https://example.com")!
         let browsers = Set(NSWorkspace.shared.urlsForApplications(toOpen: probe).compactMap { u in Bundle(url: u).flatMap { b in (b.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String])?.contains("NSUserActivityTypeBrowsingWeb") == true ? b.bundleIdentifier : nil } })

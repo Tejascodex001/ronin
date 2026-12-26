@@ -29,7 +29,7 @@ import SwiftUI
         Hand.busy = { [weak ronin] in ronin?.busy == true || Lend.shared.busy }
         Marks.busy = { [weak ronin] in ronin?.busy == true || ronin?.voice.busy == true }
         #if RONIN_TEST
-        if args.contains(where: { ["--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--tool", "--guard", "--compose", "--heard", "--plain", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--pretend", "--connections", "--rights", "--day-test", "--letter"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--hears", "--mends", "--tool", "--guard", "--compose", "--heard", "--plain", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--pretend", "--connections", "--rights", "--day-test", "--letter"].contains($0) }) { Task { await headless() }; return }
         #endif
         #if RONIN_TEST
         let shown = args.contains("--demo") || args.contains("--film")
@@ -144,7 +144,7 @@ import SwiftUI
     // They can say yes to everything, so they are only in test builds (TEST=1 or FAST=1). In the real app, whatever starts him can't make him do things.
     #if RONIN_TEST
     func headless() async {
-        setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; Trail.off = true; await brains()
+        setvbuf(stdout, nil, _IOLBF, 0); ronin.headless = true; ronin.voice.silent = args.contains("--quiet"); Trail.off = true; await brains()
         Schedules.place = FileManager.default.temporaryDirectory.appending(path: "ronin-schedules-\(getpid()).json")
         if args.contains("--draw"), args.contains("--lent") { ronin.cfg.lend = true }
         // Draws a page of the settings into a picture, without a window on the screen.
@@ -165,6 +165,18 @@ import SwiftUI
         if let o = value("--pointer") { await Hand.shared.test(o) }
         if let t = value("--say"), let o = value("--out") { let v = ronin.voice, c = ronin.cfg, took = await Task.detached(operation: { v.render(t, c, to: URL(filePath: o)) }).value; print("made in", took ?? -1, ronin.voice.trouble) }
         if let f = value("--hear") { do { let h = try await ronin.ear.hear(file: URL(filePath: f), hints: ["Ronin"] + Words.hints + Mac.apps().map(\.name)); print("heard:", h); if Words.fix(h) != h { print("fixed:", Words.fix(h)) } } catch { print("hearing failed:", error) } }
+        // "--hears FILE": many sound files at once, each line "file<TAB>names on the window<TAB>what was said". Shows what each recogniser made of it.
+        if let f = value("--hears"), let l = try? String(contentsOfFile: f, encoding: .utf8) {
+            let apps = Mac.apps().map(\.name)
+            for x in l.split(separator: "\n") { let c = x.components(separatedBy: "\t"); guard c.count == 3 else { continue }; let names = c[1].split(separator: "|").map(String.init), t = Date()
+                ronin.ear.expect(Sound.names(names)); let h = (try? await ronin.ear.both(file: URL(filePath: c[0]), hints: ["Ronin"] + Words.hints + apps)) ?? ("", ""); print("HEARS\t\(c[2])\t\(h.0)\t\(h.1)\t\(Int(Date().timeIntervalSince(t) * 1000))\t\(c[1])\t\(c[0].split(separator: "/").last ?? "")") }
+        }
+        // "--mends FILE": the same lines as --hears prints them, put right with the names on the window.
+        if let f = value("--mends"), let l = try? String(contentsOfFile: f, encoding: .utf8) {
+            let apps = Sound.names(Mac.apps().map(\.name))
+            for x in l.split(separator: "\n") { let c = x.components(separatedBy: "\t"); guard c.count == 7 else { continue }; let names = Sound.names(c[5].split(separator: "|").map(String.init)), t = Date()
+                let m = Sound.mend(c[2], c[3], there: names, apps: apps), ms = Date().timeIntervalSince(t) * 1000; print("MENDS\t\(c[1])\t\(c[2])\t\(c[3])\t\(m)\t\(Sound.command(Words.tidy(m).lowercased().replacing(regex: "[.!?]+$", with: "")) { Screen.known($0) } ?? "")\t\(Sound.maybe(m, names).joined(separator: ", "))\t\(Int(ms))\t\(c[6])") }
+        }
         if let a = value("--borrow")?.components(separatedBy: "|"), a.count == 2 { print(Words.borrow(a[0], into: a[1], Words.hints)) }
         for (i, x) in args.enumerated() where x == "--fix" && i + 1 < args.count { print(Words.fix(args[i + 1])) }
         if args.contains("--memory") {
@@ -234,12 +246,13 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
             let t0 = Date(); func at() -> String { String(format: "%.1fs", Date().timeIntervalSince(t0)) }
             for x in t.components(separatedBy: "|") {
                 if let s = Double(x) { try? await Task.sleep(for: .seconds(s)); print(at(), "so far (\(ronin.mood.rawValue)):", ronin.reply.prefix(160).replacingOccurrences(of: "\n", with: " ")) }
-                else if x == "stop" { ronin.stop(); print(at(), "STOP") } else if x == "end" { await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(400)) } else { print(at(), "YOU:", x); ronin.handle(x) }
+                else if x == "stop" { ronin.stop(); print(at(), "STOP") } else if x == "end" { await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(400)) } else if x.hasPrefix("~") { print(at(), "YOU (in between):", x.dropFirst()); ronin.spoken(String(x.dropFirst())) }   // as in hands-free talk
+                else { print(at(), "YOU:", x); ronin.handle(x) }
             }
             await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(600))
         }
         if let f = value("--owner"), let a = try? AVAudioFile(forReading: URL(filePath: f)), let b = AVAudioPCMBuffer(pcmFormat: a.processingFormat, frameCapacity: AVAudioFrameCount(a.length)), (try? a.read(into: b)) != nil { let t = Tape(); t.add(b); Print.mine = Print.learn(t.voiced(nil)); ronin.cfg.onlyMe = true; print("owner:", Print.mine == nil ? "not learned" : "learned") }
-        if let f = value("--live") { let t0 = Date(); ronin.beginLive(file: URL(filePath: f)); while ronin.live, Date().timeIntervalSince(t0) < (Double(value("--for") ?? "") ?? 40) { try? await Task.sleep(for: .milliseconds(100)) }; await ronin.finished(); print("RONIN (\(ronin.by)):", ronin.reply.prefix(600)) }
+        if let f = value("--live") { let t0 = Date(); ronin.beginLive(file: URL(filePath: f)); var said = ""; while ronin.live, Date().timeIntervalSince(t0) < (Double(value("--for") ?? "") ?? 40) { try? await Task.sleep(for: .milliseconds(100)); if !ronin.busy, ronin.reply != said { said = ronin.reply; if !said.isEmpty { print("  \(String(format: "%.1f", Date().timeIntervalSince(t0))) s answered: \(said.prefix(200))") } } }; await ronin.finished(); print("RONIN (\(ronin.by)):", ronin.reply.prefix(600)) }
         await Knowhow.saved(); Screen.rest(); Screen.shut(); Recorder.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin.brain.quitLogins(); exit(0)
     }
     /// Which brains a test uses: only the ones it names, in this order. `--config` reads another settings file, `--minds` a list of brains, `--keys` made-up keys for them.
@@ -252,6 +265,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         if let b = value("--brain") { var m = mine.first { $0.id == "deepseek" } ?? .deepseek(b); m.url = b; m.on = true; if let x = value("--model"), value("--claude") == nil { m.model = x }; ronin.cfg.minds.append(m) }
         if let l = json("--minds", [Mind].self) { ronin.cfg.minds += l }
         if let c = value("--claude") { var m = Mind.claude(c, value("--model") ?? "claude-haiku-5-5"); m.ask = mine.first { $0.kind == .claude }?.ask ?? "never"; ronin.cfg.minds.append(m) }
+        if args.contains("--private") { var m = Private.mind(); m.ask = "never"; ronin.cfg.minds.append(m) }
         if let x = value("--codex") { var m = Mind(); m.kind = .codex; m.name = "ChatGPT"; m.model = x == "auto" ? "" : x; ronin.cfg.minds.append(m) }
         if args.contains("--check") { for m in ronin.cfg.minds { print("check \(m.name):", await BrainPage.check(m, key: nil).text) } }
         // Adds an account with a pretend program. `--code` is what the page would have shown.

@@ -2,7 +2,7 @@ import Foundation
 
 /// One brain Ronin can think with: a server that speaks the OpenAI way, Anthropic's own service, or a program on this Mac that is signed in already.
 struct Mind: Codable, Identifiable, Hashable, Sendable {
-    enum Kind: String, Codable, Sendable { case server, anthropic, claude, codex }
+    enum Kind: String, Codable, Sendable { case server, anthropic, claude, codex, here }
     var id = UUID().uuidString, kind = Kind.server, name = "", on = true
     var url = "", model = ""
     /// Which account: one from T3 Code, the normal login, or one added in Settings, see Logins.
@@ -35,26 +35,28 @@ struct Mind: Codable, Identifiable, Hashable, Sendable {
     static func first(_ url: String = Bundle.main.object(forInfoDictionaryKey: "RoninBrain") as? String ?? "") -> [Mind] { url.isEmpty ? [] : [deepseek(url), claude()] }
 
     // MARK: where it is and who sees the words
-    var host: String { switch kind { case .server, .anthropic: (URL(string: url)?.host() ?? "").lowercased(); case .claude: "claude"; case .codex: "codex" } }
+    var host: String { switch kind { case .server, .anthropic: (URL(string: url)?.host() ?? "").lowercased(); case .claude: "claude"; case .codex: "codex"; case .here: "here" } }
     var isLogin: Bool { kind == .claude || kind == .codex }
     /// Runs on something of yours, so nothing you say reaches a company. Ollama's cloud models only look local.
-    var mine: Bool { kind == .server && !rented && (own ?? (Address.place(url).map { $0 != .outside } ?? false)) }
+    var mine: Bool { kind == .here || kind == .server && !rented && (own ?? (Address.place(url).map { $0 != .outside } ?? false)) }
     private var rented: Bool { model.groups("[:-]cloud$") != nil }
     /// The company that gets to see the talk, or nil when it is your own machine.
     var maker: String? {
         switch kind {
         case .claude, .anthropic: return "Anthropic"
         case .codex: return "OpenAI"
+        case .here: return nil
         case .server: if mine { return nil }; if rented { return "Ollama" }; let h = host; return Service.all.first { !$0.host.isEmpty && (h == $0.host || h.hasSuffix("." + $0.host)) }?.maker ?? (h.isEmpty ? "an unknown server" : h)
         }
     }
     /// As said on the card, always with the company's name in it.
     var by: String { guard let m = maker, !name.localizedCaseInsensitiveContains(m.components(separatedBy: " ")[0]) else { return name }; return "\(name) · \(m)" }
     /// As said in "this goes to…" questions.
-    var who: String { if let m = maker { return m == name ? m : "\(m), through \(name)" }; switch Address.place(url) { case .mac: return "\(name), on this Mac"; default: return "\(name), on your own server" } }
+    var who: String { if kind == .here { return "nobody: it stays on this Mac" }; if let m = maker { return m == name ? m : "\(m), through \(name)" }; switch Address.place(url) { case .mac: return "\(name), on this Mac"; default: return "\(name), on your own server" } }
     /// One line for Settings.
     var goes: String {
         switch kind {
+        case .here: return "Everything stays on this Mac: what you say, what is on the screen, and the thinking."
         case .server where mine: return Address.place(url) == .mac ? "Stays on this Mac." : "What you say and what Ronin reads for you goes to your own server, and to no company."
         case .server where maker == "OpenRouter": return "What you say and what Ronin reads for you goes to OpenRouter, which passes it on to the company that runs the model."
         default: return "What you say and what Ronin reads for you goes to \(maker ?? "") under your account there."
