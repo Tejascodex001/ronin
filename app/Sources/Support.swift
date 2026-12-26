@@ -72,6 +72,8 @@ struct Config: Codable {
         return a.url.isEmpty ? [b] : [a, b]
     }
     static func load(_ f: URL = file) -> Config { trial != nil ? Config() : (try? JSONDecoder().decode(Config.self, from: Data(contentsOf: f))) ?? Config() }
+    /// While he is filmed his settings are changed for the film only.
+    nonisolated(unsafe) static var frozen = false
     func save() {
         try? FileManager.default.createDirectory(at: Config.dir, withIntermediateDirectories: true)
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

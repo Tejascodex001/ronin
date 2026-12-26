@@ -27,6 +27,7 @@ import SwiftUI
     func applicationDidFinishLaunching(_ n: Notification) {
         Config.lock(); ronin = Ronin(resources: res); Hand.pace = ronin.cfg.pointer
         Hand.busy = { [weak ronin] in ronin?.busy == true || Lend.shared.busy }
+        Marks.busy = { [weak ronin] in ronin?.busy == true || ronin?.voice.busy == true }
         #if RONIN_TEST
         if args.contains(where: { ["--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--tool", "--guard", "--compose", "--heard", "--plain", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--pretend", "--connections", "--rights", "--day-test", "--letter"].contains($0) }) { Task { await headless() }; return }
         #endif
@@ -294,7 +295,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
     func film() async {
         guard let dir = value("--film") else { return }; func nap(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }; func there(_ n: String) -> Bool { FileManager.default.fileExists(atPath: dir + "/" + n) }
         func note(_ s: String) { let l = "\(Date().timeIntervalSince1970) \(s.replacingOccurrences(of: "\n", with: " "))\n"; if let h = FileHandle(forWritingAtPath: dir + "/times.txt") { h.seekToEndOfFile(); h.write(Data(l.utf8)); try? h.close() } else { try? l.write(toFile: dir + "/times.txt", atomically: true, encoding: .utf8) } }
-        let was = ronin.cfg.speak; ronin.cfg.speak = true; defer { ronin.cfg.speak = was; NSApp.terminate(nil) }; note("ready"); var n = 1
+        Config.frozen = true; await brains(); ronin.cfg.speak = true; ronin.brain.wake(ronin.cfg); defer { NSApp.terminate(nil) }; note("ready"); var n = 1
         while !there("stop") {
             guard there("\(n).wav") else { await nap(0.1); continue }
             await nap(0.3); let before = ronin.you; note("\(n) speaks"); ronin.beginLive(file: URL(filePath: dir + "/\(n).wav")); let t = Date()

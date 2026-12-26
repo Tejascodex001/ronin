@@ -272,6 +272,23 @@ def frame(*names):
     """Bring everything, or only the named objects, into view."""
     v = view(); m = middle(names)
     if v and m and v[3].view_perspective != "CAMERA": v[3].view_location = m[0]; v[3].view_distance = m[1] * 1.5
+def stand():
+    v = view(); return (tuple(v[3].view_location), v[3].view_distance, tuple(v[3].view_rotation), v[3].view_perspective, v[2].shading.type) if v else None
+def turn_to(was, d):
+    """The user sees what he built: the view glides there when the work is tiny, cut off or out of sight, and shows real materials once there are any. A view that is good, or that was just set, stays."""
+    v = view(); m = middle()
+    if not v or not m or not d or bpy.context.mode != "OBJECT": return
+    r = v[3]; now = stand(); far = m[1] * 1.6
+    if now[4] == was[4] == "SOLID" and any(o.type == "MESH" and o.name != FLOOR and any(o.data.materials) for o in bpy.context.scene.objects): paint(); v[2].shading.type = "MATERIAL"
+    if now[:4] != was[:4] or r.view_perspective == "CAMERA": return
+    if 0.6 * far < r.view_distance < 1.7 * far and (r.view_location - m[0]).length < 0.35 * m[1]: return
+    a, b, n = r.view_location.copy(), r.view_distance, [0]
+    def step(last=[None]):
+        with contextlib.suppress(Exception):
+            if last[0] and (tuple(r.view_location), r.view_distance) != last[0]: return None   # the user turned it meanwhile
+            n[0] += 1; t = 1 if bpy.app.background else min(1, n[0] / 24); t = t * t * (3 - 2 * t); r.view_location = a.lerp(m[0], t); r.view_distance = b * (far / b) ** t; last[0] = tuple(r.view_location), r.view_distance; v[1].tag_redraw()
+            return 0.02 if t < 1 else None
+    if step(): bpy.app.timers.register(step)
 def middle(names=()):
     bpy.context.view_layer.update(); l = [o for o in bpy.context.scene.objects if (o.name in names if names else o.type not in ("LIGHT", "CAMERA", "EMPTY", "LIGHT_PROBE") and o.name != FLOOR and not o.hide_get() and not o.hide_render)]
     if not names:   # a big floor or wall would make everything else tiny
@@ -388,7 +405,7 @@ THINGS = {}   # names he gave to objects and materials; found again by their nam
 def ctx():
     v = view(); return bpy.context.temp_override(window=v[0], area=v[1], region=v[4]) if v else contextlib.nullcontext()
 def run(q):
-    a = scene(); out = io.StringIO(); err = ""; before = touching(solid()) if q.get("code") else set()
+    a = scene(); was = stand(); out = io.StringIO(); err = ""; before = touching(solid()) if q.get("code") else set()
     if q.get("open"): bpy.ops.wm.open_mainfile(filepath=q["open"], use_scripts=False); KEEP.clear(); THINGS.clear(); a = scene()
     if q.get("code"):
         c, left = check(q["code"]); g = {"__builtins__": SAFE, **CAN, "Vector": Vector, "Euler": Euler, "Matrix": Matrix, "Quaternion": Quaternion, "look_from": look_from, "frame": frame, "show_as": show_as, "material": material, "studio": studio, "move": move, "ring": ring, **{k: x for k, (kind, n) in THINGS.items() if (x := getattr(bpy.data, kind).get(n)) is not None}, **{k: v for k, v in KEEP.items() if k[0] != " "}}; me = threading.get_ident(); over = threading.Event()
@@ -415,7 +432,10 @@ def run(q):
                 if f.use_smooth and len(f.vertices) >= 12: f.use_smooth = False
         for w in bpy.context.window_manager.windows:
             for z in w.screen.areas: z.tag_redraw()
-    b = scene(); d = said(a, b); r = {"changed": d, "scene": b, "printed": out.getvalue()[-3000:], "error": err, "left": left if q.get("code") else []}
+    b = scene(); d = said(a, b)
+    if q.get("code") and was:
+        with contextlib.suppress(Exception): turn_to(was, d)
+    r = {"changed": d, "scene": b, "printed": out.getvalue()[-3000:], "error": err, "left": left if q.get("code") else []}
     try:
         l = solid(); lamps = [o for o in bpy.context.scene.objects if o.type == "LIGHT"]
         r["odd"] = (["The scene has no light but the one Blender starts with, so one side stays dark and the picture looks poor. Call studio() in the code, or set your own lights, and render again."] if q.get("render") and len(lamps) < 2 and all(o.name == "Light" and o.data.type == "POINT" for o in lamps) else []) + odd(l, touching(l), before) + (framed(l) if a["camera"] != b["camera"] or q.get("render") or any("Camera" in x for x in d) else [])

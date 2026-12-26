@@ -36,9 +36,11 @@ import SwiftUI
 
 /// "Show me where": rings with a few words, over any app. Clicks go through them, and they fade by themselves.
 @MainActor final class Marks {
-    static let shared = Marks(); private var all: [NSPanel] = [], gone: Task<Void, Never>?
+    static let shared = Marks(); private var all: [NSPanel] = [], gone: Task<Void, Never>?, watch: Any?
+    /// Whether he is still at it: thinking about the answer or saying it.
+    static var busy: () -> Bool = { false }
     var showing: Bool { !all.isEmpty }
-    func hide() { gone?.cancel(); all.forEach { $0.orderOut(nil) }; all = [] }
+    func hide() { gone?.cancel(); if let w = watch { NSEvent.removeMonitor(w) }; watch = nil; all.forEach { $0.orderOut(nil) }; all = [] }
     func show(_ l: [(CGRect, String)], seconds: Double = 8) {
         hide(); let tall = NSScreen.screens.first?.frame.height ?? 0, blue = Color(red: 0.45, green: 0.72, blue: 1)
         for (r, t) in l.prefix(12) {
@@ -50,7 +52,9 @@ import SwiftUI
                 if words { Text(t).font(.system(size: 13, weight: .semibold)).foregroundStyle(.black).lineLimit(1).padding(.horizontal, 9).padding(.vertical, 4).background(blue, in: Capsule()).frame(width: w).offset(y: ring.height + 6) }
             }.frame(width: w, height: h, alignment: .topLeading)); n.orderFrontRegardless(); all.append(n)
         }
-        gone = Task { try? await Task.sleep(for: .seconds(seconds)); if !Task.isCancelled { hide() } }
+        // It stays as long as he talks about it, and goes the moment the page under it may have moved.
+        watch = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown]) { e in guard e.type != .scrollWheel || abs(e.scrollingDeltaY) > 1 else { return }; Task { @MainActor in Marks.shared.hide() } }
+        gone = Task { var s = 0.0; repeat { try? await Task.sleep(for: .seconds(s == 0 ? seconds : 1)); s += s == 0 ? seconds : 1 } while !Task.isCancelled && Marks.busy() && s < 45; if !Task.isCancelled { hide() } }
     }
 }
 
@@ -80,8 +84,8 @@ struct Card: View {
     var body: some View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 7) { Mark(r: r, pulse: r.pulse, size: 20); Text(r.by.isEmpty ? status : "\(status) · \(r.by)").font(.system(size: 11, weight: .semibold)).lineLimit(1).foregroundStyle(.white.opacity(0.6)); Spacer()
-                    if r.cfg.overdrive { Text("Overdrive").font(.system(size: 10, weight: .bold)).foregroundStyle(.black).padding(.horizontal, 6).padding(.vertical, 2).background(.orange, in: Capsule()).fixedSize().help("He asks nothing before he acts. Settings, Safety turns it off.") }
-                    if r.busy { Button { r.stop() } label: { Label("Stop", systemImage: "stop.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 8).frame(height: 22).background(.white.opacity(0.14), in: Capsule()) }.buttonStyle(.plain) }
+                    if r.cfg.overdrive { Group { if r.busy { Image(systemName: "bolt.fill").accessibilityLabel("Overdrive") } else { Text("Overdrive") } }.font(.system(size: 10, weight: .bold)).foregroundStyle(.black).padding(.horizontal, 6).padding(.vertical, 2).background(.orange, in: Capsule()).fixedSize().help("He asks nothing before he acts. Settings, Safety turns it off.") }
+                    if r.busy { Button { r.stop() } label: { Label("Stop", systemImage: "stop.fill").font(.system(size: 11, weight: .semibold)).fixedSize().foregroundStyle(.white).padding(.horizontal, 8).frame(height: 22).background(.white.opacity(0.14), in: Capsule()) }.buttonStyle(.plain) }
                     Button { r.live ? r.endLive() : r.beginLive() } label: { Image(systemName: r.live ? "mic.fill" : "mic.slash").font(.system(size: 12, weight: .semibold)).foregroundStyle(r.live ? Ronin.Mood.listening.color : .white.opacity(0.5)).frame(width: 24, height: 22).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(r.live ? "Turn the microphone off" : "Turn the microphone on")
                     Button { r.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.5)).frame(width: 22, height: 22).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Close") }
                 if r.heard.isEmpty, !r.hint.isEmpty { Text(r.hint).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }

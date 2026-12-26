@@ -39,7 +39,7 @@ import SwiftUI
     let pulse = Pulse()
     @Published private(set) var busy = false
     @Published private(set) var mood: Mood = .idle
-    @Published var cfg = Config.load() { didSet { Hand.pace = cfg.pointer; if oldValue.lend != cfg.lend { Lend.shared.set(self) }; if guest == nil, Overdrive.on != cfg.overdrive { Overdrive.on = cfg.overdrive; Trail.add(cfg.overdrive ? "OVERDRIVE ON" : "OVERDRIVE OFF"); if !headless, job == nil { brain.quitLogins() } }; if !headless { cfg.save() } } }
+    @Published var cfg = Config.load() { didSet { Hand.pace = cfg.pointer; if oldValue.lend != cfg.lend { Lend.shared.set(self) }; if guest == nil, Overdrive.on != cfg.overdrive { Overdrive.on = cfg.overdrive; Trail.add(cfg.overdrive ? "OVERDRIVE ON" : "OVERDRIVE OFF"); if !headless, job == nil { brain.quitLogins() } }; if !headless, !Config.frozen { cfg.save() } } }
     let voice: Voice, ear = Ear()
     var onOpen: ((Bool) -> Void)?, onHide: (() -> Void)?
     var onPlace: (() -> Void)?, onLog: (() -> Void)?
