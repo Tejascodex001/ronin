@@ -343,17 +343,20 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if !sought.trimmed.isEmpty {
             // Only what fits, so a long window costs one short answer.
             let h = await off { hunt(s, sought) }; seen!.items += h.items
-            return "App: \(s.app)\nWindow: \"\(s.title)\"\n" + (h.lines.isEmpty ? "Nothing with \"\(sought)\" in \(h.full ? "what this window has loaded" : "the part I could read in time"). Some apps load more only while you scroll or search: use the app's own search box, or cmd+f." : "Found, also outside what shows now:\n" + h.lines.joined(separator: "\n") + (h.full ? "" : "\n(There may be more: I stopped looking here.)"))
+            return "App: \(s.app)\nWindow: \"\(s.title)\"\n" + (h.lines.isEmpty ? "Nothing with \"\(sought)\" in \(h.full ? "what this window has loaded" : "the part I could read in time"). Some apps load more only while you scroll or search: use the app's own search box, or cmd+f.\(Eyes.shared.ready ? " If it is an icon or in a picture, don't search: use it right away by its name in `what`, as in click {\"what\":\"\(sought.prefix(60))\"}. It is found by its looks." : "")" : "Found, also outside what shows now:\n" + h.lines.joined(separator: "\n") + (h.full ? "" : "\n(There may be more: I stopped looking here.)"))
         }
         // A web page is read whole in one go; scrolling through it here takes minutes.
         if let m = Mac.browser(mine: true), s.id == m { t = pageHint + "\n" + t }
         // Slack, Obsidian and the like name nothing while they are out of sight: then the picture is all there is.
         let thin = s.win != nil && s.items.filter { !["AXMenuBarItem", "AXMenuItem"].contains($0.role) && !$0.sub.hasSuffix("Button") }.count < 3
-        if picture || thin && CGPreflightScreenCaptureAccess() { if let p = await shot() { if b.sees { b.picture = p.0 }; Eyes.shared.ahead(p.0); let w = await words(p.3); if !w.isEmpty { t += "\nWords found in the picture, which click takes by number too:\n" + w }; if b.aims { t += "\nThe picture of this window is \(p.1) by \(p.2). click also takes x and y in that picture." } else if Eyes.shared.ready { t = (b.sees ? "The picture of this window comes with this answer: you need no second look and no screenshot. " : "") + byEye + "\n" + t } }
+        if picture || thin && CGPreflightScreenCaptureAccess() { if let p = await shot() {
+            // The very same picture again tells him nothing, and each look costs the user several seconds.
+            if b.sees, sought.isEmpty, given == p.0, Eyes.shared.ready { return "You have this very picture already: nothing in the window has changed since. Don't look again. Do the next step now, or, when the job is done, tell the user so." }
+            if b.sees { b.picture = p.0; given = p.0 }; Eyes.shared.ahead(p.0); let w = await words(p.3); if !w.isEmpty { t += "\nWords found in the picture, which click takes by number too:\n" + w }; if b.aims { t += "\nThe picture of this window is \(p.1) by \(p.2). click also takes x and y in that picture." } else if Eyes.shared.ready { t = (b.sees ? "The picture of this window comes with this answer: you need no second look and no screenshot. " : "") + byEye + "\n" + t } }
             else { t += CGPreflightScreenCaptureAccess() ? "\n(No picture of this window right now\(s.win?.small == true ? ", because it is minimised" : ""). Go by the list.)" : "\n(No picture: Screen Recording isn't allowed yet for Ronin in System Settings, Privacy & Security.)" } }
         return t
     }
-    private static let byEye = "What has no name in the list can still be used: click, drag, point_out and do_steps take `what`, a few words that say what it looks like and where, such as \"the brush tool in the bar on the left\". When you know two or more clicks already, do them in one do_steps."
+    private static let byEye = "Icons and other things without a name: you do not have to recognise them or know where they are. A second model with sharp eyes finds them from your words alone, so just name the thing as the user did: click {\"what\":\"the brush tool\"}, point_out {\"marks\":[{\"what\":\"the eyedropper\"}]}, drag with from_what and to_what. Do that now, without searching for it first. Two or more clicks go in one do_steps."
     /// Where a thing is that has no name, found by its looks. The answer comes from a fresh picture, for the window may have changed since the last one.
     private static func sight(_ what: String) async -> CGPoint? {
         guard Eyes.shared.ready, let p = await shot(), let s = seen, let q = await Eyes.shared.find(what, p.0) else { return nil }; looked = true; pic = p.0
@@ -363,6 +366,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     /// He worked by looks, so the list won't tell what came of it: the answer brings a new picture.
     private static var looked = false
     /// The last click by looks: where, and whether the window looked different after it. A second one on the same spot would switch it back, so he is asked first whether he means it.
+    static var given: Data?   // the last picture his brain got in this answer
     private static var pic: Data?, hit: (at: CGPoint, pid: pid_t, when: Date, changed: Bool)?
     /// A picture of that one window, also when others cover it.
     private static func shot() async -> (Data, Int, Int, CGImage)? {
@@ -383,7 +387,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         guard let s = seen, s.scale > 0 else { return "" }; let box = s.frame, old = s.items.map(\.frame)
         let got: [(String, CGRect)] = await off {
             let q = VNRecognizeTextRequest(); q.recognitionLevel = .accurate; q.usesLanguageCorrection = false; try? VNImageRequestHandler(cgImage: i).perform([q])
-            return (q.results ?? []).compactMap { o in guard let c = o.topCandidates(1).first, c.confidence > 0.4 else { return nil }; let b = o.boundingBox
+            return (q.results ?? []).compactMap { o in guard let c = o.topCandidates(1).first, c.confidence > 0.4, c.string.filter({ $0.isLetter || $0.isNumber }).count > 1 /* one sign alone is mostly an icon misread */ else { return nil }; let b = o.boundingBox
                 return (String(c.string.prefix(80)), CGRect(x: box.minX + b.minX * box.width, y: box.minY + (1 - b.maxY) * box.height, width: b.width * box.width, height: b.height * box.height)) }
         }
         var l: [String] = []
@@ -464,7 +468,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         giveBack(s.pid); var n = await again(a, s)
         if n.text == s.text, n.title == s.title { try? await Task.sleep(for: .milliseconds(380)); if Task.isCancelled { return "Stopped by the user." }; giveBack(s.pid); n = await again(a, s) }
         let still = n.text == s.text && n.title == s.title
-        if looked { looked = false; if let p = await shot() { hit?.changed = pic != p.0; if b.sees { b.picture = p.0 }; Eyes.shared.ahead(p.0); return did + (b.sees ? " The picture that comes with this shows the window as it is now, so there is no need to look again: check in it that the right thing happened, and go on." : "") + "\n" + said(n) } }
+        if looked { looked = false; if let p = await shot() { hit?.changed = pic != p.0; if b.sees { b.picture = p.0; given = p.0 }; Eyes.shared.ahead(p.0); return did + (b.sees ? " The picture that comes with this shows the window as it is now, so there is no need to look again: check in it that the right thing happened, and go on." : "") + "\n" + said(n) } }
         return did + (still ? " The list below is the same as before. Some things change nothing in the list, so look with picture true before doing it again; if it really did not work, take another way: another item, a key, a menu, or front true." : "") + "\n" + said(n)
     }
     /// Several actions in a row without looking in between. The numbers stay those of the last list, and each action still passes every check.
@@ -634,7 +638,8 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         let at = found + l.map { n, t, _ -> (CGRect, String) in let i = s.items[n - 1]; return (i.role == "word" ? i.frame : read(i.el)?.item.frame ?? i.frame, t) }.filter { $0.0.width > 1 }
         guard !at.isEmpty else { return "That isn't visible any more. Look again." }
         b.ronin.step("Showing you", quiet: true); if !b.ronin.headless || b.ronin.agree { Marks.shared.show(at) }; went = true
-        return "It is circled on the screen now, for eight seconds. Tell the user in a few words what they see there."
+        let f = s.frame, m = CGPoint(x: at[0].0.midX - f.minX, y: at[0].0.midY - f.minY), third = { (v: CGFloat, a: String, b: String, c: String) in v < 0.34 ? a : v < 0.67 ? b : c }
+        return "It is circled on the screen now, for eight seconds\(at.count == 1 && f.width > 0 && f.height > 0 ? ": \(third(m.y / f.height, "in the upper part", "half way down", "in the lower part")), \(third(m.x / f.width, "on the left", "in the middle", "on the right"))" : ""). Tell the user in a few words what they see there."
     }
     /// Dragging needs the real pointer, so the window comes forward for it.
     static func drag(_ b: Brain, _ a: Args) async -> String {

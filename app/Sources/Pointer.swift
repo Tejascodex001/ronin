@@ -52,7 +52,7 @@ import QuartzCore
     private func panel() -> NSPanel {
         let n = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         n.isOpaque = false; n.backgroundColor = .clear; n.hasShadow = false; n.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1) /* above an opened list, or the list would cover it */; n.ignoresMouseEvents = true; n.hidesOnDeactivate = false; n.animationBehavior = .none; n.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let v = NSView(); v.layer = art.root; v.wantsLayer = true; v.setAccessibilityElement(false); n.contentView = v; return n
+        let v = NSView(), base = CALayer(); v.layer = base; v.wantsLayer = true; base.addSublayer(art.root) /* not as the view's own layer: AppKit turns that one the other way up, and the pointer stood mirrored */; v.setAccessibilityElement(false); n.contentView = v; return n
     }
 
     #if RONIN_TEST

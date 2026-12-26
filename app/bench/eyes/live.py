@@ -1,6 +1,6 @@
 """The whole way in the real app: Ronin looks at a window that names nothing, finds the thing, moves his pointer there and clicks, and the app itself says where it was hit.
    python3 live.py <build with test modes> <folder of make.py> <window> [--every n]. Works behind your windows, with your pointer left alone.
-   With --say "…" his brain gets that sentence instead, and you see what he did."""
+   With --say "…" (add --talk for the way a spoken sentence goes) his brain gets that sentence instead, and you see what he did."""
 import json, os, pathlib, plistlib, re, shutil, subprocess, sys, tempfile, time
 def idle(): return int(re.search(r'"HIDIdleTime" = (\d+)', subprocess.run(["ioreg", "-c", "IOHIDSystem"], capture_output=True, text=True).stdout)[1]) / 1e9
 if "--away" in sys.argv:   # only while nobody is at the Mac
@@ -17,9 +17,9 @@ subprocess.run(["swiftc", "-swift-version", "5", here / "canvas.swift", "-o", ap
 spots = [s for s in json.loads((d / "spots.json").read_text()) if s["window"] == win][::every or 1]
 subprocess.run(["open", "-g", "-n", t / "Canvas.app"], check=True); time.sleep(1.2)
 args = [build / "Ronin.app/Contents/MacOS/Ronin", "--quiet", "--yes", "--tool", "look_at_screen", '{"app":"Canvas","picture":true}']
-if "--look" in sys.argv: args = args[:3] + ["--tool", "look_at_screen", '{"app":"Canvas"}', "--tool", "look_at_screen", '{"app":"Canvas","picture":true}']; every = 0
+if "--look" in sys.argv: args = args[:3] + ["--tool", "look_at_screen", '{"app":"Canvas"}', "--tool", "click", '{"what":"the brush tool"}', "--tool", "look_at_screen", '{"app":"Canvas","picture":true}', "--tool", "look_at_screen", '{"app":"Canvas","picture":true}']; every = 0; spots = []
 say = sys.argv[sys.argv.index("--say") + 1] if "--say" in sys.argv else ""
-if say: u, m = (here.parent.parent / "brain.local").read_text().split()[:2]; args = args[:3] + ["--brain", u, "--model", m, "--ask", say]; spots = []
+if say: u, m = (here.parent.parent / "brain.local").read_text().split()[:2]; args = args[:3] + ["--brain", u, "--model", m, "--talk" if "--talk" in sys.argv else "--ask", say]; spots = []
 for s in spots: args += ["--tool", "click", json.dumps({"what": s["ask"]})]
 from types import SimpleNamespace as N
 out = t / "out"; began = time.time(); limit = 45

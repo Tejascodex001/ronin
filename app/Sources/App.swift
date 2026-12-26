@@ -22,6 +22,7 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ n: Notification) {
         Config.lock(); ronin = Ronin(resources: res); Hand.pace = ronin.cfg.pointer
+        Hand.busy = { [weak ronin] in ronin?.busy == true }
         #if RONIN_TEST
         if args.contains(where: { ["--ask", "--pointer", "--say", "--hear", "--tool", "--guard", "--compose", "--heard", "--plain", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--small", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--pretend", "--connections"].contains($0) }) { Task { await headless() }; return }
         #endif
@@ -43,7 +44,6 @@ import SwiftUI
         ronin.onPlace = { [weak self] in self?.place() }; ronin.onLog = { [weak self] in self?.trail() }
         ronin.onHide = { [weak self] in self?.ronin.close(); self?.icon.orderOut(nil) }
         // While he clicks or types, his own panels let the mouse through and give the keyboard back.
-        Hand.busy = { [weak ronin] in ronin?.busy == true }
         Screen.aside = { [weak self] on in guard let self else { return }; self.icon.ignoresMouseEvents = on; self.card.ignoresMouseEvents = on; if on, self.card.isKeyWindow { self.card.orderOut(nil); self.card.orderFrontRegardless() } }
         // Esc twice stops him from any app. (Needs Accessibility, like clicking does.)
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in guard e.keyCode == 53, e.cgEvent?.getIntegerValueField(.eventSourceUserData) == 0 else { return }; MainActor.assumeIsolated { self?.farEscape() } }
