@@ -6,6 +6,7 @@ A small helper for the Mac. Press **Control+Option+Space**, say or type what you
 - **Coding jobs** go to T3 Code. He asks which project, and whether to use an old thread or a new one, and who does it: every Claude, ChatGPT, Antigravity, OpenCode or Grok that is signed in there. Or say it: "give this to Antigravity".
 - **Many agents at once:** ask "what are all my agents doing?", "what went wrong in the second one?" or "tell that one to go on". He sees T3 Code, Claude Code, Codex, tmux and other work in terminals, and shows you the exact text before he sends anything.
 - **Everyday words:** "The screen hurts my eyes" or "let the second Claude answer" works at once, through a quick model. None comes with the app. In Settings, General you pick one: the recommended [Ronin Quick](https://huggingface.co/Tejascodex001/ronin-quick-0.6b-GGUF) (640 MB, English, runs on your Mac), a model file of your own, any server, or none. It may only change the sound, the music, the screen light and which brain answers. It acts only when it is at least 88% sure (84% for a model of your own that made no surer mistake); everything else goes to the brain.
+- **What your own hand would do:** "Scroll down", "a bit more", "to the top", "new tab", "previous tab", "go back", "zoom in" happen at once, without any model. The tab words work in browsers.
 - **Apps by name:** "open my browser" is always the browser macOS opens links in. An app's name opens that app; when more than one fits, he asks which.
 - **Stop him:** Esc twice from any app, or say "stop".
 - **Safety:** passwords, terminals and privacy settings are off limits or always ask first. Commands run inside a macOS sandbox, and deleting means moving to the Trash. What files and pages say is never taken as your wish: when an act comes from a text he read and not from your words, he asks first.
@@ -75,6 +76,7 @@ When a job needs several clicks, he takes one picture, finds the places for all 
 "Build me a small house with a pitched roof", "make it red and shiny", "render a picture of it". He doesn't click through Blender's menus for this. He writes short Python steps, which run inside the Blender window you see, and you can undo each of them.
 
 - After each step Blender itself says what is really there now, and points out what looks wrong: a wall that hangs in the air, a chimney that touches nothing, a camera that cuts the model off. He mends that before he says he is done.
+- When he has built something, the view turns to it, so that a handle or a wing is seen from the side. A view you turned yourself keeps its side.
 - Blender has to be opened by Ronin, because the link is made at the start. If yours is already open, he asks you to save and close it first. Blender 5 was tested.
 - For a film of an animation he reads frame by frame how things really move. Films are 960 wide unless you ask for full size.
 - The steps can't delete files, start programs or use the internet. Making a picture, a film or an exported file goes through him, and he asks before he replaces a file.

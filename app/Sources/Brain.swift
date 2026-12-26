@@ -68,18 +68,29 @@ import Foundation
         guard !did.trimmed.isEmpty, !did.hasPrefix("Cleared."), did != "Yes, I hear you." else { return }
         meanwhile = (meanwhile + [(String(said.prefix(300)), String((did + (did.hasPrefix("Stopped.") ? Recorder.last.map { " The file: \($0.path)" } ?? "" : "")).prefix(500)), Date())]).suffix(6)
     }
+    /// He has just made or changed something, so "play it", "next one" and "make it brighter" most likely mean that and not the music or the screen.
+    /// Not when that was music itself, or when the last thing done at once was.
+    var inHand: Bool {
+        guard let w = work, Date().timeIntervalSince(w.at) < 600, !Brain.music(w.on) else { return false }
+        guard let m = meanwhile.last, m.at > w.at else { return true }; return !Brain.music(m.said) && !["Playing.", "Paused.", "Next one.", "Going back."].contains(m.did)
+    }
+    /// The last thing he really did. A question in between doesn't take it out of his hands.
+    private var work: (on: String, at: Date)?
+    private static func music(_ t: String) -> Bool { t.lowercased().groups("\\b(?:music|songs?|tracks?|tunes?|playlist|podcasts?|album|youtube|spotify|netflix|movie|watch|listen)\\b") != nil }
     private func catchUp() -> String {
         let l = meanwhile.filter { Date().timeIntervalSince($0.at) < 600 }; meanwhile = []; guard !l.isEmpty else { return "" }; for x in l { said += " " + x.said.lowercased() }
         return "\n(The app: since your last answer these were done at once, without you. " + l.map { "The user said \"\($0.said)\" and was told \"\($0.did)\"" }.joined(separator: "; ") + ". Words like \"it\" may mean that.)"
     }
-    func forget() { meanwhile = []; ruled = []; warming?.cancel(); warming = nil; chosen = nil; before = nil; coder = nil; mine = false; quitLogins(); Servers.stop(); Tester.shared.close(); Phone.shared.rest(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    func forget() { work = nil; meanwhile = []; ruled = []; warming?.cancel(); warming = nil; chosen = nil; before = nil; coder = nil; mine = false; quitLogins(); Servers.stop(); Tester.shared.close(); Phone.shared.rest(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         let mem = (try? String(contentsOf: Config.memory, encoding: .utf8)) ?? ""
         return """
-        You are Ronin, a personal assistant on the user's Mac. You are calm and brief, and you get things done.
+        You are Ronin, a personal assistant on the user's Mac. You are calm and brief, and you get things done.\(NSFullUserName().trimmed.isEmpty ? "" : " The user is \(NSFullUserName().trimmed), as this Mac knows them. The login you run on may belong to somebody else: never take a name or an address from it, and sign with the user's first name or not at all.")
         \(clock ? "Now: \(f.string(from: Date())). " : "")Your replies are shown in a small panel and often spoken aloud: answer in one to three short sentences of plain words, with no markdown, lists or links, unless asked for more or told otherwise by a tool.
+        What the user says mostly comes through speech recognition. A word that makes no sense where it stands is one that sounds like it: take the one that fits what is open and what can be done there, and go on without asking.
+        They talk about what they see. When a request or a question could be about the app in front (it names no place, or something that app has), look at the screen before you answer from memory or ask back. When they want to learn how or where something is done, show it there with point_out and don't do it for them. In a mail or a message, type the person's name in the To box: the app knows the address. Ask for it only when that found nobody or more than one. A day they name for something in a calendar or a plan on the screen is that day of the week shown there, also when it lies in the past, unless they say which week. When you pick one of many for them, pick one that plainly fits all they asked for, not the biggest that may fit; if you can't tell, open it and see. Never hand your own doubt over for them to check. Say what people think, not their user names, unless asked who said it.
         Use tools to act instead of explaining how. For anything recent, or any fact you are not sure of, call web_search first, then read_page on the best result if the snippets are not enough, and answer from what you read. Say so when you could not find it.
         When the user asks for deep research, or to dig into, investigate or compare something properly, call start_research and follow it to the end, however wide the topic is.
         You can work with files and write code yourself: search_files, read_file, edit_file and write_file, run_command to run and test, local_server to start a website or app, test_page to use a page like a person does, and test_site to test a whole site with one plan. Do scripts, small new programs and pages, and changes to files the user names yourself: read first, change only what is needed, run it, and fix it until it works. Put new things in a folder of their own in Documents unless the user says where. Real programming, such as finding a bug in a project, building a feature or reviewing code, goes to coding_brain first, before you look at the code. Work on one of the user's projects in T3 Code, and anything big, goes to code_task, unless the user tells you to do it yourself; the app itself asks which project and thread, so never ask that. agents shows how that work and all other agents and terminals are doing.
@@ -105,13 +116,13 @@ import Foundation
     /// Answers `text`, calling `chunk` with words as they arrive.
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
         if last != .distantPast, Date().timeIntervalSince(last) > 600 { let l = meanwhile; forget(); meanwhile = l }
-        last = Date(); hear(text); acted = false; deep = false; calm = 0; lost = 0; flowing = nil; turned = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Screen.given = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
+        last = Date(); hear(text); acted = false; deep = false; calm = 0; lost = 0; flowing = nil; turned = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Screen.given = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); let began = Date(); Research.begin(); defer { last = Date(); if acted { work = (asked, last) }; Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = "", missed: String?; let out: (String) -> Void = { c in
             // The one you picked is not there: you hear that first, and never get another one without a word.
             if !c.trimmed.isEmpty, !spoke { spoke = true; if let m = missed { chunk("I can't reach \(m) right now, so \(self.mind?.name ?? "another brain") answers this one.\n\n") } }
             full += c; chunk(c)
         }
-        let news = catchUp() + rules(text)
+        let news = catchUp() + rules(text) + Screen.inFront(self)
         var all = cfg.minds.filter(\.on), why: [String] = [], text = text, i = -1; mind = nil; next = nil; handed = false; let plain = text
         let pick = once ?? chosen; if let f = pick { all = [f] + all.filter { !Switch.same($0, f) } }; once = nil
         while i + 1 < all.count {

@@ -75,7 +75,7 @@ struct Args {
     static func room(_ name: String) -> Int { ["gather": 30_000, "read_file": 24_000, "search_files": 22_000, "run_command": 14_000, "notes_todo": 36_000, "test_site": 20_000][name] ?? 12_000 }
 
     /// His own tools, and two more when the user connected a service.
-    static var all: [Tool] { own + Connect.tools }
+    static var all: [Tool] { Config.only != nil ? own.filter { Lend.lent.contains($0.name) } : own + Connect.tools }
     static let own: [Tool] = [
         // MARK: apps
         Tool("open_app", "Open an app on the Mac, or bring it to the front.", [need("name", "App name"), need("show", "false when it is only a step in a job you do yourself: then it opens behind the user's window. Leave out when the user wants to see it", "boolean", optional: true)]) { a, b in

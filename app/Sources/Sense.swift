@@ -67,7 +67,17 @@ struct SmallModel: Codable, Equatable, Sendable {
     }
 
     // MARK: what it means
-    enum Act: Equatable { case level(String), media(String), brain(String), brains, usual }
+    enum Act: Equatable {
+        case level(String), media(String), brain(String), brains, usual
+        /// The words don't say that the music or the screen is meant.
+        func loose(_ t: String) -> Bool {
+            switch self {
+            case .media: t.lowercased().groups("\\b(?:music|songs?|tracks?|tunes?|playlist|podcasts?|album)\\b") == nil
+            case .level("brighter"), .level("dimmer"): t.lowercased().groups("\\b(?:screen|display|monitor|brightness|mac|laptop|eyes|room|in here)\\b") == nil
+            default: false
+            }
+        }
+    }
     typealias List = [(String, String)]
     // Always in this order, so the same sentence always gets the same answer.
     private static let levels = [("louder", "turn the sound of the Mac up"), ("quieter", "turn the sound of the Mac down"), ("mute", "no sound at all"), ("unmute", "sound on again"), ("brighter", "the screen brighter"), ("dimmer", "the screen darker")]
@@ -250,6 +260,8 @@ extension Ronin {
     /// What the small model understood, done at once. It is written down, so wrong guesses can be found later.
     func sensed(_ text: String) async -> String? {
         guard let (a, p) = await Sense.shared.read(text, Switch.doors(cfg), cfg.small, wait: headless ? 20 : 1), !Task.isCancelled else { return nil }
+        // The small model hears one sentence and not the talk before it. What "it" is, only the brain knows.
+        if brain.inHand, a.loose(text) { Trail.add("  the small model took it for \(a), but it may mean the work just done, so the brain takes it"); return nil }
         Trail.add("  understood by the small model (\(Int(p * 100))%): \(a)"); guessed = Date()
         if headless { print("  sensed: \(a) \(Int(p * 100))%") }
         switch a {

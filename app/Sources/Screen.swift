@@ -24,7 +24,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
          Permission(name: "Screen Recording: see pictures", ok: CGPreflightScreenCaptureAccess()) { CGRequestScreenCaptureAccess() }]
     }
 
-    struct Item: @unchecked Sendable { var el: AXUIElement, role = "", sub = "", label = "", value = "", frame = CGRect.zero, human = false; var secure: Bool { sub == "AXSecureTextField" }; var text: Bool { Screen.textRoles.contains(role) } }
+    struct Item: @unchecked Sendable { var el: AXUIElement, role = "", sub = "", label = "", value = "", frame = CGRect.zero, human = false, of = ""; var secure: Bool { sub == "AXSecureTextField" }; var text: Bool { Screen.textRoles.contains(role) } }
     struct Win: @unchecked Sendable { var el: AXUIElement, id: CGWindowID = 0, title = "", frame = CGRect.zero, small = false, away = false
         func `is`(_ o: Win?) -> Bool { o.map { id != 0 && id == $0.id || CFEqual(el, $0.el) } ?? false } }
     /// What he last looked at. Every action goes to this window, whatever is in front.
@@ -211,8 +211,10 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         }
         return found
     }
+    /// How far two things on the screen are apart; 0 when they touch.
+    nonisolated private static func between(_ a: CGRect, _ b: CGRect) -> CGFloat { let x = max(0, a.minX - b.maxX, b.minX - a.maxX), y = max(0, a.minY - b.maxY, b.minY - a.maxY); return hypot(x, y) }
     nonisolated private static func walk(_ pid: pid_t, _ id: String, _ name: String, _ win: Win?, _ every: [Win]) -> Seen {
-        let app = AXUIElementCreateApplication(pid); AXUIElementSetMessagingTimeout(app, 0.8); var s = Seen(pid: pid, id: id, app: name), lines: [String] = [], size = 0, nodes = 0; let end = Date() + 3
+        let app = AXUIElementCreateApplication(pid); AXUIElementSetMessagingTimeout(app, 0.8); var s = Seen(pid: pid, id: id, app: name), lines: [String] = [], at: [Int: Int] = [:], words: [(String, CGRect)] = [], size = 0, nodes = 0; let end = Date() + 3
         let top = win.flatMap { read($0.el) }; s.win = win; s.all = every; s.focus = focusWindow(pid, every)
         s.title = top?.item.label ?? ""; s.sheet = win.flatMap { over($0.el, pid) }; s.frame = s.sheet?.frame ?? top?.item.frame ?? .zero; let focus = el(get(app, "AXFocusedUIElement")), all = CGDisplayBounds(CGMainDisplayID()).union(s.frame)
         func add(_ l: String) { if lines.last != l { lines.append(l); size += l.count } }
@@ -233,10 +235,10 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
                 if textRoles.contains(i.role), !i.secure { l += i.value.isEmpty ? " (empty)" : ": \(i.value.prefix(300))" }
                 if i.role == "AXPopUpButton", !i.value.isEmpty, i.value != i.label { l += ": \(i.value.prefix(120)) (chosen now)" }
                 if ["checkbox", "option", "switch"].contains(kind), !i.value.isEmpty { l += i.value == "0" ? " (off)" : " (on)" } else if r.on { l += " (selected)" }
-                if let focus, CFEqual(focus, e) { l += " (typing goes here)" }; if i.human { l += " (only the user may do this)" }; add(l)
+                if let focus, CFEqual(focus, e) { l += " (typing goes here)" }; if i.human { l += " (only the user may do this)" }; add(l); at[s.items.count - 1] = lines.count - 1
                 if textRoles.contains(i.role) || ["button", "link", "tab", "menu"].contains(kind) { for k in r.kids { if let m = read(k), m.item.role == "AXMenu", m.item.frame.height > 1 { go(k, all, depth + 1, false) } }; return }
                 if kind == "row" { row = true }
-            } else if i.role == "AXStaticText" || i.role == "AXHeading" { let t = i.value.isEmpty ? i.label : i.value; if !t.isEmpty, !(inRow && s.items.last?.label.contains(t.prefix(60)) == true) { add(String(t.prefix(400))) }; if i.role == "AXStaticText" { return } }
+            } else if i.role == "AXStaticText" || i.role == "AXHeading" { let t = i.value.isEmpty ? i.label : i.value; if !t.isEmpty, !(inRow && s.items.last?.label.contains(t.prefix(60)) == true) { add(String(t.prefix(400))); if real, words.count < 400 { words.append((t.trimmed, seen)) } }; if i.role == "AXStaticText" { return } }
             else if i.role == "AXImage", r.named { add("(picture: \(i.label.prefix(80)))") }
             if i.role == "AXScrollArea" || i.role == "AXWebArea", real, seen.width * seen.height > s.area.width * s.area.height { s.area = seen; s.pane = e }
             if i.role == "AXScrollArea", real { clip = clip.intersection(i.frame) }
@@ -254,6 +256,27 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             for k in b.kids.dropFirst() { guard let m = read(k), !m.item.label.isEmpty else { continue }; s.items.append(m.item); names.append("[\(s.items.count)] \(m.item.label)"); if m.on { for x in m.kids { size = min(size, 6000); go(x, all, 1, false) } } }
             if !names.isEmpty { lines.append("Menu bar: " + names.joined(separator: ", ")) }
         }
+        // Nine buttons called "Add to cart": which one belongs to what is said behind each, or he takes the one beside it.
+        let twins = Dictionary(grouping: at.keys.filter { !s.items[$0].label.isEmpty && !textRoles.contains(s.items[$0].role) && s.items[$0].role != "AXRow" }) { s.items[$0].role + "|" + s.items[$0].label }.values.filter { $0.count > 1 }
+        var left = 60
+        for g in twins { for n in g where left > 0 && Date() < end + 1 {
+            left -= 1; let me = s.items[n], others = g.filter { $0 != n }.map { CGPoint(x: s.items[$0].frame.midX, y: s.items[$0].frame.midY) }; var x = me.el, home: AXUIElement?
+            // The largest thing around it that holds none of the others.
+            for _ in 0..<7 { guard let y = el(get(x, "AXParent")), let r = read(y), !["AXWebArea", "AXWindow", "AXScrollArea"].contains(r.item.role), !others.contains(where: r.item.frame.contains) else { break }; home = y; x = y }
+            func clean(_ t: String) -> String { t.replacing(regex: "\\s+", with: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ·-–—|,:;")) }
+            var t = home.map { clean(inner($0).replacingOccurrences(of: me.label, with: "")) } ?? ""
+            if t.count < 2 {
+                // Pages leave out the box around it. Then it is the words right beside or above it, unless they stand nearer to another one.
+                let spots: [CGRect] = g.filter { $0 != n }.map { s.items[$0].frame }; var mine: [(String, CGFloat)] = []
+                for (word, f) in words where word.count > 1 {
+                    let d = between(f, me.frame), column = f.minX < me.frame.maxX && f.maxX > me.frame.minX, line = f.minY < me.frame.maxY && f.maxY > me.frame.minY
+                    guard d < 160, column || line || d < 30, !spots.contains(where: { between(f, $0) < d }) else { continue }; mine.append((word, d))
+                }
+                guard let near = mine.map({ $0.1 }).min() else { continue }; t = clean(mine.filter { $0.1 <= near + 14 }.prefix(4).map { $0.0 }.joined(separator: " "))
+            }
+            guard t.count > 1 else { continue }
+            s.items[n].of = "\"\(t.prefix(60))\""; if let k = at[n] { lines[k] += " of " + s.items[n].of }
+        } }
         s.text = lines.joined(separator: "\n"); return s
     }
     nonisolated private static func off<T: Sendable>(_ f: @escaping @Sendable () -> T) async -> T { await withCheckedContinuation { c in DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: f()) } } }
@@ -306,10 +329,17 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         guard k.count > 2 else { return nil }; if let i = names.firstIndex(where: { $0.hasPrefix(k) || $0.contains(k) && k.count > 3 }) { return all[i] }
         let near = names.enumerated().map { ($0.offset, Mac.distance($0.element, k)) }.min { $0.1 < $1.1 }; return near.flatMap { k.count > 3 && $0.1 <= max(1, k.count / 5) ? all[$0.0] : nil }
     }
+    /// Said with each request: which app the user is in, and its window when he may see that app anyway.
+    static func inFront(_ b: Brain) -> String {
+        guard Config.trial == nil, let a = Config.only.flatMap({ NSRunningApplication(processIdentifier: $0) }) ?? NSWorkspace.shared.frontmostApplication, let id = a.bundleIdentifier, id != Bundle.main.bundleIdentifier, id != "com.apple.loginwindow", !refuses(id, called(a)) else { return "" }
+        var t = ""; if AXIsProcessTrusted(), Overdrive.on || b.allowed.contains(id) { let e = AXUIElementCreateApplication(a.processIdentifier); AXUIElementSetMessagingTimeout(e, 0.2); t = el(get(e, "AXFocusedWindow")).flatMap { get($0, "AXTitle") as? String } ?? "" }
+        if !t.isEmpty { b.sawOutside = true }
+        return "\n(The app: \(called(a)) is in front\(t.isEmpty ? "" : ", with the window \"\(t.prefix(80))\"").)"
+    }
     /// Every open app with its windows, the one in front first.
     static func list(_ b: Brain) async -> String {
         let me = NSWorkspace.shared.frontmostApplication?.processIdentifier, apps = openApps.sorted { ($0.processIdentifier == me ? 0 : 1) < ($1.processIdentifier == me ? 0 : 1) }, ok = AXIsProcessTrusted()
-        let who = apps.map { ($0.processIdentifier, called($0), refuses($0.bundleIdentifier ?? "", called($0)), onlyLooks($0.bundleIdentifier ?? "", called($0)), $0.isHidden) }
+        let who = apps.filter { Config.only == nil || $0.processIdentifier == Config.only }.map { ($0.processIdentifier, called($0), refuses($0.bundleIdentifier ?? "", called($0)), onlyLooks($0.bundleIdentifier ?? "", called($0)), $0.isHidden) }
         if ok { b.sawPrivate = true; b.sawOutside = true }
         let lines: [String] = await off {
             let box = Slots(who.count)
@@ -321,6 +351,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         return "Open apps:\n" + lines.joined(separator: "\n")
     }
     private static func may(_ a: NSRunningApplication, _ b: Brain) async -> String? {
+        if let o = Config.only, a.processIdentifier != o { return "Only the practice window can be used here." }
         let id = a.bundleIdentifier ?? "", n = called(a); if refuses(id, n) { return "\(n) is off limits: it holds passwords or sign-ins. The user must do that part." }
         if !b.allowed.contains(id) {
             guard await b.ronin.confirm("Let me see and use \(n)?", "What is on its window goes to \(b.who). I'll still ask before I send, buy or delete anything.") else { return Tools.no }
@@ -365,7 +396,8 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if let no = trusted(b) { return no }; var a: NSRunningApplication?
         // "Gmail" is a page in the browser. Apple's Mail is another thing, and is not opened for it.
         if ["mail", "gmail"].contains(Mac.key(app)), b.said.groups("\\bg ?mail\\b") != nil, b.asked.lowercased().groups("(?<!g )\\bmail app\\b|apple mail|\\b(?:open|to) (?:the |my )?mail$") == nil { return "The user means Gmail, which is a web page in their browser, not the Mail app. go_to_tab with \"mail.google.com\", or open_url if there is no such tab, then browser_page to read the list." }
-        if app.isEmpty {
+        if let o = Config.only { a = NSRunningApplication(processIdentifier: o)
+        } else if app.isEmpty {
             a = NSWorkspace.shared.frontmostApplication; if a?.bundleIdentifier == "com.apple.loginwindow" { return "The Mac is locked, so I can't use the screen." }
             if a == nil || a?.bundleIdentifier == Bundle.main.bundleIdentifier || refuses(a?.bundleIdentifier ?? "", a.map(called) ?? "") { return "The app in front is not one I look at. Name one of the others.\n" + (await list(b)) }
         } else if ["ronin", "roninmenu", "roninpanel", "roninapp"].contains(Mac.key(app)) { return "That is your own panel, not an app you can use. Its chat is cleared when the user says \"clear the chat\"; everything about you is changed in your Settings, which the user opens from the menu bar."
@@ -644,6 +676,12 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     private static func seenOutside(_ i: Item, _ s: Seen) -> Bool { !s.area.intersects(i.frame) && s.frame.intersects(i.frame) && s.pane.map { p in var x: AXUIElement? = i.el; for _ in 0..<40 { guard let y = x else { return false }; if CFEqual(y, p) { return true }; x = el(get(y, "AXParent")) }; return false } == true }
 
     // MARK: click
+    /// Spending money is never a guess, in Overdrive neither: the user has to have said something about buying in this talk.
+    private static func unasked(_ b: Brain, _ l: String) -> String? {
+        guard l.trimmed.groups("(?i)^(?:(?:proceed|go|continue) to (?:check ?out|payment)|check ?out(?: now)?|buy(?: it)?(?: now)?|pay(?: now)?(?: with .*)?|pay \\W?\\d.*|purchase|subscribe(?: now)?|place (?:your |my |the )?order|order now|confirm (?:and pay|order|payment|purchase)|complete (?:order|purchase|payment))[ .!→›>]*$") != nil,
+              b.said.groups("(?i)\\b(?:buy|buying|pay|paying|order|ordering|purchase|check ?out|subscribe|book|booking|get me|payment)\\b") == nil else { return nil }
+        return "Not clicked: \"\(l)\" is about paying, and the user said nothing about buying. They said: \"\(b.asked.prefix(200))\". If the rest is done, stop here and tell them it is ready for them to pay."
+    }
     /// The named thing at a spot, or nil when there is only a picture there.
     private static func under(_ p: CGPoint, _ s: Seen) -> Item? {
         var h: AXUIElement?; guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(s.pid), Float(p.x), Float(p.y), &h) == .success, let h, let r = read(h) else { return nil }
@@ -664,11 +702,12 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if item?.secure == true, !Overdrive.on { return "That is a password box. The user must fill it in: call wait_for_user." }
         if item?.human == true || s.human.map({ h in (at ?? item.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }).map(h.contains) == true }) == true { return forUser }
         if let i = item, i.role == "AXPopUpButton", !i.value.isEmpty, webby(s), !right, !front { return "Nothing was clicked: this is a drop-down, now set to \"\(i.value)\". Set it with {\"do\":\"choose\",\"name\":\"\(i.label)\",\"text\":\"the option\"} in do_steps, or type_text with its number; a wrong name answers with the options." }
-        let own = item?.label ?? "", l = own.isEmpty ? thing : own, what = l.isEmpty ? (item?.text == true ? "the text box" : "") : "\"\(l)\""; let kind = item.flatMap { useful[$0.role] }, code = s.id.groups(coder) != nil
+        let own = item?.label ?? "", l = own.isEmpty ? thing : own, what = l.isEmpty ? (item?.text == true ? "the text box" : "") : "\"\(l)\"" + (item.map { $0.of.isEmpty ? "" : " of \($0.of)" } ?? ""); let kind = item.flatMap { useful[$0.role] }, code = s.id.groups(coder) != nil
         let must = guarded(s, item) || code && serious(l), risky = must || !(toy(s) && item?.role == "AXButton") && (serious(l) || what.isEmpty || own.isEmpty && !thing.isEmpty || serious(thing) || (at != nil && kind == nil && item?.role != "word") || code || (double && s.id == "com.apple.finder"))
         // Found outside what shows: it is brought into view first, or the click would land beside the window.
         if at == nil, let i = item, i.role != "AXMenuItem", i.role != "AXMenuBarItem", !s.frame.contains(CGPoint(x: i.frame.midX, y: i.frame.midY)) || !s.area.isEmpty && seenOutside(i, s) { AXUIElementPerformAction(i.el, "AXScrollToVisible" as CFString); try? await Task.sleep(for: .milliseconds(150)); if let f = read(i.el)?.item.frame { item!.frame = f } }
         let p = at ?? CGPoint(x: item!.frame.midX, y: item!.frame.midY)
+        if let no = unasked(b, own.isEmpty ? thing : own) { return no }
         if Overdrive.on, Overdrive.noTap(own.isEmpty || thing.isEmpty ? l : own + " " + thing, menu: item?.role == "AXMenuItem", app: s.id) { return Overdrive.noTapWord }
         if risky, !(item?.role == "AXMenuBarItem") { if near { Ring.shared.show(p) }; defer { Ring.shared.hide() }; guard await ask(b, "Click \(what.isEmpty ? "here" : what) in \(s.app)?", own.isEmpty ? "I can't read what this button is called\(thing.isEmpty ? "" : ", I found it by its looks").\(near ? " The blue ring shows it." : "")" : s.title, always: must) else { return Tools.no } }
         if !front { await show(b, p, s, "\(right ? "Right-click" : double ? "Double-click" : "Click")\(l.isEmpty ? "" : " \(l)")", item?.frame) }
@@ -742,6 +781,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         let at = found + l.map { n, t, _ -> (CGRect, String) in let i = s.items[n - 1]; return (i.role == "word" ? i.frame : read(i.el)?.item.frame ?? i.frame, t) }.filter { $0.0.width > 1 }
         guard !at.isEmpty else { return "That isn't visible any more. Look again." }
         b.ronin.step("Showing you", quiet: true); if !b.ronin.headless || b.ronin.agree { Hand.shared.hide(); Marks.shared.show(at) }; went = true
+        if Config.only != nil { for (r, _) in at { print("  mark \(Int(r.minX - s.frame.minX)) \(Int(r.minY - s.frame.minY)) \(Int(r.width)) \(Int(r.height))") } }
         let f = s.frame, m = CGPoint(x: at[0].0.midX - f.minX, y: at[0].0.midY - f.minY), third = { (v: CGFloat, a: String, b: String, c: String) in v < 0.34 ? a : v < 0.67 ? b : c }
         return "It is circled on the screen now, for eight seconds\(at.count == 1 && f.width > 0 && f.height > 0 ? ": \(third(m.y / f.height, "in the upper part", "half way down", "in the lower part")), \(third(m.x / f.width, "on the left", "in the middle", "on the right"))" : ""). Tell the user in a few words what they see there."
     }
@@ -950,6 +990,50 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if near { if let no = await point(p, s.pid, { turn($0).forEach(post) }) { return no } }
         else { await rouse(s); for e in turn(p) { aim(e, p, s); e.setIntegerValueField(.eventSourceUserData, value: mine); e.postToPid(s.pid); try? await Task.sleep(for: .milliseconds(16)) } }
         return await after("Scrolled \(d).", b, s)
+    }
+
+    // MARK: at once, without a brain
+    /// "Scroll down", "a bit more", "next tab": what your own hand would do in the window you are in. Nil when it is anything else, or when he can't be sure of the window: then the brain takes it.
+    static func atOnce(_ t: String, _ r: Ronin) async -> String? {
+        guard let w = move(t) else { return nil }
+        if Config.trial != nil { r.step(w.say); rolled = w.way.isEmpty ? nil : (w.way, Date()); return w.say }
+        guard AXIsProcessTrusted(), let a = NSWorkspace.shared.frontmostApplication, let id = a.bundleIdentifier, id != Bundle.main.bundleIdentifier, !refuses(id, called(a)) else { return nil }; let pid = a.processIdentifier
+        guard w.way.isEmpty else {
+            // Where your pointer is, if that is in this window; else in the middle of it.
+            let l = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+            // The front one that can be seen: browsers keep a clear strip above theirs.
+            let mine = l.filter { $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0.05 }
+            guard let f = mine.lazy.compactMap({ ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } }).first(where: { $0.height > 80 && $0.width > 80 }) else { return nil }
+            let here = CGEvent(source: nil)?.location ?? .zero, p = f.contains(here) && top(here) == pid ? here : CGPoint(x: f.midX, y: f.midY), side = ["left", "right"].contains(w.way)
+            let px = w.far == .end ? 200_000 : Double(side ? f.width : f.height) * (w.far == .bit ? 0.25 : w.far == .lot ? 2.4 : 0.8), n = Int32(px / 10) * (["up", "left"].contains(w.way) ? 1 : -1)
+            let no = await point(p, pid) { q in for _ in 0..<10 { let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: side ? 0 : n, wheel2: side ? n : 0, wheel3: 0); e?.location = q; post(e) } }
+            guard no == nil else { return nil }; r.step(w.say, quiet: true); rolled = (w.way, Date()); return ""
+        }
+        guard isBrowser(id), let c = codes[w.key] else { return nil }; aside?(true); defer { aside?(false) }; try? await Task.sleep(for: .milliseconds(40))
+        if Task.isCancelled { return "" }; key(c, w.mods, pid); r.step(w.say, quiet: true); rolled = nil; return ""
+    }
+    private enum Far { case bit, page, lot, end }
+    /// The last way he scrolled at once, for "a bit more".
+    private static var rolled: (way: String, at: Date)?
+    private static func move(_ t: String) -> (way: String, far: Far, key: String, mods: CGEventFlags, say: String)? {
+        func roll(_ w: String, _ f: Far) -> (String, Far, String, CGEventFlags, String) { (w, f, "", [], f == .end ? "Scrolling to the \(w == "up" ? "top" : "bottom")" : "Scrolling \(w)") }
+        let on = "(?: (?:on |in )?(?:the |this |that )?(?:page|screen|window|site|article|document|list))?"
+        if let g = t.groups("^(?:scroll|page)\(on)(?: (?:it|this))? (up|down|left|right)\(on)(?: (?:by )?((?:just )?(?:a |one )?(?:little|tiny|bit|touch)(?: bit)?(?: more)?|slightly|(?:a )?lot(?: more)?|much more|(?:some |once )?more|further|again|a page|one page))?\(on)$") {
+            return roll(g[1].lowercased(), g[2].groups("little|tiny|bit|touch|slightly") != nil ? .bit : g[2].groups("lot|much") != nil ? .lot : .page)
+        }
+        if let g = t.groups("^(?:scroll|go|jump|take me)(?: all the way)?(?: back)?(?: (?:up|down))? to the (?:very )?(top|bottom|end|start|beginning)(?: of (?:the |this )(?:page|site|article|document|list))?$") { return roll(["bottom", "end"].contains(g[1].lowercased()) ? "down" : "up", .end) }
+        if let g = t.groups("^scroll all the way (up|down)$") { return roll(g[1].lowercased(), .end) }
+        if let r = rolled, Date().timeIntervalSince(r.at) < 20 {
+            if t.groups("^(?:(?:just )?(?:a |one )?(?:little|tiny)? ?(?:bit )?(?:more|further)|(?:keep|go) (?:going|on)|again|once more|more)$") != nil { return roll(r.way, t.groups("little|bit|tiny") != nil ? .bit : .page) }
+            if t.groups("^(?:back|(?:back )?(?:up|down)|too far|back a (?:bit|little))(?: (?:again|a (?:bit|little)))?$") != nil { let o = ["up": "down", "down": "up", "left": "right", "right": "left"][r.way]!; let w = t.groups("\\b(up|down)\\b")?[1].lowercased() ?? o; return roll(w, .bit) }
+        }
+        // Only things a browser does and you can take back at once. Closing a tab isn't one of them. The tab beside it is ⌘⇧[ and ]: ctrl+tab goes by what was used last in some browsers.
+        let keys: [(String, String, CGEventFlags, String)] = [
+            ("^(?:open |make |give me )?(?:a |an? empty )?new tab$", "t", .maskCommand, "New tab"), ("^(?:go to |switch to |show )?(?:the )?next tab$", "]", [.maskCommand, .maskShift], "Next tab"),
+            ("^(?:go to |switch to |go back to |show )?(?:the )?previous tab$", "[", [.maskCommand, .maskShift], "Previous tab"), ("^(?:re-?open|bring back)(?: the| my)?(?: last)?(?: closed)? tab$", "t", [.maskCommand, .maskShift], "Opening the closed tab again"),
+            ("^(?:go )?back(?: (?:a|one) page| to the (?:last|previous) page)?$", "[", .maskCommand, "Back"), ("^go forward(?: (?:a|one) page)?$", "]", .maskCommand, "Forward"),
+            ("^(?:refresh|reload)(?: (?:the |this )?(?:page|tab|site))?$", "r", .maskCommand, "Loading it again"), ("^zoom in(?: a (?:bit|little))?$", "=", .maskCommand, "Bigger"), ("^zoom out(?: a (?:bit|little))?$", "-", .maskCommand, "Smaller"), ("^(?:reset (?:the )?zoom|normal zoom)$", "0", .maskCommand, "Normal size")]
+        return keys.first { t.groups($0.0) != nil }.map { ("", .page, $0.1, $0.2, $0.3) }
     }
 
     // MARK: your hand on the mouse wins, but only where he is in your way

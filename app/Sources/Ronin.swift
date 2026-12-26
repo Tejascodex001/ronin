@@ -187,8 +187,8 @@ import SwiftUI
         smile?.cancel(); glad = false
         var text = text; let (said, job) = await brain.turn(text, cfg); if Task.isCancelled { return }; if let said { Trail.add("ASKED \(text)"); Trail.add("  \(said)"); brain.beside(text, said); tell(said); return }; text = job
         if let s = Knowhow.teach(text) { tell(s); return }
-        if let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); brain.beside(text, done); tell(done); return }
-        if let done = await sensed(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); brain.beside(text, done); tell(done); return }; if Task.isCancelled { return }
+        if Config.only == nil, let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); brain.beside(text, done); tell(done); return }
+        if Config.only == nil, let done = await sensed(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); brain.beside(text, done); tell(done); return }; if Task.isCancelled { return }
         guard hasBrain else {
             tell((cfg.minds.isEmpty ? "I don't have a brain to think with yet. Pick one in Settings, Brain." : "All my brains are switched off in Settings.") + " I can still open apps and sites, search the web, find files, set reminders, take notes, and control sound."); return
         }
@@ -360,6 +360,7 @@ import SwiftUI
         if let g = t.groups("^(?:set |start )?(?:a |an )?(?:timer (?:for|of) )?(\\d+(?:\\.\\d+)?|an?) ?-?(second|minute|min|hour)s?(?: timer)?(?: for (.+))?$"), t.groups("timer") != nil {
             let n = Double(g[1]) ?? 1; return timer(g[2].hasPrefix("s") ? n / 60 : g[2].hasPrefix("h") ? n * 60 : n, g[3])
         }
+        if !far, let s = await Screen.atOnce(t, self) { return s }
         // "Go to my browser", "go to YouTube", "open a new tab and go to Wikipedia". Words that are also parts of a page or of the settings stay with the brain, which knows what is open.
         if let g = t.groups("^(?:open|make|get)(?: me)?(?: an?| one)? new tab,?(?: and)?(?: then)? (?:go to|goto|open) (.+)$"), let u = Mac.site(g[1]) { step("Opening \(u.host() ?? "")"); return await Tabs.show(u) }
         // "My RDR browser": a name that was heard wrong. When no app is called that, it is the one browser that is yours.

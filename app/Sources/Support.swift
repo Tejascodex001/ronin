@@ -28,8 +28,11 @@ struct Config: Codable {
     /// For the test bench only: memory, notes and old copies go to this folder, and nothing shows on the screen or leaves the Mac. The real app has no such switch.
     #if RONIN_TEST
     static let trial: URL? = Set(CommandLine.arguments).isDisjoint(with: ["--ask", "--tool", "--remote", "--talk"]) ? nil : ProcessInfo.processInfo.environment["RONIN_TRIAL"].map { URL(filePath: $0) }
+    /// For a test in a practice window: he has only his eyes and hands, and only in this one program. Nothing else on the Mac can be reached.
+    static let only: pid_t? = ProcessInfo.processInfo.environment["RONIN_ONLY"].flatMap { pid_t($0) }
     #else
     static let trial: URL? = nil
+    static let only: pid_t? = nil
     #endif
     static let memory = (trial ?? dir).appending(path: "memory.md")
     /// Settings, memory and words are nobody else's business: other accounts on this Mac can't look into the folder.

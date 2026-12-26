@@ -77,6 +77,8 @@ extension Brain {
             if l.count == 1 { return l[0] }; guard let id = await ronin.choose(title, l.map { .init(id: $0.mind.id, title: $0.title, note: $0.note) }) else { return nil }; return l.first { $0.mind.id == id }
         }
         switch w.kind {
+        // Nobody was switched: then "go back" means the page.
+        case .back where chosen == nil && text.groups("(?i)\\bgo back[.! ]*$") != nil: return (nil, text)
         case .back: chosen = nil; ronin.by = cfg.minds.first(where: \.on)?.by ?? ""; return ("Back to \(cfg.minds.first(where: \.on)?.name ?? "the usual brain").", "")
         case .any:
             guard all.count > 1 else { return ("\(now) is the only brain I have. You can add more in Settings, Brain.", "") }

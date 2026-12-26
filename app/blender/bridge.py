@@ -274,6 +274,20 @@ def frame(*names):
     if v and m and v[3].view_perspective != "CAMERA": v[3].view_location = m[0]; v[3].view_distance = m[1] * 1.5
 def stand():
     v = view(); return (tuple(v[3].view_location), v[3].view_distance, tuple(v[3].view_rotation), v[3].view_perspective, v[2].shading.type) if v else None
+OWN = [(0.7159, 0.4392, 0.3177, 0.4415)]   # how Blender starts, or how the view was turned here last: anything else is the user's own look at it
+def best_side(q):
+    """The view turned around the upright just far enough that what sticks out, a handle or a wing, is seen from the side and doesn't point at the user."""
+    if not any(abs(abs(sum(a * b for a, b in zip(q, o))) - 1) < 1e-3 for o in OWN): return q
+    g = bpy.context.evaluated_depsgraph_get(); p = []
+    for o in built():
+        e = o.evaluated_get(g)
+        with contextlib.suppress(RuntimeError):   # curves and letters have a shape too, lights and the like have none
+            v = e.to_mesh().vertices; p += [e.matrix_world @ v[i].co for i in range(0, len(v), len(v) // 400 + 1)]; e.to_mesh_clear()
+    if len(p) < 4: return q
+    def wide(a): x = Quaternion((0, 0, 1), a) @ q @ Vector((1, 0, 0)); l = [x.dot(c) for c in p]; return max(l) - min(l)
+    l = [(math.radians(a), wide(math.radians(a))) for a in range(-90, 91, 5)]; top = max(w for _, w in l)
+    if wide(0) > 0.92 * top: return q
+    return Quaternion((0, 0, 1), min((a for a, w in l if w >= 0.96 * top), key=abs)) @ q
 def turn_to(was, d):
     """The user sees what he built: the view glides there when the work is tiny, cut off or out of sight, and shows real materials once there are any. A view that is good, or that was just set, stays."""
     v = view(); m = middle()
@@ -282,17 +296,20 @@ def turn_to(was, d):
     if now[4] == was[4] == "SOLID" and any(o.type == "MESH" and o.name != FLOOR and any(o.data.materials) for o in bpy.context.scene.objects): paint(); v[2].shading.type = "MATERIAL"
     if now[:4] != was[:4] or r.view_perspective == "CAMERA": return
     if 0.6 * far < r.view_distance < 1.7 * far and (r.view_location - m[0]).length < 0.35 * m[1]: return
-    a, b, n = r.view_location.copy(), r.view_distance, [0]
+    a, b, n = r.view_location.copy(), r.view_distance, [0]; q = r.view_rotation.copy(); z = best_side(q); OWN[1:] = [tuple(z)]
     def step(last=[None]):
         with contextlib.suppress(Exception):
-            if last[0] and (tuple(r.view_location), r.view_distance) != last[0]: return None   # the user turned it meanwhile
-            n[0] += 1; t = 1 if bpy.app.background else min(1, n[0] / 24); t = t * t * (3 - 2 * t); r.view_location = a.lerp(m[0], t); r.view_distance = b * (far / b) ** t; last[0] = tuple(r.view_location), r.view_distance; v[1].tag_redraw()
+            if last[0] and (tuple(r.view_location), r.view_distance, tuple(r.view_rotation)) != last[0]: return None   # the user turned it meanwhile
+            n[0] += 1; t = 1 if bpy.app.background else min(1, n[0] / 24); t = t * t * (3 - 2 * t); r.view_location = a.lerp(m[0], t); r.view_distance = b * (far / b) ** t; r.view_rotation = q.slerp(z, t); last[0] = tuple(r.view_location), r.view_distance, tuple(r.view_rotation); v[1].tag_redraw()
             return 0.02 if t < 1 else None
     if step(): bpy.app.timers.register(step)
-def middle(names=()):
+def built(names=()):
     bpy.context.view_layer.update(); l = [o for o in bpy.context.scene.objects if (o.name in names if names else o.type not in ("LIGHT", "CAMERA", "EMPTY", "LIGHT_PROBE") and o.name != FLOOR and not o.hide_get() and not o.hide_render)]
     if not names:   # a big floor or wall would make everything else tiny
         far = sorted(max(o.dimensions) for o in l); l = [o for o in l if not (min(o.dimensions) < 0.02 * max(o.dimensions) and max(o.dimensions) > 2.5 * far[len(far) // 2] )] or l
+    return l
+def middle(names=()):
+    l = built(names)
     if not l: return None
     c = [o.matrix_world @ Vector(p) for o in l for p in (o.bound_box if o.type != "EMPTY" else [(0, 0, 0)])]; lo = Vector([min(p[i] for p in c) for i in range(3)]); hi = Vector([max(p[i] for p in c) for i in range(3)])
     return (lo + hi) / 2, max((hi - lo).length, 0.2)
@@ -363,6 +380,30 @@ def front(l, c):
     top = max(q.z for q in p); low = min(q.z for q in p); high = [q for q in p if q.z > low + 0.8 * (top - low)]; d = sum((q - c for q in high), Vector()) / len(high); size = max(max(q[i] for q in p) - min(q[i] for q in p) for i in (0, 1))
     if math.hypot(d.x, d.y) < 0.12 * size: return -math.pi / 2
     return round((math.atan2(d.y, d.x) + math.pi) / (math.pi / 2)) * math.pi / 2
+def turned(name, outline, soft=None):
+    """A round body, as if turned on a wheel: cup, vase, bottle, bowl, wheel. outline: (radius, height) points from the middle of the bottom up the outside and, when it is hollow, back down the inside to the middle. Corners come out a little round; soft says how much."""
+    l = [Vector((max(0, float(r)), float(z))) for r, z in outline]
+    if len(l) < 2: raise ValueError("turned takes at least two (radius, height) points")
+    shut = l[0].x > 1e-6 and l[-1].x > 1e-6 and len(l) > 2
+    if shut and (l[0] - l[-1]).length < 1e-6: l.pop()
+    big = max(max(q.x for q in l) * 2, max(q.y for q in l) - min(q.y for q in l)); soft = 0.015 * big if soft is None else soft; n = len(l); line = []
+    for i, q in enumerate(l):
+        u, v = l[i - 1] - q, l[(i + 1) % n] - q; k = min(soft, 0.45 * u.length, 0.45 * v.length)
+        if k < 1e-6 or q.x < 1e-6 or not shut and i in (0, n - 1): line.append(q); continue
+        a, c = q + u.normalized() * k, q + v.normalized() * k; line += [a.lerp(q, t).lerp(q.lerp(c, t), t) for t in (0, .25, .5, .75, 1)]
+    b = bmesh.new(); N = 96; rings = []
+    for q in line: rings.append([b.verts.new((0, 0, q.y))] * N if q.x < 1e-6 else [b.verts.new((q.x * math.cos(2 * math.pi * i / N), q.x * math.sin(2 * math.pi * i / N), q.y)) for i in range(N)])
+    for x, y in list(zip(rings, rings[1:])) + ([(rings[-1], rings[0])] if shut else []):
+        for i in range(N):
+            f = list(dict.fromkeys((x[i], x[(i + 1) % N], y[(i + 1) % N], y[i])))
+            if len(f) > 2: b.faces.new(f)
+    bmesh.ops.recalc_face_normals(b, faces=b.faces); m = bpy.data.meshes.new(name); b.to_mesh(m); b.free(); m.shade_smooth(); m.set_sharp_from_angle(angle=math.radians(40))
+    o = bpy.data.objects.new(name, m); bpy.context.collection.objects.link(o); return o
+def tube(name, points, thick=0.05):
+    """A smooth bent bar through the points, thick is its radius: handle, pipe, cable, rail."""
+    c = bpy.data.curves.new(name, "CURVE"); c.dimensions = "3D"; c.resolution_u = 24; c.bevel_depth = thick; c.bevel_resolution = 8; c.use_fill_caps = True; s = c.splines.new("BEZIER"); s.bezier_points.add(len(points) - 1)
+    for q, p in zip(s.bezier_points, points): q.co = p; q.handle_left_type = q.handle_right_type = "AUTO"
+    o = bpy.data.objects.new(name, c); bpy.context.collection.objects.link(o); return o
 def ring(names, count, radius, name="Part", around=(0, 0), start=-90, look_in=True):
     """The same thing several times in a circle, each a whole copy: ring(["Seat", "Leg 1"...], 6, 1.4, "Chair") gives "Chair 1 Seat" and so on, and takes the first one away. They look to the middle, with the tall side (a chair's back) outside."""
     l = parts(names); c = center(l); out = []; ahead = front(l, c)
@@ -408,7 +449,7 @@ def run(q):
     a = scene(); was = stand(); out = io.StringIO(); err = ""; before = touching(solid()) if q.get("code") else set()
     if q.get("open"): bpy.ops.wm.open_mainfile(filepath=q["open"], use_scripts=False); KEEP.clear(); THINGS.clear(); a = scene()
     if q.get("code"):
-        c, left = check(q["code"]); g = {"__builtins__": SAFE, **CAN, "Vector": Vector, "Euler": Euler, "Matrix": Matrix, "Quaternion": Quaternion, "look_from": look_from, "frame": frame, "show_as": show_as, "material": material, "studio": studio, "move": move, "ring": ring, **{k: x for k, (kind, n) in THINGS.items() if (x := getattr(bpy.data, kind).get(n)) is not None}, **{k: v for k, v in KEEP.items() if k[0] != " "}}; me = threading.get_ident(); over = threading.Event()
+        c, left = check(q["code"]); g = {"__builtins__": SAFE, **CAN, "Vector": Vector, "Euler": Euler, "Matrix": Matrix, "Quaternion": Quaternion, "look_from": look_from, "frame": frame, "show_as": show_as, "material": material, "studio": studio, "move": move, "ring": ring, "turned": turned, "tube": tube, **{k: x for k, (kind, n) in THINGS.items() if (x := getattr(bpy.data, kind).get(n)) is not None}, **{k: v for k, v in KEEP.items() if k[0] != " "}}; me = threading.get_ident(); over = threading.Event()
         def stop():
             if not over.wait(LONG): ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(me), ctypes.py_object(Timeout))
         threading.Thread(target=stop, daemon=True).start()
