@@ -1,0 +1,33 @@
+App: Planner (in front), window "Team planner"
+[1] button "Board"
+[2] button "Calendar"
+[3] button "Reports"
+[4] text box "Find a task" (empty)
+[5] button "Notifications"
+[6] button "Profile"
+[7] button "+ New task"
+[8] button "My tasks"
+[9] button "Overdue"
+[10] button "Archive"
+[11] button "Trash"
+Storage: 7.2 of 15 GB used
+[12] button "Filter"
+[13] button "Sort by date"
+[14] button "Export"
+[15] row "Paint the front door · Noor · 4 March · Open"
+[16] button "Done" of "Paint the front door"
+[17] row "Order 40 chairs · Mateo · 6 March · Waiting"
+[18] button "Done" of "Order 40 chairs"
+[19] row "Print the menu cards · Sunita · 9 March · Open"
+[20] button "Done" of "Print the menu cards"
+[21] row "Call the electrician · Oliver · 2 March · Overdue"
+[22] button "Done" of "Call the electrician"
+[23] row "Book the band · Fatima · 21 March · Open"
+[24] button "Done" of "Book the band"
+Order 40 chairs
+Shop: Hallmann, 23.50 each
+Shop: Birk and Sons, 21.90 each, delivery 95
+Mateo: Birk can only deliver on 12 March.
+[25] button "Edit"
+[26] button "Add a comment"
+[27] button "Assign"

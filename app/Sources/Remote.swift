@@ -49,7 +49,7 @@ import Network
     }
     /// Listens where he should, and nowhere else.
     private func settle() {
-        rest(kept.on && (kept.awake || r?.far == true && r?.busy == true))
+        rest(kept.on && (kept.awake || r?.far == true && r?.working == true))
         let ip = kept.on ? only?.ip ?? Remote.tailnet() : nil, port = only?.port ?? kept.port, want = ip.map { "\($0):\(port)" }
         if want == nil { trouble = kept.on ? "Tailscale isn't connected on this Mac. Open Tailscale and sign in, then this starts by itself." : "" }
         if want == aim, listener != nil || want == nil { return }   // it is there, or on its way

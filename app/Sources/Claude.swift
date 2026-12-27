@@ -14,7 +14,7 @@ import Foundation
     /// One message and its answer. Whatever arrives for an answer that was cut off is thrown away.
     private final class Turn {
         let words: AsyncThrowingStream<String, Error>, out: AsyncThrowingStream<String, Error>.Continuation, brain: Brain
-        var said: String?, tools: [Task<Void, Never>] = [], running = 0, any = false
+        var picture: Data?, said: String?, tools: [Task<Void, Never>] = [], running = 0, any = false
         init(_ b: Brain, _ s: String) { brain = b; said = s; (words, out) = AsyncThrowingStream.makeStream() }
     }
     private var p: Process?, input: FileHandle?, reader: Task<Void, Never>?, key = "", idle: Task<Void, Never>?, errors = Buffer()
@@ -38,7 +38,7 @@ import Foundation
     }
     /// Answers one message. `earlier` is the talk so far, used only when a new session has to start.
     /// Cancelling the task cuts the answer off but keeps the session, so Claude still knows what was said and done.
-    func ask(_ text: String, earlier: String, account: T3.Account, model: String, effort: String = "low", system: String, brain: Brain, chunk: @escaping (String) -> Void) async throws {
+    func ask(_ text: String, earlier: String, account: T3.Account, model: String, effort: String = "low", system: String, brain: Brain, picture: Data? = nil, chunk: @escaping (String) -> Void) async throws {
         idle?.cancel()
         // The answer before this one was cut off: Claude needs a moment to put it down.
         let since = Date(), k = account.id + "|" + model + "|" + effort + "|" + Connect.mark; while winding, k == key, pid != nil, Date().timeIntervalSince(since) < 4 { try await Task.sleep(for: .milliseconds(15)) }
@@ -46,7 +46,7 @@ import Foundation
         let early = blank && k == key && pid != nil && !winding, fresh = !early && (k != key || pid == nil || winding); blank = false; if fresh { quit(); try start(account, model, effort, system); key = k }
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         let t = Turn(brain, "[Now: \(f.string(from: Date()))]\n" + ((fresh || early) && !earlier.isEmpty ? "[Earlier in this conversation]\n\(earlier)\n[New message]\n" : "") + text)
-        turn = t; heard = Date()
+        t.picture = picture; turn = t; heard = Date()
         if fresh { send(["type": "control_request", "request_id": "start", "request": ["subtype": "initialize"]]) } else if ready { speak(t) }
         let guardDog = Task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled, turn === t, t.running == 0, Date().timeIntervalSince(heard) > 90 { t.out.finish(throwing: Trouble(text: "\(account.name) went quiet, so I stopped waiting.")); return } } }
         defer { guardDog.cancel() }
@@ -61,8 +61,8 @@ import Foundation
     }
     private func rest() { idle?.cancel(); idle = Task { try? await Task.sleep(for: .seconds(120)); if !Task.isCancelled, turn == nil { quit() } } }
     private func speak(_ t: Turn) {
-        guard let s = t.said else { return }; t.said = nil
-        send(["type": "user", "message": ["role": "user", "content": s], "parent_tool_use_id": NSNull(), "session_id": ""])
+        guard let s = t.said else { return }; t.said = nil; var c: Any = s; if let p = t.picture { c = [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": p.base64EncodedString()]], ["type": "text", "text": s]] as [[String: Any]] }
+        send(["type": "user", "message": ["role": "user", "content": c], "parent_tool_use_id": NSNull(), "session_id": ""])
     }
     /// Cuts the current answer off, including a tool that is still running.
     func interrupt() {
@@ -149,13 +149,15 @@ import Foundation
         case "tools/call":
             func answer(_ s: String, _ picture: Data? = nil) { reply(["content": [["type": "text", "text": String(s.prefix(Tools.room(q["name"] as? String ?? "")))]] + (picture.map { [["type": "image", "data": $0.base64EncodedString(), "mimeType": "image/jpeg"]] } ?? [])]) }
             guard let t = turn else { return answer("Stopped by the user.") }
-            t.out.yield("\n"); t.running += 1
+            t.out.yield("\n"); t.running += 1; t.brain.calling()
             let args = (try? JSONSerialization.data(withJSONObject: q["arguments"] ?? [String: Any]())).map { String(decoding: $0, as: UTF8.self) } ?? "{}", before = t.tools.last, tool = q["name"] as? String ?? ""
             // One at a time, so only one Yes/No card can ever be open, and apart from the reader, so a slow tool can be cut off.
             t.tools.append(Task { [weak self] in
                 await before?.value
                 let s = await Tools.call(tool, args, t.brain), pic = t.brain.picture; t.brain.picture = nil; t.running -= 1
                 guard let self, self.turn === t, !Task.isCancelled else { return }
+                // Sent before the tool's answer, so that Claude finds both at its next step.
+                if let w = t.brain.between() { self.send(["type": "user", "message": ["role": "user", "content": w], "parent_tool_use_id": NSNull(), "session_id": ""]) }
                 self.heard = Date(); answer(s, pic)
             })
         default: reply([:])

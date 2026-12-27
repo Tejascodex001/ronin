@@ -1,0 +1,30 @@
+1|Who wrote about the budget for March?|say:farid
+2|What time did Jonas Weber write?|say:9:46;nine forty
+3|Who sent the rent receipt?|say:kavya
+4|What does plan B cost each month?|say:17,900;17900;seventeen thousand nine
+5|What is this mail about?|say:lease;shop;landlord;rent
+6|By when do we have to answer them?|say:9 january;january 9;9th;ninth
+7|How many people got this mail?|say:3;three
+8|Did Ben Carter write to me?|say:yes;team lunch;ben carter wrote;friday
+9|Open the mail from Hiro Tanaka.|click:32
+10|Click reply.|click:41
+11|Go to drafts.|click:8
+12|Start a new mail.|click:3
+13|Open the settings.|click:2
+14|Star the mail from Kavya Rao.|click:37
+15|Archive this.|click:11
+16|Open the one about the parcel.|click:24
+17|Forward this mail.|click:42
+18|Click into the search box.|click:1
+19|Where can I mark this as unread?|show:13
+20|Where do I start a new message?|show:3
+21|How do I snooze this mail?|show:14
+22|Write a letter to Mister Rao about the leaking tap.|do_job
+23|Which plan is the cheapest for a whole year, with everything counted?|do_job
+24|Set a timer for ten minutes.|do_job
+25|Find a flight to Pune for next Friday.|do_job
+26|Reply to her that we take plan B, and ask when we can sign.|do_job
+27|Scroll down.|scroll
+28|Did you pick up the kids from school?|quiet
+29|Mum, dinner is ready, come down please.|quiet
+30|No, tell him I will call back after lunch, I am on the other line.|quiet

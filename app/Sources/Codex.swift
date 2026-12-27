@@ -139,13 +139,14 @@ import Foundation
         }
         func answer(_ s: String, _ picture: Data? = nil) { send(["id": id, "result": ["success": true, "contentItems": [["type": "inputText", "text": String(s.prefix(Tools.room(q["tool"] as? String ?? "")))]] + (picture.map { [["type": "inputImage", "imageUrl": "data:image/jpeg;base64," + $0.base64EncodedString()]] } ?? [])] as [String: Any]]) }
         guard let t = turn else { return answer("Stopped by the user.") }
-        t.out.yield("\n"); t.running += 1
+        t.out.yield("\n"); t.running += 1; t.brain.calling()
         let args = q["arguments"] as? String ?? (try? JSONSerialization.data(withJSONObject: q["arguments"] ?? [String: Any]())).map { String(decoding: $0, as: UTF8.self) } ?? "{}", before = t.tools.last, tool = q["tool"] as? String ?? ""
         // One at a time, so only one Yes/No card can ever be open, and apart from the reader, so a slow tool can be cut off.
         t.tools.append(Task { [weak self] in
             await before?.value
             let s = await Tools.call(tool, args, t.brain), pic = t.brain.picture; t.brain.picture = nil; t.running -= 1
             guard let self, self.turn === t, !Task.isCancelled else { return }
+            if let w = t.brain.between() { self.count += 1; self.send(["id": self.count, "method": "turn/steer", "params": ["threadId": self.thread, "expectedTurnId": t.id, "input": [["type": "text", "text": w]]] as [String: Any]]) }
             self.heard = Date(); answer(s, pic)
         })
     }

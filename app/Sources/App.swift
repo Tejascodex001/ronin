@@ -26,10 +26,10 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ n: Notification) {
         Config.lock(); ronin = Ronin(resources: res); Hand.pace = ronin.cfg.pointer
-        Hand.busy = { [weak ronin] in ronin?.busy == true || Lend.shared.busy }
+        Hand.busy = { [weak ronin] in ronin?.working == true || Lend.shared.busy }
         Marks.busy = { [weak ronin] in ronin?.busy == true || ronin?.voice.busy == true }
         #if RONIN_TEST
-        if args.contains(where: { ["--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--hears", "--mends", "--tool", "--guard", "--compose", "--heard", "--plain", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--pretend", "--connections", "--rights", "--day-test", "--letter"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--hears", "--mends", "--tool", "--guard", "--terminal-rule", "--apart", "--compose", "--heard", "--plain", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--pretend", "--connections", "--rights", "--day-test", "--letter"].contains($0) }) { Task { await headless() }; return }
         #endif
         #if RONIN_TEST
         let shown = args.contains("--demo") || args.contains("--film")
@@ -59,12 +59,13 @@ import SwiftUI
         if args.contains("--film") { Task { await film() }; return }
         if shown { Task { await demo() }; return }
         #endif
+        Overdrive.on = ronin.cfg.overdrive   // a setting that was only read doesn't tell anybody
         Schedules.shared.start(ronin); Remote.shared.start(ronin); Task { await Recorder.tidy() }
         if !ronin.cfg.welcomed { openSettings() }
     }
     /// Opening the app again, from Spotlight or the Dock, brings him back and opens the panel.
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if card != nil { type() }; return false }
-    func applicationWillTerminate(_ n: Notification) { Lend.shared.shut(); Remote.shared.quit(); Recorder.quit(); Sense.shared.quit(); Eyes.shared.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
+    func applicationWillTerminate(_ n: Notification) { Lend.shared.shut(); Remote.shared.quit(); Recorder.quit(); Sense.shared.quit(); Eyes.shared.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin?.sides.forEach { $0.brain.quitLogins() }; ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
     /// The icon sits where you left it, or in the bottom right corner. The panel opens towards the free side.
     func place() {
         let z = CGFloat(44), main = NSScreen.main?.visibleFrame ?? .zero; var p = NSPoint(x: main.maxX - z - 16, y: main.minY + 16)
@@ -200,6 +201,7 @@ import SwiftUI
             let had = ronin.cfg.small; for p in [SmallModel(from: "ours"), .init(from: "file", file: "/x/my-model.gguf"), .init(from: "server", url: "https://models.example.com/v1", model: "small-1")] { ronin.cfg.small = p; await draw(Form { SmallModelView(r: ronin) }.formStyle(.grouped).background(Color(nsColor: .windowBackgroundColor)), 510, p.from == "server" ? 560 : 400, "small-\(p.from)") }; ronin.cfg.small = had
             await draw(Form { ConnectView(open: "google-gmail") }.formStyle(.grouped).background(Color(nsColor: .windowBackgroundColor)), 510, 2100, "connections-whole")
             ronin.you = "Tidy my Downloads folder"; ronin.steps = ["Listing Downloads", "Running a command"]; ronin.reply = "Done: 42 files in four folders."
+            ronin.mockSides(); await draw(Card(r: ronin), 330, 430, "panel-sides"); ronin.mockSides(false)
             for on in [true, false] { ronin.cfg.showSteps = on; await draw(Card(r: ronin), 330, 170, on ? "panel-steps" : "panel-plain") }
             // His face in every mood, at the size it has on screen and larger, and the app's own picture.
             let moods: [(Ronin.Mood, Bool)] = [(.idle, false), (.listening, false), (.thinking, false), (.working, false), (.speaking, false), (.asking, false), (.idle, true)]
@@ -218,6 +220,8 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         for (i, x) in args.enumerated() where x == "--letter" && i + 3 < args.count { let l = Tools.letter(to: args[i + 1], args[i + 2], args[i + 3], handler: value("--as")); print(l.0?.absoluteString ?? "no link", l.web, l.cut) }
         if args.contains("--rights") { print("calendar \(EKEventStore.authorizationStatus(for: .event).rawValue), reminders \(EKEventStore.authorizationStatus(for: .reminder).rawValue), contacts \(CNContactStore.authorizationStatus(for: .contacts).rawValue) (0 not asked yet, 2 no, 3 yes), test calendars left: \((Mac.store.calendars(for: .event) + Mac.store.calendars(for: .reminder)).filter { $0.title == "Ronin Test" }.count)") }   // asks nobody
         for (i, x) in args.enumerated() where x == "--plain" && i + 1 < args.count { print(Tools.plain(args[i + 1]) ? "PLAIN" : "SERIOUS") }
+        for (i, x) in args.enumerated() where x == "--apart" && i + 1 < args.count { print(Side.apart(args[i + 1], beside: value("--beside") ?? "") ? "BESIDE" : "SAME  ", args[i + 1], "|", Side.name(args[i + 1])) }
+        for (i, x) in args.enumerated() where x == "--terminal-rule" && i + 1 < args.count { let c = args[i + 1]; print({ if case .block = Guard.shown(c) { return "BLOCK" }; return Screen.simple(c) ? "RUNS " : "ASKS " }(), Guard.knocks(c) ? "KNOCK" : "     ", c) }
         for (i, x) in args.enumerated() where x == "--compose" && i + 2 < args.count { print(Compose.project(args[i + 2], Mac.path(args[i + 1])) == nil ? "ALONE" : "COVERED") }
         for (i, x) in args.enumerated() where x == "--guard" && i + 1 < args.count { print({ switch Guard.verdict($0) { case .run: "RUNS "; case .ask: "ASKS "; case .block: "BLOCK" } }(args[i + 1]), args[i + 1]) }
         if args.contains("--tools"), let d = try? JSONSerialization.data(withJSONObject: Tools.all.map(\.schema), options: [.prettyPrinted, .sortedKeys]) { print(String(decoding: d, as: UTF8.self)) }
@@ -242,6 +246,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
             print("RONIN (\(ronin.by)):", ronin.reply); if let p = ronin.brain.pid { print("  helper process", memoryMB(p), "MB") }; ronin.hits.prefix(3).forEach { print("   -", $0.title, "|", $0.isFile ? "file" : $0.target) }; print(String(format: "  (%.2fs)", Date().timeIntervalSince(t)))
         }
         // "--talk A|2|B" says A, waits two seconds and cuts in with B, like a person would.
+        if args.contains("--waits") { ronin.waits = true }
         if let t = value("--talk") {
             let t0 = Date(); func at() -> String { String(format: "%.1fs", Date().timeIntervalSince(t0)) }
             for x in t.components(separatedBy: "|") {
@@ -252,7 +257,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
             await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(600))
         }
         if let f = value("--owner"), let a = try? AVAudioFile(forReading: URL(filePath: f)), let b = AVAudioPCMBuffer(pcmFormat: a.processingFormat, frameCapacity: AVAudioFrameCount(a.length)), (try? a.read(into: b)) != nil { let t = Tape(); t.add(b); Print.mine = Print.learn(t.voiced(nil)); ronin.cfg.onlyMe = true; print("owner:", Print.mine == nil ? "not learned" : "learned") }
-        if let f = value("--live") { let t0 = Date(); ronin.beginLive(file: URL(filePath: f)); var said = ""; while ronin.live, Date().timeIntervalSince(t0) < (Double(value("--for") ?? "") ?? 40) { try? await Task.sleep(for: .milliseconds(100)); if !ronin.busy, ronin.reply != said { said = ronin.reply; if !said.isEmpty { print("  \(String(format: "%.1f", Date().timeIntervalSince(t0))) s answered: \(said.prefix(200))") } } }; await ronin.finished(); print("RONIN (\(ronin.by)):", ronin.reply.prefix(600)) }
+        if let f = value("--live") { ronin.cfg.talk = value("--with") ?? ""; let t0 = Date(); ronin.beginLive(file: f == "mic" ? nil : URL(filePath: f)); var said = ""; while ronin.live, Date().timeIntervalSince(t0) < (Double(value("--for") ?? "") ?? 40) { try? await Task.sleep(for: .milliseconds(100)); if !ronin.busy, ronin.reply != said { said = ronin.reply; if !said.isEmpty { print("  \(String(format: "%.1f", Date().timeIntervalSince(t0))) s answered: \(said.prefix(200))") } } }; await ronin.finished(); print("RONIN (\(ronin.by)):", ronin.reply.prefix(600)) }
         await Knowhow.saved(); Screen.rest(); Screen.shut(); Recorder.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin.brain.quitLogins(); exit(0)
     }
     /// Which brains a test uses: only the ones it names, in this order. `--config` reads another settings file, `--minds` a list of brains, `--keys` made-up keys for them.

@@ -39,13 +39,26 @@ enum Guard {
         ("\\b(npm|yarn|pnpm|bun)\\s+publish\\b|\\btwine\\s+upload\\b|\\bcargo\\s+publish\\b|\\bgem\\s+push\\b|\\bdocker\\s+push\\b|" + tool + "(vercel(?!\\s+(dev|ls|list|logs|--version))|netlify\\s+deploy|wrangler\\s+(deploy|publish)|firebase\\s+deploy|railway\\s+(up|deploy)|fly(ctl)?\\s+deploy|surge|gh-pages)\\b|\\bgh\\s+(pr\\s+(create|merge|close|comment)|issue\\s+(create|close|comment)|repo\\s+(create|delete|edit)|release|gist\\s+create)\\b", "This puts something online."),
     ]
     enum Verdict { case run, ask(String), block(String) }
-    static func verdict(_ c: String) -> Verdict {
+    /// `strict`: the rules as they are without Overdrive, for what nothing else holds back, such as a line typed into a terminal.
+    /// In a terminal of the user's own, with their Yes, more is possible than behind their back: they see the command, and type the password for sudo themselves.
+    static func shown(_ c: String) -> Verdict {
+        switch verdict(c, strict: true) {
+        case .run: return .run
+        case .ask(let w): return .ask(w)
+        case .block(let why):
+            let rest = c.replacing(regex: "\\b(?:sudo|doas)\\s+(?:-[nEHk]+\\s+)*", with: "").replacing(regex: "(\\bfind\\b.*)-delete\\b", with: "$1-print")
+            if rest == c { return .block(why) }; if case .block(let w) = verdict(rest, strict: true) { return .block(w) }
+            if let w = Overdrive.forbidden([c, bare(c), rest, bare(rest)]) { return .block(w) }
+            return .ask(c.contains("-delete") ? "This deletes files for good." : "This runs with administrator rights. You type the password yourself.")
+        }
+    }
+    static func verdict(_ c: String, strict: Bool = false) -> Verdict {
         // The message of a commit is only text, whatever words are in it.
         let c = c.replacing(regex: "(\\bgit\\s[^;&|\\n]*?\\bcommit\\b[^;&|\\n'\"]*?\\s(?:-\\w*m|--message)[ =]?)(?:'[^']*'|\"[^\"$`\\\\]*\")(?=\\s|$)", with: "$1text")
         let t = c.replacing(regex: "\\\\\\n", with: " ").replacing(regex: "\\s+", with: " ")
         // Looked at twice: as it is written, and the way the shell will read it, so quotes and new lines hide nothing.
         let both = [t, bare(c)]
-        if Overdrive.on { return Overdrive.forbidden(both).map { .block($0) } ?? .run }
+        if Overdrive.on, !strict { return Overdrive.forbidden(both).map { .block($0) } ?? .run }
         if let r = blocked.first(where: { r in both.contains { $0.groups(r.0) != nil } }) { return .block(r.1) }
         if let r = asked.first(where: { r in both.contains { $0.groups(r.0) != nil } }) { return .ask(r.1) }
         if t.groups("\\bosascript\\b") != nil, !gentle(t) { return .ask("This controls another app with a script.") }
@@ -166,6 +179,11 @@ enum Guard {
         guard gentle(c) || (agreed && c.groups("[«»]|\\\\\\\\|['\"]{2}|\\b(?:do|doscript|run|load|store|eval|javascript|execute|login|use|import|framework|posix|access|write|eof|duplicate|copy|terminal|iterm\\w*|script|automator|shortcuts|loginwindow|ronin)\\b") == nil) else { return nil }
         return "/usr/bin/osascript" + g[1]
     }
+    /// "Is that computer there?": one ping, or the like, to a device in the user's own network. Nothing can be carried out with it, so it gets the real network; from inside the wall every device looks dead.
+    static func knocks(_ c: String) -> Bool {
+        guard let g = c.trimmed.groups("^(?:(?:\\S*/)?ping6?(?: -[co] ?\\d+| -[tWi] ?[\\d.]+| -[oqn])*|(?:\\S*/)?tailscale ping(?: -{1,2}(?:c|timeout|until-direct|verbose)[= ]?\\w*)*|nc -z[vw]*(?: -[Gw] ?\\d+)*) ([a-z0-9][a-z0-9.-]*)(?: \\d{1,5})?(?: 2>&1)?(?: \\| (?:tail|head) (?:-n ?)?-?\\d+)?$") else { return false }
+        return g[1].groups("^(?:10|127|192\\.168|172\\.(?:1[6-9]|2\\d|3[01])|100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7]))\\.[\\d.]+$|^[a-z][a-z0-9-]*$|\\.(?:ts\\.net|local)$") != nil
+    }
     static func run(_ c: String, agreed: Bool, folder: URL = URL(filePath: NSHomeDirectory()), seconds: Double = 60, project: URL? = nil) async -> Ran {
         if case .block = verdict(c) { return Ran(code: 1, out: "Blocked.") }
         if Config.trial != nil, c.groups("\\bosascript\\b") != nil { return Ran(code: 1, out: "No app scripts in the test bench.") }
@@ -180,7 +198,8 @@ enum Guard {
         // Looking at containers is harmless; anything else with Docker asks first.
         let docker = agreed || c.groups("^\\s*docker\\s+(ps|images|logs|version|info|stats|inspect)\\b[\\w\\s.:/=@{}'\"-]*$") != nil
         let door = agreed ? nil : await Gate.shared.start(), out = door.map(Gate.surroundings) ?? [:]
-        var r = await Tools.Ronin_run("/usr/bin/sandbox-exec", ["-p", profile(agreed: agreed, project: project, online: agreed, docker: docker), "/bin/zsh", "-c", start + c], folder, seconds, tidy: !agreed, env: out)
+        var r = await Tools.Ronin_run("/usr/bin/sandbox-exec", ["-p", profile(agreed: agreed, project: project, online: agreed || knocks(c), docker: docker), "/bin/zsh", "-c", start + c], folder, seconds, tidy: !agreed, env: out)
+        if !agreed, (r.out + r.err).groups("sendto: Operation not permitted|(?:connect|socket|network|host)[^\\n]{0,80}(?:Operation not permitted|EPERM)|\\bping\\b[\\s\\S]*100(?:\\.0)?% packet loss") != nil, !knocks(c) { r.out += "\n(The app: ordinary commands have no way out to other computers, so this says nothing about whether that computer is there. Don't tell the user that it doesn't answer. To see whether a device of theirs is there, run only: ping -c 2 <its address or name>.)" }
         if !agreed, (r.out + r.err).contains("_LSOpenURLsWithCompletionHandler() failed") { r.out += "\nCommands can't open apps or files. Use open_app, open_file or open_url." }
         if (r.out + r.err).contains("-10004") { r.out += "\nmacOS refuses app scripts sent this way. Send the whole script as one command, only osascript -e '...', with nothing before or after it." }
         return r

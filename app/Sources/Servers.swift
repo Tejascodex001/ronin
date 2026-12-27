@@ -3,6 +3,8 @@ import Foundation
 /// Runs commands for a job: in a folder, for as long as they need, with one question when the wall stopped something the user may want.
 @MainActor enum Commands {
     static func folder(_ s: String) -> URL? { if s.isEmpty { return URL(filePath: NSHomeDirectory()) }; let u = Mac.path(s); return Mac.isFolder(u) && !Mac.hiddenFromModel(u.path) ? u : nil }
+    /// Models miscount long lists, so the number is given with it. Nothing for output that was cut or a few lines.
+    static func counted(_ t: String) -> String { let n = t.split(separator: "\n").filter { !$0.allSatisfy(\.isWhitespace) }.count; return n > 9 && t.count < 9000 ? "\n(\(n) lines.)" : "" }
     static func run(_ a: Args, _ b: Brain) async -> String {
         let c = a.body("command"); guard let dir = folder(a.text("folder")) else { return "That folder isn't there." }
         if Servers.starts(c) { return "That starts a server that keeps running, so use local_server for it, with the same command and folder." }
@@ -21,7 +23,7 @@ import Foundation
             guard await b.ronin.confirm("Run this with more access?", "\(why) Only while it runs, and only for this command.\n\n\(c)\nin \(dir.path)", always: true) else { return "Exit code \(r.code)\n\(r.out)\n(The user said no to giving it more access: \(why))" }
             Servers.agreed.insert(key); r = await Guard.run(c, agreed: agreed, folder: dir, seconds: t, project: dir)
         }
-        return "Exit code \(r.code)" + (r.timedOut ? " (stopped after \(Int(t)) seconds. Give more with seconds if it needs longer)" : "") + (r.left ? " (it left something running in the background, which was ended. Use local_server for a server)" : "") + "\n" + (r.out.trimmed.isEmpty ? "(It printed nothing.)" : r.out)
+        return "Exit code \(r.code)" + (r.timedOut ? " (stopped after \(Int(t)) seconds. Give more with seconds if it needs longer)" : "") + (r.left ? " (it left something running in the background, which was ended. Use local_server for a server)" : "") + "\n" + (r.out.trimmed.isEmpty ? "(It printed nothing.)" : r.out + counted(r.out))
     }
 }
 

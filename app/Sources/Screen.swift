@@ -43,13 +43,29 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     /// Not even a look: passwords, sign-in windows and his own panels.
     private static let never = "^(local\\.ronin\\.assistant|com\\.apple\\.(keychainaccess|passwords|securityagent|loginwindow|coreauth))|1password|bitwarden|dashlane|lastpass|keepass|enpass|nordpass|proton.*pass"
     /// He may read these but not touch them: anything typed there would run outside the wall around commands.
-    private static let handsOff = "^(com\\.apple\\.(terminal|scripteditor2|automator|diskutility|installer|migrateassistant)|com\\.googlecode\\.iterm2|dev\\.warp|com\\.mitchellh\\.ghostty|net\\.kovidgoyal\\.kitty|org\\.alacritty|io\\.alacritty|com\\.github\\.wez|co\\.zeit\\.hyper|org\\.tabby)|t3code|t3tools|t3-code|\\.t3\\."
+    private static let handsOff = "^(com\\.apple\\.(scripteditor2|automator|diskutility|installer|migrateassistant))"
+    /// Terminals. What is typed there runs outside the wall around commands, so it goes in by one door only, see `terminal`.
+    private static let shells = "^(com\\.apple\\.terminal|com\\.googlecode\\.iterm2|dev\\.warp|com\\.mitchellh\\.ghostty|net\\.kovidgoyal\\.kitty|(?:org|io)\\.alacritty|com\\.github\\.wez|co\\.zeit\\.hyper|org\\.tabby|so\\.stencil\\.tern|com\\.termius|com\\.raphaelamorim\\.rio|dev\\.commandline\\.wave|com\\.cmuxterm|com\\.panic\\.prompt|com\\.secretgeometry)"
+    /// Also one nobody listed: a shell with a screen of its own runs right under it, and it is no editor, browser or coding app.
+    private static var shelled: [String: (yes: Bool, at: Date)] = [:]
+    static func isTerminal(_ id: String, _ name: String, _ pid: pid_t = 0) -> Bool {
+        if id.groups(shells) != nil || name.groups("^(?:terminal|iterm\\d?|warp|tern|termius|ghostty|kitty|alacritty|wezterm)$") != nil { return true }
+        guard pid > 0, id.groups(coder + "|" + editor) == nil, !drafts(id, name), !isBrowser(id), !id.hasPrefix("com.apple.") else { return false }
+        if let s = shelled[id], s.yes || Date().timeIntervalSince(s.at) < 60 { return s.yes }
+        let t = Agents.Table.now(), yes = t.below(pid).contains { $0.tty && $0.name.groups("^-?(?:login|zsh|bash|fish|sh|nu)$") != nil && $0.ppid == pid }; shelled[id] = (yes, Date()); return yes
+    }
     /// These have a terminal or can run scripts, so typing and running there always asks.
     private static let coder = "^(com\\.microsoft\\.vscode|com\\.todesktop|com\\.exafunction|dev\\.zed|com\\.jetbrains|com\\.google\\.android\\.studio|com\\.apple\\.(dt\\.xcode|shortcuts)|com\\.sublimetext|com\\.vscodium|dev\\.kiro|com\\.google\\.antigravity)"
     private static let editor = "^(com\\.apple\\.(textedit|notes|iwork|pages)|com\\.microsoft\\.(word|onenote)|md\\.obsidian|local\\.ronin\\.test)"
     static func refuses(_ id: String, _ name: String) -> Bool { if Overdrive.on { return id.isEmpty || id.groups("^(local\\.ronin\\.assistant|com\\.apple\\.(securityagent|loginwindow|coreauth))") != nil }; return id.isEmpty || id.groups(never) != nil || name.groups("^(passwords|1password)") != nil }
     private static func drafts(_ id: String, _ name: String) -> Bool { id.groups("t3code|t3tools|t3-code|\\.t3\\.") != nil || name.groups("^t3 code\\b") != nil }
-    static func onlyLooks(_ id: String, _ name: String) -> Bool { !Overdrive.on && (id.groups(handsOff) != nil || name.groups("^(terminal|t3 code|iterm|warp)\\b") != nil) }
+    /// T3 Code is used like any chat: open a thread, type, send. Only other agents, who borrow his hands, may not talk to agents through it.
+    static func onlyLooks(_ id: String, _ name: String, guest: Bool = false) -> Bool { !Overdrive.on && (id.groups(handsOff) != nil || isTerminal(id, name) || guest && drafts(id, name)) }
+    /// In T3 Code these let an agent do more than before, or throw work away. They need your own word, or a Yes.
+    private static func grants(_ b: Brain, _ s: Seen, _ l: String) -> Bool {
+        guard drafts(s.id, s.app), let w = l.groups("\\b(approv|allow|accept|grant|bypass|full access|delet|discard|remov|archiv|merg|revert|reset)") else { return false }
+        return !b.asked.contains(w[1].lowercased())
+    }
     /// System Settings: these pages are harmless. On every other one a change always asks, whatever the setting.
     private static let harmless = "^(appearance|displays?|sound|focus|notifications|wallpaper|screen saver|battery|energy|desktop & dock|menu bar|control cent(er|re)|spotlight|keyboard|mouse|trackpad|bluetooth|general|about|storage|language & region|date & time|accessibility|system settings)$"
     private static func guarded(_ s: Seen, _ i: Item?) -> Bool {
@@ -63,7 +79,8 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     private static func toy(_ s: Seen) -> Bool { s.id == "com.apple.calculator" }
     /// Buttons that send, spend, delete, publish or agree to something.
     static func serious(_ s: String) -> Bool {
-        s.groups("\\b(send|post|publish|reply|submit|pay|payment|buy|order|book|checkout|purchase|subscribe|unsubscribe|donate|transfer|withdraw|confirm|delete|remove|erase|trash|bin|discard|empty|clear|reset|share|invite|call|dial|install|uninstall|update|upgrade|accept|agree|allow|approve|authori[sz]e|grant|merge|deploy|run|execute|log ?out|sign ?out|log ?in|sign ?in|sign ?up|register|block|report|archive|cancel (order|subscription|booking)|restart|shut ?down|quit|save|replace|overwrite|upload|follow|unfollow|like|comment|join|leave|connect|disconnect|move to|turn (on|off)|enable|disable|yes|ok|continue|proceed|place|bid|rent|tweet|retweet|repost)\\b|\\badd (?:people|members?|collaborators?|users?|guests?)\\b|\\badd .{1,60} to (?:this |the |your )?(?:repo(?:sitory)?|team|organi[sz]ation|group|project|workspace|channel|server)\\b") != nil
+        if s.count < 60, s.groups("^(?:clear|reset|remove|discard) (?:\\w+ ){0,2}(?:search|filters?|selection|query|input)\\b") != nil { return false }   // an emptied search box is no loss
+        return s.groups("\\b(send|post|publish|reply|submit|pay|payment|buy|order|book|checkout|purchase|subscribe|unsubscribe|donate|transfer|withdraw|confirm|delete|remove|erase|trash|bin|discard|empty|clear|reset|share|invite|call|dial|install|uninstall|update|upgrade|accept|agree|allow|approve|authori[sz]e|grant|merge|deploy|run|execute|log ?out|sign ?out|log ?in|sign ?in|sign ?up|register|block|report|archive|cancel (order|subscription|booking)|restart|shut ?down|quit|save|replace|overwrite|upload|follow|unfollow|like|comment|join|leave|connect|disconnect|move to|turn (on|off)|enable|disable|yes|ok|continue|proceed|place|bid|rent|tweet|retweet|repost)\\b|\\badd (?:people|members?|collaborators?|users?|guests?)\\b|\\badd .{1,60} to (?:this |the |your )?(?:repo(?:sitory)?|team|organi[sz]ation|group|project|workspace|channel|server)\\b") != nil
     }
 
     // MARK: checks that a person is there
@@ -141,6 +158,13 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     }
     nonisolated private static func focusWindow(_ pid: pid_t, _ all: [Win]) -> Win? {
         let app = AXUIElementCreateApplication(pid); AXUIElementSetMessagingTimeout(app, 0.5)
+        // Behind another app it is the window that stands in front on the screen; the app itself may still name one the user can't see.
+        if all.count > 1, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+            for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [] {
+                guard w[kCGWindowOwnerPID as String] as? pid_t == pid, w[kCGWindowLayer as String] as? Int == 0, (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.05, let n = w[kCGWindowNumber as String] as? CGWindowID, let f = all.first(where: { $0.id == n && !$0.small && !$0.away && $0.frame.width > 80 && $0.frame.height > 80 }) else { continue }
+                return f
+            }
+        }
         for k in ["AXFocusedWindow", "AXMainWindow"] { if let e = el(get(app, k)), let w = all.first(where: { CFEqual($0.el, e) }) { return w } }
         return all.first { !$0.small && !$0.away } ?? all.first
     }
@@ -218,7 +242,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         let top = win.flatMap { read($0.el) }; s.win = win; s.all = every; s.focus = focusWindow(pid, every)
         s.title = top?.item.label ?? ""; s.sheet = win.flatMap { over($0.el, pid) }; s.frame = s.sheet?.frame ?? top?.item.frame ?? .zero; let focus = el(get(app, "AXFocusedUIElement")), all = CGDisplayBounds(CGMainDisplayID()).union(s.frame)
         func add(_ l: String) { if lines.last != l { lines.append(l); size += l.count } }
-        func go(_ e: AXUIElement, _ clip: CGRect, _ depth: Int, _ inRow: Bool, _ check: Bool = false) {
+        func go(_ e: AXUIElement, _ clip: CGRect, _ depth: Int, _ inRow: Bool, _ check: Bool = false, _ boxed: Bool = false) {
             nodes += 1; guard nodes < 5000, depth < 60, s.items.count < 170, size < 9000, Date() < end else { s.cut = true; return }; guard let r = read(e) else { return }
             var i = r.item, clip = clip, row = inRow; if i.role == "AXMenu" { clip = all }; let page = i.role == "AXWebArea" && !s.web; if page { s.web = true }
             let real = i.frame.width > 1 && i.frame.height > 1, seen = i.frame.intersection(clip)
@@ -227,6 +251,8 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             var check = check; if real, !check, !page, !["AXWindow", "AXStaticText", "AXHeading", "AXLink"].contains(i.role), asksPerson(i.label), !(i.role == "AXCheckBox" && i.value != "0") { check = true; s.human = s.human.map { $0.union(seen) } ?? seen }; i.human = check
             var kind = useful[i.role]
             if kind == nil, r.named, ["AXImage", "AXGroup", "AXCell"].contains(i.role), actions(e).contains("AXPress") { kind = "button" }
+            // The entries of a list to pick from, on a web page: search suggestions, found chats. They come as plain text that can be pressed.
+            if kind == nil, i.role == "AXStaticText", boxed, !r.kids.isEmpty { kind = "choice"; if i.label.isEmpty { i.label = String((i.value.isEmpty ? inner(e) : i.value).prefix(120)) } }
             if i.sub == "AXTabButton" { kind = "tab" }; if i.sub == "AXSwitch" { kind = "switch" }
             if let kind, real, r.enabled, !(inRow && i.role == "AXTextField" && i.value == s.items.last?.label) {
                 if i.label.isEmpty, !textRoles.contains(i.role) { i.label = String((i.role == "AXPopUpButton" ? i.value : inner(e)).prefix(120)) }
@@ -236,7 +262,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
                 if i.role == "AXPopUpButton", !i.value.isEmpty, i.value != i.label { l += ": \(i.value.prefix(120)) (chosen now)" }
                 if ["checkbox", "option", "switch"].contains(kind), !i.value.isEmpty { l += i.value == "0" ? " (off)" : " (on)" } else if r.on { l += " (selected)" }
                 if let focus, CFEqual(focus, e) { l += " (typing goes here)" }; if i.human { l += " (only the user may do this)" }; add(l); at[s.items.count - 1] = lines.count - 1
-                if textRoles.contains(i.role) || ["button", "link", "tab", "menu"].contains(kind) { for k in r.kids { if let m = read(k), m.item.role == "AXMenu", m.item.frame.height > 1 { go(k, all, depth + 1, false) } }; return }
+                if textRoles.contains(i.role) || ["button", "link", "tab", "menu", "choice"].contains(kind) { for k in r.kids { if let m = read(k), m.item.role == "AXMenu", m.item.frame.height > 1 { go(k, all, depth + 1, false) } }; return }
                 if kind == "row" { row = true }
             } else if i.role == "AXStaticText" || i.role == "AXHeading" { let t = i.value.isEmpty ? i.label : i.value; if !t.isEmpty, !(inRow && s.items.last?.label.contains(t.prefix(60)) == true) { add(String(t.prefix(400))); if real, words.count < 400 { words.append((t.trimmed, seen)) } }; if i.role == "AXStaticText" { return } }
             else if i.role == "AXImage", r.named { add("(picture: \(i.label.prefix(80)))") }
@@ -247,7 +273,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             if ["AXTable", "AXOutline", "AXList"].contains(i.role) {
                 var n: CFIndex = 0; if AXUIElementGetAttributeValueCount(e, "AXRows" as CFString, &n) == .success, n > 30, let v = get(e, "AXVisibleRows") as? [AXUIElement], !v.isEmpty, v.count < n { add("(\(v.count) of \(n) rows show)"); kids = (el(get(e, "AXHeader")).map { [$0] } ?? []) + v }
             }
-            for k in kids { go(k, clip, depth + 1, row, check) }
+            let box = boxed || i.role == "AXList" && s.web && i.sub.isEmpty; for k in kids { go(k, clip, depth + 1, row, check, box) }
         }
         if let w = s.front?.el, top != nil { go(w, s.frame, 0, false) }
         // The menu bar, and the menu that is open in it. The Apple menu is left out.
@@ -325,6 +351,8 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         let k = Mac.key(name.replacing(regex: "^(the|my) | app(lication)?$", with: "")); guard !k.isEmpty else { return nil }; let all = openApps, names = all.map { Mac.key(called($0)) }
         if let i = names.firstIndex(of: k) { return all[i] }
         if let a = Mac.app(name), let r = all.first(where: { $0.bundleURL?.standardizedFileURL == a.url.standardizedFileURL }) { return r }
+        // It is on this Mac under just this name, only not open: then another one that is called nearly so is not meant. "Tern" is not "Terminal".
+        if Mac.apps().contains(where: { Mac.key($0.name) == k }) { return nil }
         if ["browser", "mybrowser", "webbrowser"].contains(k), let id = Mac.browser() { return all.first { $0.bundleIdentifier == id } }
         guard k.count > 2 else { return nil }; if let i = names.firstIndex(where: { $0.hasPrefix(k) || $0.contains(k) && k.count > 3 }) { return all[i] }
         let near = names.enumerated().map { ($0.offset, Mac.distance($0.element, k)) }.min { $0.1 < $1.1 }; return near.flatMap { k.count > 3 && $0.1 <= max(1, k.count / 5) ? all[$0.0] : nil }
@@ -412,7 +440,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     private static let browsers = Set(NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!).compactMap { Bundle(url: $0)?.bundleIdentifier?.lowercased() })
     private static func said(_ s: Seen) -> String {
         let others = s.all.filter { !$0.is(s.win) }.prefix(8).map { "\"\($0.title.isEmpty ? "untitled" : String($0.title.prefix(80)))\"" }
-        return "App: \(s.app)\(NSWorkspace.shared.frontmostApplication?.processIdentifier == s.pid ? " (the user is in it)" : " (behind the user's app)")\(onlyLooks(s.id, s.app) ? drafts(s.id, s.app) ? " (look only; but what the user tells you to type goes into its message box with type_text and the number of that box, and they send it)" : " (look only, no clicking or typing)" : "")\n"
+        return "App: \(s.app)\(NSWorkspace.shared.frontmostApplication?.processIdentifier == s.pid ? " (the user is in it)" : " (behind the user's app)")\(isTerminal(s.id, s.app, s.pid) ? " (a terminal: run commands in it with terminal_command, nothing else types there)" : onlyLooks(s.id, s.app) ? " (look only, no clicking or typing)" : "")\n"
             + (s.win == nil ? "It has no open window. Its menus still work, for example to make a new window; open_app also opens one.\n" : "Window: \"\(s.title)\"\n") + (others.isEmpty ? "" : "Its other windows: \(others.joined(separator: ", "))\n")
             + (s.sheet == nil ? "" : "(This is a panel that hangs over the window. Nothing else in that window works until it is closed.\(touched.contains(s.pid) ? "" : " It was there before you came, so it is the user's: don't answer it unless they ask you to. For something new, open a new window."))\n")
             + (s.human == nil ? "" : "There is a check that a person is there. Leave it alone: fill in everything else, then call wait_for_user.\n")
@@ -420,6 +448,8 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             + (s.cut ? "\n(The list is cut here: this window holds more. For something that is not in it, use look_at_screen with find.)" : "")
     }
 
+    /// The one site everybody uses whose buttons hide.
+    static let tube = "(On a YouTube video: speed and subtitles with video_player, which is sure and quick. Quality: click Settings in the player, then Quality, then the value. Comments load only when you go there: scroll {\"to\":\"Comments\"}, and back to the video with {\"to\":\"top\"}.)"
     static let pageHint = "(This is the user's browser. To know what the page says, call browser_page: it gives all of it with its links at once, also what is out of sight. Use this list only to click and type.)"
     /// "Open Blender and add a monkey": after the opening comes a look in any case, so the answer brings it along and saves a round.
     static func opened(_ b: Brain, _ name: String, _ said: String) async -> String {
@@ -459,7 +489,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             return "App: \(s.app)\nWindow: \"\(s.title)\"\n" + (h.lines.isEmpty ? "Nothing with \"\(sought)\" in \(h.full ? "what this window has loaded" : "the part I could read in time"). Some apps load more only while you scroll or search: use the app's own search box, or cmd+f.\(Eyes.shared.ready ? " If it is an icon or in a picture, don't search: use it right away by its name in `what`, as in click {\"what\":\"\(sought.prefix(60))\"}. It is found by its looks." : "")" : "Found, also outside what shows now:\n" + h.lines.joined(separator: "\n") + (h.full ? "" : "\n(There may be more: I stopped looking here.)"))
         }
         // A web page is read whole in one go; scrolling through it here takes minutes.
-        if let m = Mac.browser(mine: true), s.id == m { t = pageHint + "\n" + t }
+        if let m = Mac.browser(mine: true), s.id == m { t = pageHint + "\n" + (s.title.contains("YouTube") ? tube + "\n" : "") + t }
         // Slack, Obsidian and the like name nothing while they are out of sight: then the picture is all there is.
         let thin = s.win != nil && s.items.filter { !["AXMenuBarItem", "AXMenuItem"].contains($0.role) && !$0.sub.hasSuffix("Button") }.count < 3
         if picture || thin && CGPreflightScreenCaptureAccess() { if let p = await shot() {
@@ -619,8 +649,8 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if let no = trusted(b) { return no }
         if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.loginwindow" { return "The Mac is locked, so I can't use the screen." }
         guard let s = seen, let a = NSRunningApplication(processIdentifier: s.pid), !a.isTerminated, a.bundleIdentifier == s.id else { return "Nothing was done: call look_at_screen first, with the name of the app to use." }
-        // Into the message box of T3 Code he may write what you dictate. Sending it stays yours: there is no Return and no click.
-        if onlyLooks(s.id, s.app), !(writes && drafts(s.id, s.app) && b.asked.groups("\\b(?:type|typing|write|put|paste|enter|dictate|fill|add)\\b") != nil) { return "I may read \(s.app) but not click or type in it. \(s.app.lowercased().contains("t3") ? "To write in its message box use type_text, which works when the user asked you to type or write something there; they send it themselves. For coding work use code_task." : "Use run_command for commands.")" }
+        if writes, isTerminal(s.id, s.app, s.pid) { return "\(s.app) is a terminal. Nothing was typed. Run a command in it with terminal_command: it types it, checks that it arrived and presses return." }
+        if onlyLooks(s.id, s.app, guest: b.ronin.guest === b) { return "I may read \(s.app) but not click or type in it. " + (isTerminal(s.id, s.app) ? "To run a command in it use terminal_command." : drafts(s.id, s.app) ? "Only the user talks to the agents there." : "Use run_command for commands.") }
         if let no = await may(a, b) { return no }
         for _ in 0..<100 where b.ronin.userTalking && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(150)) }   // you are talking: hands still
         if Task.isCancelled { return "Stopped by the user." }
@@ -642,12 +672,16 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         guard let a = NSRunningApplication(processIdentifier: s.pid), !a.isTerminated else { seen = nil; return did + " \(s.app) has closed." }
         giveBack(s.pid); var n = await again(a, s)
         if n.text == s.text, n.title == s.title { try? await Task.sleep(for: .milliseconds(380)); if Task.isCancelled { return "Stopped by the user." }; giveBack(s.pid); n = await again(a, s) }
+        // A page or chat that was opened by its name: its title may come a moment later than the rest.
+        if let w = expected { expected = nil; let k = Mac.key(String(w.prefix(24))); for _ in 0..<6 where !Mac.key(n.title).contains(k) { try? await Task.sleep(for: .milliseconds(200)); if Task.isCancelled { return "Stopped by the user." }; giveBack(s.pid); n = await again(a, s) } }
         let still = n.text == s.text && n.title == s.title
-        return did + (still ? " The list below is the same as before. Some things change nothing in the list, so look with picture true before doing it again; if it really did not work, take another way: another item, a key, a menu, or front true." : "") + "\n" + said(n)
+        let told = await arrived(did, s, a); if !told.isEmpty { n = seen ?? n }
+        return did + told + (n.title != s.title && did.groups("^(?:Clicked|Selected) \"([^\"]{4,})").map { Mac.key(n.title).contains(Mac.key(String($0[1].prefix(24)))) } == true ? " It worked: the window now shows \"\(n.title.prefix(100))\"." : "") + (still && told.isEmpty ? " The list below is the same as before. Some things change nothing in the list, so look with picture true before doing it again; if it really did not work, take another way: another item, a key, a menu, or front true." : "") + "\n" + said(n)
     }
     /// Several actions in a row without looking in between. The numbers stay those of the last list, and each action still passes every check.
     /// It ends early when one fails or another window comes up, because what follows was planned for the old one.
     private static var batch = false, went = false
+    private static var expected: String?
     /// Models miscount in long lists, so a name wins over a number. Zero when the name fits nothing, or several things.
     private static func named(_ a: Args, _ s: Seen) -> Int? {
         let k = a.text("name").lowercased(), n = a.int("number"); guard !k.isEmpty else { return n }
@@ -669,6 +703,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             case "click": r = await click(b, number: n, x: Double(a.text("x")), y: Double(a.text("y")), thing: a.text("what"), double: a.yes("double"), right: a.yes("right"), front: front)
             case "type", "type_text", "choose", "select": r = await type(b, a.body("text"), number: n, replace: a.yes("replace"), front: front)
             case "press", "press_key": r = await press(b, a.text("keys").isEmpty ? a.text("key") : a.text("keys"), front: front)
+            case "scroll" where !a.text("to").isEmpty: r = await reveal(b, a.text("to"))
             case "scroll": r = await scroll(b, a.text("direction"), a.int("amount") ?? 4, number: a.int("number"), front: front)
             default: r = "There is no step called \"\(kind)\". Use click, type, choose, press or scroll."
             }
@@ -729,6 +764,34 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if useful[r.item.role] == nil, !r.named || r.item.role == "AXWindow" || !actions(h).contains("AXPress") { return nil }
         var i = r.item; if !r.named { i.label = inner(h) }; return i
     }
+    /// For live talk. The quick eye sees nearly right: a few points beside a button, or on "Snoozed" for "Snooze". The names the window itself gives put that right.
+    static func meant(_ b: Brain, _ p: CGPoint, _ what: String) async -> (number: Int?, label: String, frame: CGRect, at: CGPoint, wrong: String?) {
+        func no(_ t: String) -> (Int?, String, CGRect, CGPoint, String?) { (nil, "", .zero, .zero, t) }
+        if let n = trusted(b) { return no(n) }; let up = p.y < 26 ? frontApp()?.processIdentifier : top(p)
+        guard let pid = up ?? frontApp()?.processIdentifier, let a = NSRunningApplication(processIdentifier: pid) else { return no("there is no window at that spot.") }
+        if let n = await may(a, b) { return no(n) }; let s = await refresh(a) { all in all.first { $0.frame.contains(p) && !$0.small } ?? focusWindow(pid, all) }
+        b.sawPrivate = true; b.sawOutside = true; seen?.scale = 1; let at = CGPoint(x: p.x - s.frame.minX, y: p.y - s.frame.minY), spot = CGRect(x: p.x - 16, y: p.y - 16, width: 32, height: 32)
+        func off(_ r: CGRect) -> CGFloat { hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY)) }
+        let l = s.items.enumerated().filter { $0.element.frame.width > 1 && $0.element.frame.height > 1 && ($0.element.role != "AXMenuItem" || off($0.element.frame) < 30) && (s.frame.intersects($0.element.frame) || $0.element.role.hasPrefix("AXMenu")) }.map { (i: $0.offset, it: $0.element, off: off($0.element.frame)) }
+        let k = Mac.key(what.replacing(regex: "(?i)\\b(?:the|a|an|button|icon|link|tab|field|box|menu|entry|item|row)\\b", with: " "))
+        func near(_ x: CGFloat) -> CGFloat { x < 10 ? 0 : x }   // a small star in a wide row counts before the row, also when the eye is a few points off
+        // The very name: also a little away, as long as nothing else is called the same nearer by. Then the smallest thing at the spot, then the nearest one.
+        let same = k.isEmpty ? [] : l.filter { Mac.key($0.it.label) == k }.sorted { $0.off < $1.off }, like = k.count < 3 ? [] : l.filter { $0.off < 60 && Mac.key($0.it.label).contains(k) }.sorted { (near($0.off), $0.it.frame.width * $0.it.frame.height) < (near($1.off), $1.it.frame.width * $1.it.frame.height) }
+        func size(_ r: CGRect) -> CGFloat { r.width * r.height }
+        let here = l.filter { $0.off == 0 && size($0.it.frame) < size(s.frame) * 0.25 }.min { size($0.it.frame) < size($1.it.frame) }
+        let pick = same.first.flatMap { $0.off < 60 || same.count == 1 ? $0 : nil } ?? like.first ?? here ?? l.filter { $0.off < 10 }.min { $0.off < $1.off }
+        guard let h = pick else { return (nil, "", spot, at, nil) }; let f = h.it.frame
+        // A wide row that only has the word somewhere in it: a star or a link inside has no name of its own, so the spot itself is clicked.
+        if f.width > 160, f.width < s.frame.width, off(f) == 0, Mac.key(h.it.label) != k, !h.it.text { return (nil, what, spot, at, nil) }
+        return (h.i + 1, h.it.label, f.width < 500 && f.height < 160 ? f : spot, at, nil)
+    }
+    /// The window in front becomes the one he works in. Nil, or why not.
+    static func here(_ b: Brain) async -> String? {
+        if let n = trusted(b) { return n }; guard let a = frontApp() else { return "no app is in front." }; if let n = await may(a, b) { return n }
+        let pid = a.processIdentifier; await refresh(a) { focusWindow(pid, $0) }; b.sawPrivate = true; b.sawOutside = true; return nil
+    }
+    /// Left out of the live picture, in Overdrive too: it goes to a company.
+    static func secret(_ id: String, _ name: String) -> Bool { id.groups(never) != nil || name.groups("(?i)^(passwords|1password|keychain access)") != nil }
     static func click(_ b: Brain, number: Int?, x: Double?, y: Double?, thing: String = "", double: Bool, right: Bool, front: Bool) async -> String {
         if let n = await ready(b) { return n }; guard let s = seen else { return moved }; var item: Item?, at: CGPoint?
         if let number { guard number > 0, number <= s.items.count else { return "There is no [\(number)]. Look at the screen again." }; item = s.items[number - 1] }
@@ -744,7 +807,11 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if item?.human == true || s.human.map({ h in (at ?? item.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }).map(h.contains) == true }) == true { return forUser }
         if let i = item, i.role == "AXPopUpButton", !i.value.isEmpty, webby(s), !right, !front { return "Nothing was clicked: this is a drop-down, now set to \"\(i.value)\". Set it with {\"do\":\"choose\",\"name\":\"\(i.label)\",\"text\":\"the option\"} in do_steps, or type_text with its number; a wrong name answers with the options." }
         let own = item?.label ?? "", l = own.isEmpty ? thing : own, what = l.isEmpty ? (item?.text == true ? "the text box" : "") : "\"\(l)\"" + (item.map { $0.of.isEmpty ? "" : " of \($0.of)" } ?? ""); let kind = item.flatMap { useful[$0.role] }, code = s.id.groups(coder) != nil
-        let must = guarded(s, item) || code && serious(l), risky = must || !(toy(s) && item?.role == "AXButton") && (serious(l) || what.isEmpty || own.isEmpty && !thing.isEmpty || serious(thing) || (at != nil && kind == nil && item?.role != "word") || code || (double && s.id == "com.apple.finder"))
+        // "Open the chat called Replace logos with…": a title the user named themselves, not a button that replaces something.
+        func bag(_ x: String) -> Set<String> { Set(x.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count > 3 }) }
+        let title = own.split(separator: " ").count >= 5 && item?.text != true && bag(own).intersection(bag(b.asked)).count >= 2
+        expected = title ? own : nil
+        let must = guarded(s, item) || code && serious(l) || grants(b, s, l + " " + own), risky = must || !(toy(s) && item?.role == "AXButton") && (!title && serious(l) || what.isEmpty || own.isEmpty && !thing.isEmpty || serious(thing) || (at != nil && kind == nil && item?.role != "word") || code || (double && s.id == "com.apple.finder"))
         // Found outside what shows: it is brought into view first, or the click would land beside the window.
         if at == nil, let i = item, i.role != "AXMenuItem", i.role != "AXMenuBarItem", !s.frame.contains(CGPoint(x: i.frame.midX, y: i.frame.midY)) || !s.area.isEmpty && seenOutside(i, s) { AXUIElementPerformAction(i.el, "AXScrollToVisible" as CFString); try? await Task.sleep(for: .milliseconds(150)); if let f = read(i.el)?.item.frame { item!.frame = f } }
         // A row of a sheet is taken by its number on the left. Its middle would only pick one cell.
@@ -880,15 +947,17 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     private static func inside(_ i: Item, _ s: Seen) -> Bool { s.frame.intersects(i.frame) }
     private static var poked: (pid: pid_t, when: Date)?
     static func type(_ b: Brain, _ text: String, number: Int?, replace: Bool, front: Bool) async -> String {
-        if let n = await ready(b, writes: true) { return n }; guard let s = seen else { return moved }; var f: Item; let text = onlyLooks(s.id, s.app) ? text.replacing(regex: "\\s*[\\r\\n]+\\s*", with: " ") : text
+        if let n = await ready(b, writes: true) { return n }; guard let s = seen else { return moved }; var f: Item
         if let number, number > 0, number <= s.items.count, s.items[number - 1].role == "AXPopUpButton" { return await choose(b, s.items[number - 1], text, s) }
         if let number { guard number > 0, number <= s.items.count, s.items[number - 1].text else { return "[\(number)] is not a text box." }; f = s.items[number - 1] }
         else { guard let g = focused(s.pid), g.text else { return await typeUnseen(b, text, s) ?? "Nothing was typed: no text box has the cursor. Give the number of one." }; f = g }
         if f.secure, !Overdrive.on { return "That is a password box. The user must fill it in: call wait_for_user." }; if f.human || s.human?.contains(CGPoint(x: f.frame.midX, y: f.frame.midY)) == true { return forUser }; let replace = replace || f.role == "AXIncrementor"
-        if Overdrive.on, s.id.groups(handsOff + "|" + coder) != nil, case .block(let why) = Guard.verdict(text) { return "Not typed, because \(why). That stays shut, also in Overdrive." }
+        // An app may have a terminal of its own inside, as T3 Code does.
+        if f.label.groups("^terminal(?: input| \\d+)?\\b") != nil, s.id.groups(coder) == nil { return "That box is a terminal inside \(s.app). Nothing was typed. Use run_command for commands." }
+        if Overdrive.on, s.id.groups(coder) != nil, case .block(let why) = Guard.verdict(text) { return "Not typed, because \(why). That stays shut, also in Overdrive." }
         if s.id.groups(coder) != nil || guarded(s, f) { guard await ask(b, "Type this in \(s.app)?", text, always: true) else { return Tools.no } }
         if number != nil, !same(f, s) { return await changed(s) }
-        b.ronin.step("Typing in \(s.app)", quiet: true); watch(b.ronin); let e = f.el, mid = CGPoint(x: f.frame.midX, y: f.frame.midY), was = raw(e), web = webby(s); if !front, !near { await rouse(s) }
+        b.ronin.step("Typing in \(s.app)", quiet: true); watch(b.ronin); let e = f.el, mid = CGPoint(x: f.frame.midX, y: f.frame.midY), was = raw(e), web = webby(s); var pasted = false; if !front, !near { await rouse(s) }
         func fill(_ up: Bool) async -> String? {
             if up { aside?(true) }; defer { if up { aside?(false) } }
             if number != nil {
@@ -903,6 +972,8 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             if secret(s) { return "Nothing was typed: that is a password box, or one is open. The user must do that part." }
             if replace { var r = CFRange(location: 0, length: (raw(e) ?? "").utf16.count); if let v = AXValueCreate(.cfRange, &r), AXUIElementSetAttributeValue(e, "AXSelectedTextRange" as CFString, v) == .success {} else { key(kVK_ANSI_A, .maskCommand, s.pid) }; try? await Task.sleep(for: .milliseconds(80)) }
             let plain = s.id.groups(editor) != nil, one = f.role != "AXTextArea"
+            // Long text goes in at once and not letter by letter. An editor that indents by itself would also spoil a program typed line by line.
+            if text.count > (web ? 60 : 400) || !one && text.contains("\n") { if let no = still(s, up) { return no }; if await paste(one ? text.replacing(regex: "\\s*\\n\\s*", with: " ") : text, s.pid) { pasted = true; return nil }; if let no = still(s, up) { return no } }
             for (n, line) in text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n").enumerated() {
                 // In most apps Return sends, so a new line is Shift+Return there.
                 if n > 0 { one ? key(kVK_Space, [], s.pid, " ") : key(kVK_Return, plain ? [] : .maskShift, s.pid); try? await Task.sleep(for: .milliseconds(15)) }
@@ -914,7 +985,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if front { if let no = await forward(s, { await fill(true) }) { return no } } else if let no = await fill(near) { return no }
         try? await Task.sleep(for: .milliseconds(60)); if Task.isCancelled { return "Stopped by the user." }
         // Did it arrive? If the keys went nowhere, the text is put into the box directly.
-        guard let old = was, var now = raw(e) else { return await after("Typed it. This box doesn't tell what it holds, so check with a picture.", b, s) }
+        typed = (s.pid, text, Date()); guard let old = was, var now = raw(e) else { return await after("Typed it. This box doesn't tell what it holds, so check with a picture.", b, s) }
         func plainText(_ t: String) -> String { t.lowercased().replacing(regex: "[\\s\u{200B}\u{FFFC}]+", with: " ").replacing(regex: "[\u{2018}\u{2019}]", with: "'").replacing(regex: "[\u{201C}\u{201D}]", with: "\"").trimmed }
         let want = plainText(text); func settle(_ ms: Int) async { let end = Date() + Double(ms) / 1000; while !plainText(now).contains(want), Date() < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)); now = raw(e) ?? now } }
         await settle(web ? 900 : 500)
@@ -926,7 +997,35 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
             }
         } else if replace, !(web && f.role == "AXTextArea"), plainText(now) != want, !plainText(now).hasPrefix(want) { AXUIElementSetAttributeValue(e, "AXValue" as CFString, text as CFString); try? await Task.sleep(for: .milliseconds(150)); now = raw(e) ?? now }
         if f.role == "AXIncrementor" ? plainText(now) == want : plainText(now).contains(want) { return await after("Typed it. Nothing was sent.", b, s) }
+        // An editor may show only a part of a long text to the outside: then its end tells enough.
+        if pasted, now != old, case let end = String(plainText(now).suffix(40)), end.count > 8, want.contains(end) { return await after("Put it in. Nothing was sent.", b, s) }
         let r = await after(now == old ? "The text did NOT arrive in the box. Try once more with front true." : "Typed, but the box now reads: \(now.suffix(300)). Check that before going on.", b, s); went = false; return r
+    }
+    /// Puts text in by way of the clipboard, and then puts back what you had there. False when the app never took it: then nothing arrived.
+    private static func paste(_ text: String, _ pid: pid_t) async -> Bool {
+        let c = NSPasteboard.general, own = c.changeCount == ownCopy; var size = 0
+        let had = (c.pasteboardItems ?? []).map { i in i.types.compactMap { t in i.data(forType: t).map { size += $0.count; return (t, $0) } } }; guard size < 40_000_000 else { return false }
+        let i = NSPasteboardItem(), w = Lent(text); i.setDataProvider(w, forTypes: [.string]); for t in ["org.nspasteboard.TransientType", "org.nspasteboard.ConcealedType"] { i.setData(Data(), forType: .init(t)) }   // programs that keep every copy leave this one out
+        c.clearContents(); guard c.writeObjects([i]) else { return false }; let n = c.changeCount; try? await Task.sleep(for: .milliseconds(60)); w.taken = false
+        if !Task.isCancelled { key(kVK_ANSI_V, .maskCommand, pid) }
+        for _ in 0..<50 where !w.taken { try? await Task.sleep(for: .milliseconds(40)); if Task.isCancelled { break } }
+        // The app has the text now, but may ask for it twice.
+        if w.taken { try? await Task.sleep(for: .milliseconds(250)) }
+        if c.changeCount == n { c.clearContents(); let back = had.map { l in let i = NSPasteboardItem(); for (t, d) in l { i.setData(d, forType: t) }; return i }; if !back.isEmpty { c.writeObjects(back) }; if own { ownCopy = c.changeCount } }
+        return w.taken
+    }
+    private final class Lent: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable {
+        let text: String; var taken = false; init(_ t: String) { text = t }
+        func pasteboard(_ p: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) { taken = true; item.setString(text, forType: type) }
+    }
+    /// What he typed last, and where: so that "sent" is said only when it stands in the chat.
+    private static var typed: (pid: pid_t, text: String, at: Date)?
+    /// After Send or Return: does the message stand in the window, outside of the box it was typed in? Empty when this was no sending.
+    private static func arrived(_ did: String, _ s: Seen, _ a: NSRunningApplication) async -> String {
+        guard let t = typed, t.pid == s.pid, Date().timeIntervalSince(t.at) < 600, did.groups("(?:Clicked \"[^\"]*\\b(?:send|post|reply|comment|submit)\\b|Pressed (?:cmd\\+|ctrl\\+)?(?:return|enter)\\b)") != nil else { return "" }
+        func count(_ x: Seen) -> Int { times(t.text, in: x.text) - x.items.filter { $0.text && times(t.text, in: $0.value) > 0 }.count }
+        let before = count(s); for n in 0..<5 { if n > 0 { try? await Task.sleep(for: .milliseconds(300)); if Task.isCancelled { return "" } }; if let x = n == 0 ? seen : await again(a, s), count(x) > before { typed = nil; return " The message stands in the window now, so it is sent." } }
+        return " I can't see the message in the window yet. Look with picture true before you tell the user that it is sent."
     }
     /// Picks from a drop-down by the option's name, without opening it on a web page, and makes sure it is set.
     private static func choose(_ b: Brain, _ i: Item, _ text: String, _ s: Seen) async -> String {
@@ -971,12 +1070,13 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         return r + "\n(Marked in the text now: " + (t.isEmpty ? "nothing" : "\(t.count) letters, \"\(t.count > 160 ? t.prefix(80) + " … " + t.suffix(60) : t[...])\"") + ". Is that what the user meant?)"
     }
     private static func push(_ b: Brain, _ keys: String, front: Bool) async -> String {
-        if let n = await ready(b) { return n }; guard let s = seen else { return moved }
+        if let n = await ready(b, writes: true) { return n }; guard let s = seen else { return moved }
         let names = ["command": "cmd", "⌘": "cmd", "control": "ctrl", "option": "alt", "opt": "alt", "meta": "cmd", "arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right", "esc": "escape", "enter": "return", "backspace": "delete"]
         let p = keys.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "+").map { names[String($0)] ?? String($0) }
         guard let last = p.last, let code = codes[last], p.dropLast().allSatisfy({ ["cmd", "ctrl", "alt", "shift"].contains($0) }) else { return "I don't know the key \(keys). Examples: return, tab, escape, down, cmd+f." }
         let mods = ["cmd", "ctrl", "alt", "shift"].filter { p.dropLast().contains($0) }, combo = (mods + [last]).joined(separator: "+"), f = focused(s.pid)
         if secret(s) { return "A password box has the cursor. The user must do that part: call wait_for_user." }
+        if f?.label.groups("^terminal(?: input| \\d+)?\\b") != nil, s.id.groups(coder) == nil { return "The cursor is in a terminal inside \(s.app), so no key was pressed. Click its message box first." }
         if let h = s.human, let f = focused(s.pid), h.contains(CGPoint(x: f.frame.midX, y: f.frame.midY)) { return forUser }
         if Overdrive.on, combo.groups("^(?=.*cmd)(?=.*shift).*\\+q$") != nil { return Overdrive.noTapWord }
         var ok = free.contains(combo), why = s.title; let inText = f?.text == true, plain = s.id.groups(editor) != nil && f?.role == "AXTextArea"
@@ -1021,6 +1121,189 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     }
     private static func inPage(_ e: AXUIElement) -> Bool { var x: AXUIElement? = e; for _ in 0..<40 { guard let y = x else { return false }; if get(y, "AXRole") as? String == "AXWebArea" { return true }; x = el(get(y, "AXParent")) }; return false }
 
+    // MARK: a terminal
+    /// Simple commands that only look: ls, grep, cat, git status. They run at once. Everything else is shown first, also in Overdrive: in a terminal nothing else holds it back.
+    static func simple(_ c: String) -> Bool {
+        guard c.count <= 160, case .run = Guard.verdict(c, strict: true), c.groups("^\\s*(?:say|defaults|top)\\b") == nil else { return false }; if Tools.plain(c) { return true }
+        // More that only shows something, alone or behind each other in a pipe. Nothing the shell would still work out.
+        if c.contains(where: { "$`<>\\(){}&;".contains($0) }) { return false }
+        let parts = c.replacing(regex: "'[^']*'|\"[^\"]*\"", with: "q").components(separatedBy: "|").map(\.trimmed)
+        return parts.allSatisfy { p in Tools.plain(p) || p.groups("^(?:clear|history|ps(?: .*)?|uptime|whoami|id|arch|uname(?: -\\w+)?|ping (?:-[cto] ?\\d+ )*-c ?\\d{1,2} (?:-[cto] ?\\d+ )*[\\w.:-]+|ping [\\w.:-]+|tailscale (?:status|ip|version|ping [\\w.:-]+)|docker (?:ps|images|version|info|stats --no-stream|logs(?: --tail \\d+)? [\\w.-]+)(?: -\\w+)*|brew (?:list|info|search|outdated|--version)(?: [\\w@./-]+)*|(?:python3?|node|npm|pip3?|swift|git|docker|brew|cargo|go|java|ruby|uv|ollama|gh) (?:--version|-v|-V)|npm (?:ls|list|outdated)|pip3? (?:list|show [\\w.-]+)|ollama (?:list|ps)|nvidia-smi|man [\\w.-]+|dig [\\w.-]+|nslookup [\\w.-]+|host [\\w.-]+|lsof -i(?: ?:\\d+)?|less [^-].*|more [^-].*|jq .*)$") != nil }
+    }
+    /// The text a terminal shows: what it says about itself, or what the Mac reads in its picture.
+    private static func screenText(_ s: Seen) async -> String {
+        if let f = focused(s.pid), !f.secure, let v = raw(f.el), v.trimmed.count > 1 { return String(v.suffix(9000)) }
+        guard let i = await shot()?.3 else { return "" }
+        return await off {
+            let q = VNRecognizeTextRequest(); q.recognitionLevel = .accurate; q.usesLanguageCorrection = false; try? VNImageRequestHandler(cgImage: i).perform([q])
+            // Pieces at the same height are one line: a list of files stands in columns.
+            var lines: [(y: CGFloat, parts: [(CGFloat, String)])] = []
+            for o in q.results ?? [] { guard let c = o.topCandidates(1).first else { continue }; let b = o.boundingBox; if let k = lines.firstIndex(where: { abs($0.y - b.midY) < b.height * 0.5 }) { lines[k].parts.append((b.minX, c.string)) } else { lines.append((b.midY, [(b.minX, c.string)])) } }
+            return lines.sorted { $0.y > $1.y }.map { $0.parts.sorted { $0.0 < $1.0 }.map(\.1).joined(separator: "   ") }.joined(separator: "\n")
+        }
+    }
+    /// How often the command stands in the text. Reading a picture mixes up 1 and l, 0 and O, and loses spaces.
+    nonisolated static func times(_ c: String, in t: String) -> Int {
+        func bare(_ x: String) -> String { x.lowercased().replacing(regex: "[1i|!]", with: "l").replacingOccurrences(of: "0", with: "o").filter { $0.isLetter || $0.isNumber } }
+        let k = bare(c), all = bare(t); guard !k.isEmpty else { return 0 }; let tail = String(k.suffix(24)); return all.components(separatedBy: tail).count - 1
+    }
+    /// Types a command into a terminal of the user's, makes sure that it stands there once, and only then presses return.
+    static func terminal(_ b: Brain, _ command: String, app: String, stop: Bool = false) async -> String {
+        let c = command.trimmed; guard stop || !c.isEmpty else { return "Give the command." }
+        guard !c.contains(where: \.isNewline), c.count <= 1500, !c.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { return "One line at a time, without control characters. Join commands with && or put them in a script file." }
+        if let no = trusted(b) { return no }
+        let open = openApps.filter { isTerminal($0.bundleIdentifier ?? "", called($0), $0.processIdentifier) && (Config.only == nil || Config.only == $0.processIdentifier) }, front = NSWorkspace.shared.frontmostApplication
+        let a: NSRunningApplication
+        if !app.trimmed.isEmpty, let x = find(app) { guard open.contains(x) else { return "\(called(x)) is not a terminal. Open now: \(open.isEmpty ? "none" : open.map(called).joined(separator: ", "))." }; a = x }
+        else if !app.trimmed.isEmpty, app.lowercased().groups("^(?:the |my )?(?:terminal|console|shell|command line)(?: app| window)?$") == nil { return "\(app) isn't open, so nothing was run. Open it with open_app and call this again. Open now: \(open.isEmpty ? "no terminal" : open.map(called).joined(separator: ", "))." }
+        else if let x = open.first(where: { $0 == front }) ?? (open.count == 1 ? open[0] : nil) { a = x }
+        else { return open.isEmpty ? "No terminal is open. Open the one the user wants with open_app, or use run_command, which needs none." : "Several terminals are open. Say which: \(open.map(called).joined(separator: ", "))." }
+        let name = called(a)
+        if !stop, case .block(let why) = Guard.shown(c) { return "Blocked, because \(why). Tell the user the command, so they can run it themselves." }
+        if let no = await may(a, b) { return no }; await settle(a); let pid = a.processIdentifier, was0 = await refresh(a) { focusWindow(pid, $0) }; b.sawPrivate = true; b.sawOutside = true
+        guard was0.win != nil else { return "\(name) has no window open. Open one with open_app first." }
+        let key1 = "terminal:" + c; var why = "This may change something."; if case .ask(let w) = Guard.shown(c) { why = w } else if c.count > 160 { why = "This is a long command." }
+        if !stop, !simple(c), !b.okayed.contains(key1) {
+            guard await b.ronin.confirm("Run this in \(name)?", "\(why)\n\n\(c)", serious: true, always: true, yours: true) else { return Tools.no }; b.okayed.insert(key1); start = Date() + 1.2
+        }
+        for _ in 0..<100 where b.ronin.userTalking && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(150)) }; if Task.isCancelled { return "Stopped by the user." }
+        home = NSWorkspace.shared.frontmostApplication; began = Date(); near = inFront(pid)
+        b.ronin.step(stop ? "Stopping it in \(name)" : "Running it in \(name)"); let before = await screenText(was0); var trouble: String?, sent = false
+        func hands() async -> String? {
+            if secret(was0) { return "Nothing was typed: \(name) is waiting for a password. The user must type that." }
+            aside?(true); defer { aside?(false) }; try? await Task.sleep(for: .milliseconds(60))
+            if stop { key(kVK_ANSI_C, .maskControl, pid); sent = true; return nil }
+            // What was half typed there is cut away, or it would become part of this command.
+            key(kVK_ANSI_U, .maskControl, pid); try? await Task.sleep(for: .milliseconds(60)); var part = ""
+            for ch in c { if !part.isEmpty { if let no = still(was0, true) { key(kVK_ANSI_U, .maskControl, pid); return no }; key(0, [], pid, part); part = ""; try? await Task.sleep(for: .milliseconds(6)) }; part.append(ch) }
+            if !part.isEmpty { key(0, [], pid, part) }
+            let old = times(c, in: before); var now = 0
+            for _ in 0..<6 { try? await Task.sleep(for: .milliseconds(180)); if Task.isCancelled { break }; now = times(c, in: await screenText(was0)); if now > old { break } }
+            // A full window scrolls an older copy out while the new one comes in, so one that stands there now is enough when it is the last line.
+            var last = now > old; if !last { last = times(c, in: (await screenText(was0)).trimmed.components(separatedBy: "\n").suffix(4).joined()) > 0 }
+            guard last, !Task.isCancelled, still(was0, true) == nil else { key(kVK_ANSI_U, .maskControl, pid); return Task.isCancelled ? "Stopped by the user." : "I typed it, but it doesn't show in \(name), so I took it back and did NOT run it. Something else may be running there. Don't type it again: tell the user, or use run_command and say that it ran outside \(name)." }
+            key(kVK_Return, [], pid); sent = true; return nil
+        }
+        if near { trouble = await hands() } else { trouble = await forward(was0, hands) }
+        if let trouble, !sent { return trouble }
+        // Until the text stands still, for at most six seconds.
+        var text = "", again = 0; for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(300)); if Task.isCancelled { return "Stopped by the user." }; let t = await screenText(was0); again = t == text ? again + 1 : 0; text = t; if again >= 1 { break } }
+        giveBack(pid); acted = Date(); touched.insert(pid); let tail = text.components(separatedBy: "\n").suffix(60).joined(separator: "\n")
+        return (stop ? "Pressed ctrl+c in \(name)." : "Ran it in \(name).") + (again < 1 ? " It is still printing." : "") + " \(name) shows this now, the newest at the bottom. A long result has scrolled away at the top, so never count or list from this as if it were all: say it is the last part, or run a command that counts (| wc -l). Answer from it:\n" + (tail.isEmpty ? "(I can't read this window. Look with picture true.)" : tail)
+    }
+
+    /// Where some words stand in the window, also out of sight: the heading or button that says just that, before a sentence that only mentions it.
+    nonisolated private static func stands(_ s: Seen, _ words: String) -> AXUIElement? {
+        let want = words.lowercased().components(separatedBy: .whitespaces).filter { !$0.isEmpty }, end = Date() + 5; guard !want.isEmpty, let w = s.front?.el else { return nil }
+        var best: (el: AXUIElement, cost: Int)?, nodes = 0
+        func go(_ e: AXUIElement, _ depth: Int) {
+            nodes += 1; guard nodes < 30_000, depth < 60, Date() < end, let r = read(e) else { return }; let i = r.item; if i.role == "AXMenuBar" || i.secure { return }
+            if ["AXStaticText", "AXHeading", "AXLink", "AXButton", "AXImage", "AXGroup"].contains(i.role), i.frame.height > 0 {
+                let t = (i.label.isEmpty ? i.value : i.label).lowercased(); if !t.isEmpty, t.count < 400, want.allSatisfy(t.contains) { let c = t.count + (i.role == "AXHeading" ? 0 : 6); if best == nil || c < best!.cost { best = (e, c) } }
+            }
+            for k in r.kids { go(k, depth + 1) }
+        }
+        go(w, 0); return best?.el
+    }
+    /// The first thing in a window that fits, also when it is hidden until the mouse comes near.
+    nonisolated private static func first(_ root: AXUIElement, _ fits: (Item) -> Bool) -> Item? {
+        var queue = [root], n = 0; let end = Date() + 3
+        while n < queue.count, n < 20_000, Date() < end { let e = queue[n]; n += 1; guard let r = read(e) else { continue }; if r.item.role == "AXMenuBar" { continue }; if fits(r.item) { return r.item }; queue += r.kids }
+        return nil
+    }
+    nonisolated private static func all(_ root: AXUIElement, _ fits: (Item) -> Bool) -> [Item] {
+        var out: [Item] = []; _ = first(root) { if fits($0) { out.append($0) }; return false }; return out
+    }
+    private static func away<T: Sendable>(_ f: @escaping @Sendable () -> T) async -> T { await off(f) }
+    /// Speed and subtitles of the video in the browser, by the player's own buttons. What it says is read back from the player.
+    static func player(_ b: Brain, speed: Double?, subtitles: String) async -> String {
+        guard let id = Mac.browser(), let a = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return "No browser is open." }
+        if let no = trusted(b) { return no }; if let no = await may(a, b) { return no }; b.sawPrivate = true; b.sawOutside = true; let pid = a.processIdentifier
+        let s = await refresh(a) { all in focusWindow(pid, all) }; guard let w = s.front?.el else { return "The browser shows no window." }
+        guard s.title.contains("YouTube"), let gear = await off({ first(w) { $0.role == "AXPopUpButton" || $0.role == "AXMenuButton" ? $0.label == "Settings" : false } }) else { return "The window in front shows no YouTube video, so I can't set it this way. Look at the player with look_at_screen and use its own buttons." }
+        var said: [String] = []; func hit(_ i: Item) { AXUIElementPerformAction(i.el, "AXPress" as CFString) }
+        if let v = speed {
+            guard v >= 0.25, v <= 2 else { return "The player goes from 0.25 to 2 times." }; b.ronin.step("Setting the speed to \(v.formatted())")
+            // Two faces: the menu with its line "Playback speed 1.5", and the panel behind it with "1.50x", the usual speeds and a plus and a minus. The player goes from one to the other by itself.
+            enum Face: Sendable { case shut, menu(Item, Double?), panel(Double) }
+            func face() async -> Face { await off {
+                var line: Item?, at: Double?
+                _ = first(w) { i in
+                    if i.role == "AXMenuItem", i.label.hasPrefix("Playback speed") { line = i; return true }
+                    if i.role == "AXStaticText", let g = (i.value.isEmpty ? i.label : i.value).groups("^(\\d(?:\\.\\d+)?) ?[x×]$") { at = Double(g[1]); return true }; return false
+                }
+                if let line { let t = line.label.dropFirst(14).trimmingCharacters(in: .whitespaces); return .menu(line, t.hasPrefix("Normal") ? 1 : Double(t)) }; return at.map { .panel($0) } ?? .shut
+            } }
+            var read: Double?, tried: Double?, opened = 0
+            for _ in 0..<40 {
+                if Task.isCancelled { return "Stopped by the user." }
+                switch await face() {
+                case .shut: read = nil; opened += 1; if opened > 3 { return "The player's menu did not open. Click Settings in the player and look." }; hit(gear); for _ in 0..<6 { try? await Task.sleep(for: .milliseconds(120)); if case .shut = await face() { continue }; break }; continue
+                case .menu(let line, let n): read = n; if n.map({ abs($0 - v) < 0.02 }) != true { hit(line); try? await Task.sleep(for: .milliseconds(300)); continue }
+                case .panel(let n): read = n; if abs(n - v) >= 0.02 {
+                    let near = [1.0, 1.25, 1.5, 2.0].min { abs($0 - v) < abs($1 - v) }!
+                    if tried != near, abs(near - v) < abs(n - v) { tried = near; if let i = await off({ first(w) { $0.role == "AXButton" && Double(($0.label.isEmpty ? $0.value : $0.label).components(separatedBy: " ")[0]) == near } }) { hit(i); try? await Task.sleep(for: .milliseconds(250)); continue } }
+                    guard let i = await off({ first(w) { $0.role == "AXButton" && $0.label.lowercased().hasPrefix(n < v ? "increase playback" : "decrease playback") } }) else { break }; hit(i); try? await Task.sleep(for: .milliseconds(90)); continue
+                } }
+                break
+            }
+            hit(gear); said.append(read.map { abs($0 - v) < 0.03 ? "The player now shows \($0.formatted()) times speed." : "The player shows \($0.formatted()) times speed, not \(v.formatted()). Tell the user." } ?? "I could not read the speed back. Look before you say it is done.")
+        }
+        if !subtitles.isEmpty {
+            // By the menu, never by the CC button: that one says "unavailable" until it is pressed, also where there are fifty languages.
+            let want = subtitles.lowercased().trimmed, off = ["off", "false", "no"].contains(want), any = ["on", "true", "yes"].contains(want); b.ronin.step("Turning subtitles \(off ? "off" : "on")")
+            func entries() async -> [Item] { await away { all(w) { $0.role == "AXMenuItem" } } }
+            func now(_ l: [Item]) -> (Item, String)? { l.first { $0.label.hasPrefix("Subtitles/CC") }.map { ($0, $0.label.dropFirst(12).trimmingCharacters(in: .whitespaces)) } }
+            func main(_ l: [Item]) -> Bool { l.contains { $0.label.hasPrefix("Playback speed") } }
+            func open() async -> [Item] { for _ in 0..<3 { var l = await entries(); if main(l) { return l }; hit(gear); for _ in 0..<6 { try? await Task.sleep(for: .milliseconds(120)); l = await entries(); if main(l) { try? await Task.sleep(for: .milliseconds(150)); return await entries() } } }; return [] }
+            func fits(_ v: String) -> Bool { off ? v == "Off" : any ? v != "Off" : v.lowercased().hasPrefix(want) }
+            // The line comes a moment after the video itself.
+            var l = await open(); for _ in 0..<10 where now(l) == nil && main(l) { try? await Task.sleep(for: .milliseconds(200)); l = await entries() }
+            if l.isEmpty { said.append("The player's menu did not open, so the subtitles are as they were. Click Settings in the player and look.") }
+            else if let (line, v) = now(l) {
+                var miss = ""
+                if !fits(v) {
+                    hit(line); var names: [Item] = []; for _ in 0..<10 { try? await Task.sleep(for: .milliseconds(120)); names = await entries(); if names.contains(where: { $0.label == "Off" }), !main(names) { break } }
+                    let langs = names.filter { !["Off", "Auto-translate"].contains($0.label) }, pick = off ? names.first { $0.label == "Off" } : any ? langs.first { $0.label.hasPrefix("English") } ?? langs.first : langs.first { $0.label.lowercased().hasPrefix(want) }
+                    if let pick { hit(pick); try? await Task.sleep(for: .milliseconds(350)) } else { miss = "There are none in \(subtitles). There are: " + langs.prefix(60).map(\.label).joined(separator: ", ") + "." }
+                }
+                let end = now(await open())?.1; hit(gear)
+                said.append(!miss.isEmpty ? miss : end.map { fits($0) ? ($0 == "Off" ? "Subtitles are off." : "Subtitles are on, in \($0).") : "The menu still shows subtitles \($0). Look before you say it is done." } ?? "I could not read the subtitles back. Look before you say it is done.")
+            } else { hit(gear); said.append("This video has no subtitles: the player's menu has no line for them.") }
+        }
+        return said.isEmpty ? "Say what to set: speed or subtitles." : said.joined(separator: " ")
+    }
+    /// Straight to a part of a page or window: "show me the comments".
+    static func reveal(_ b: Brain, _ words: String) async -> String {
+        if seen == nil, let id = Mac.browser(), let a = NSRunningApplication.runningApplications(withBundleIdentifier: id).first, a.isActive || Mac.browser(mine: true) == id { if let no = trusted(b) { return no }; if let no = await may(a, b) { return no }; b.sawPrivate = true; b.sawOutside = true; let pid = a.processIdentifier; _ = await refresh(a) { all in focusWindow(pid, all) } }
+        if let n = await ready(b) { return n }; guard let s = seen else { return moved }; let area = s.area.isEmpty ? s.frame : s.area, mid = CGPoint(x: area.midX, y: area.midY); b.ronin.step("Going to \(words.prefix(40))", quiet: true); watch(b.ronin)
+        let hid = inFront(s.pid) ? "" : " But this window is behind the user's app: when they asked to see it, bring it to the front with open_app."
+        // As the hand does it, in the window itself.
+        func roll(_ px: Double) async -> String? {
+            let turn: (CGPoint) -> [CGEvent] = { q in (0..<5).compactMap { _ in let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(px / 5), wheel2: 0, wheel3: 0); e?.location = q; return e } }
+            if near || inFront(s.pid) && top(mid) == s.pid { return await point(mid, s.pid, { turn($0).forEach(post) }) }
+            await rouse(s); for e in turn(mid) { aim(e, mid, s); e.setIntegerValueField(.eventSourceUserData, value: mine); e.postToPid(s.pid); try? await Task.sleep(for: .milliseconds(16)) }; return nil
+        }
+        if let g = words.lowercased().groups("^(?:the )?(?:very )?(top|start|beginning|bottom|end)(?: of (?:the |this )?page)?$") { let up = !["bottom", "end"].contains(g[1]); func spots() async -> [CGFloat] { let l = s.items.filter { area.width > 0 && $0.frame.width > 0 && !$0.role.hasPrefix("AXMenu") }.map(\.el); return await off { l.map { read($0)?.item.frame.minY ?? 0 } } }
+            let was = await spots(); for _ in 0..<4 { if let no = await roll(up ? 30_000 : -30_000) { return no }; try? await Task.sleep(for: .milliseconds(120)) }; try? await Task.sleep(for: .milliseconds(200))
+            // Some windows take no wheel while they are behind: then by the first or the last words of the page.
+            if await spots() == was, let w = s.front?.el { await off { if let page = first(w, { $0.role == "AXWebArea" }), let e = up ? first(page.el, { $0.role == "AXStaticText" || $0.role == "AXHeading" }) : all(page.el, { $0.role == "AXStaticText" }).last { AXUIElementPerformAction(e.el, "AXScrollToVisible" as CFString) } }; try? await Task.sleep(for: .milliseconds(400)) }
+            for _ in 0..<6 where !inFront(s.pid) { if await spots() != was { break }; try? await Task.sleep(for: .milliseconds(200)) }   // a covered window tells it late
+            return await after(await spots() == was ? "Nothing moved: it was at the \(up ? "top" : "bottom") already, or this window did not take it. Look with picture true before you say it is done." : "Went to the \(up ? "top" : "bottom")." + hid, b, s) }
+        for n in 0..<9 {
+            if Task.isCancelled { return "Stopped by the user." }
+            if let e = await off({ stands(s, words) }) {
+                AXUIElementPerformAction(e, "AXScrollToVisible" as CFString); try? await Task.sleep(for: .milliseconds(350))
+                // At the very edge it isn't shown yet: into the upper part of the window, so that what belongs to it is seen too.
+                if let f = read(e)?.item.frame, f.midY > area.minY + area.height * 0.45 { if let no = await roll(-(f.midY - area.minY - area.height * 0.2)) { return no }; try? await Task.sleep(for: .milliseconds(700)) }
+                guard let f = read(e)?.item.frame, f.midY > area.minY - 4, f.midY < area.maxY else { return await after("\"\(words.prefix(60))\" is on the page, but it did not come into view.", b, s) }
+                return await after("\"\(words.prefix(60))\" is in view now." + hid, b, s)
+            }
+            // Pages that load more only while one scrolls.
+            if n < 8 { if let no = await roll(-Double(area.height) * 0.9) { return no }; try? await Task.sleep(for: .milliseconds(450)) }
+        }
+        return await after("I scrolled down eight screens and \"\(words.prefix(60))\" did not come up.", b, s)
+    }
     static func scroll(_ b: Brain, _ way: String, _ amount: Int, number: Int?, front: Bool) async -> String {
         if let n = await ready(b) { return n }; guard let s = seen else { return moved }; let d = way.lowercased(); guard ["up", "down", "left", "right"].contains(d) else { return "Scroll up, down, left or right." }
         if !b.turned, let m = Mac.browser(mine: true), s.id == m { b.turned = true; return "Not scrolled yet. " + pageHint + " If you must scroll all the same, call scroll again." }
@@ -1102,7 +1385,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         }
     }
     private static func hand(_ r: Ronin, _ tag: Int64, _ d: CGFloat, _ click: Bool) {
-        let now = Date(); if tag == mine || !near || !r.busy || r.ask != nil || r.choice != nil || now < start || now.timeIntervalSince(acted) > 6 { far = 0; return }
+        let now = Date(); if tag == mine || !near || !r.working || r.ask != nil || r.choice != nil || now < start || now.timeIntervalSince(acted) > 6 { far = 0; return }
         if now.timeIntervalSince(since) > 0.6 { far = 0 }; since = now; far += d
         if click || far > 60 { far = 0; r.stop(); r.by = "paused" }
     }

@@ -1,0 +1,30 @@
+1|Who is painting the front door?|say:noor
+2|When is the band due?|say:21 march;march 21;twenty-first;21st
+3|What is the status of the chairs?|say:waiting
+4|How much does one chair cost at Hallmann?|say:23.50;23.5;twenty-three
+5|How much storage is used?|say:7.2;seven point two
+6|Is anything overdue?|say:electrician;oliver
+7|When can Birk deliver?|say:12 march;march 12;twelfth;12th
+8|Who takes care of the menu cards?|say:sunita
+9|Show me my tasks.|click:8
+10|Open the calendar.|click:2
+11|Tick off the electrician.|click:22
+12|Mark the menu cards as done.|click:20
+13|Open the task with the band.|click:23
+14|Sort these by date.|click:13
+15|Go to the trash.|click:11
+16|Check my notifications.|click:5
+17|Make a new task.|click:7
+18|Export this list.|click:14
+19|Where can I change this task?|show:25
+20|How do I give this task to somebody else?|show:27
+21|Where are the reports?|show:3
+22|Are forty chairs cheaper at Birk or at Hallmann, with the delivery?|do_job
+23|Write to Mateo that we take the chairs from Hallmann.|do_job
+24|Remind me tomorrow at nine to call Oliver.|do_job
+25|Look up the phone number of Birk and Sons.|do_job
+26|Scroll up a bit.|scroll
+27|Stop.|stop
+28|Can you pass me the salt, darling?|quiet
+29|Yes, I am in a meeting, I will ring you back in ten minutes.|quiet
+30|Guys, who wants coffee?|quiet

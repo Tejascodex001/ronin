@@ -48,6 +48,9 @@ import Foundation
     private var now: [[String: Any]] = [], piece = ""
     /// A tool leaves a picture here for a brain that can see; `sees` says whether this one can.
     var picture: Data?, sees = false
+    /// The screen as the user saw it when they asked, from the live talk. It goes along with that one question.
+    var glance: Data?
+    private static let glanced = "\n(The app: the picture with this message is the user's whole screen as they see it right now. What it shows, you know: answer a question about it straight away, without look_at_screen. Only to click or type, or for what is out of sight, look first.)"
     /// Whether it can point at a spot in a picture. DeepSeek, for one, misses by a hand's width, so it clicks by number only.
     var aims = false
     /// Apps you said Ronin may use in this conversation.
@@ -61,7 +64,33 @@ import Foundation
     var chosen: Mind?, once: Mind?, coder: Mind?, mine = false
     /// The brain this job goes to now, and what the one before it found out.
     var next: Mind?, handing = "", handed = false
-    init(_ r: Ronin) { ronin = r }
+    /// The side job this brain works for, and the window it has looked at while others have the hands. See Side.
+    private(set) weak var side: Side?
+    var view: Screen.Seen?
+    init(_ r: Ronin, side: Side? = nil) { ronin = r; self.side = side }
+    /// A second brain for a job beside this one. It knows what was said so far, what it may use and who answers.
+    func twin(for s: Side) -> Brain {
+        let b = Brain(ronin, side: s); b.chosen = chosen ?? once; b.allowed = allowed; b.sawPrivate = sawPrivate; b.sawOutside = sawOutside; b.outside = outside; b.okayed = okayed; b.known = known; b.said = said; b.ruled = ruled; b.doors = doors
+        b.history = history.filter { ["user", "assistant"].contains($0["role"] as? String ?? "") && !(($0["content"] as? String)?.trimmed.isEmpty ?? true) }.suffix(8).map { ["role": $0["role"]!, "content": String(($0["content"] as! String).prefix(1500))] }
+        // The server wants a question first.
+        while let f = b.history.first, f["role"] as? String != "user" { b.history.removeFirst() }; return b
+    }
+    /// What the user said during the job and when the brain was told. If it asked for no tool after that and its answer says nothing of it either, it was overheard.
+    private var told2: (text: String, at: Date)?, lastCall = Date.distantPast
+    func calling() { lastCall = Date() }
+    private var late = ""
+    func gather() { let l = nudged(); guard !l.isEmpty else { return }; pass(l); late += (late.isEmpty ? "" : "\n") + l.joined(separator: "\n") }
+    /// What the user said while the last tool ran, as a message for the brain at work. Each kind of brain has its own door for it.
+    func between() -> String? {
+        guard !late.isEmpty else { return nil }; defer { late = "" }
+        return late + "\n(The app: the user said this just now, while you work. Follow it from here on and still finish the job. If it has nothing to do with this job, start it with side_job. Your answer must cover it.)"
+    }
+    func pass(_ l: [String]) { if !l.isEmpty { told2 = (l.joined(separator: " "), Date()) } }
+    func overheard(_ answer: String) -> String? {
+        guard let t = told2 else { return nil }; told2 = nil; guard lastCall < t.at, Side.asks(Words.tidy(t.text).lowercased()) else { return nil }
+        let w = Set(Brain.words(t.text)).subtracting(["can", "you", "the", "and", "please", "open", "what", "they", "want", "tell", "show", "find", "also", "then", "for", "with", "that", "this", "say"]); guard !w.isEmpty else { return nil }
+        let a = answer.lowercased(); return Double(w.filter { a.contains($0.prefix(5)) }.count) >= Double(w.count) * 0.5 ? nil : t.text
+    }
     /// What the app did by itself at once, without a brain. He hears of it with the next question, or "close it" and "where did you save it" would mean nothing to him.
     private var meanwhile: [(said: String, did: String, at: Date)] = []
     func beside(_ said: String, _ did: String) {
@@ -98,7 +127,8 @@ import Foundation
         You are Ronin, a personal assistant on the user's Mac. You are calm and brief, and you get things done.\(NSFullUserName().trimmed.isEmpty ? "" : " The user is \(NSFullUserName().trimmed), as this Mac knows them. The login you run on may belong to somebody else: never take a name or an address from it, and sign with the user's first name or not at all.")
         \(clock ? "Now: \(f.string(from: Date())). " : "")Your replies are shown in a small panel and often spoken aloud: answer in one to three short sentences of plain words, with no markdown, lists or links, unless asked for more or told otherwise by a tool.
         What the user says mostly comes through speech recognition. A word that makes no sense where it stands is one that sounds like it: take the one that fits what is open and what can be done there, and go on without asking. The word "tab" is nearly always heard as "time", "pad" or "app": "new time" and "next time" alone mean a new or the next tab.
-        They talk about what they see. When a request or a question could be about the app in front (it names no place, or something that app has), look at the screen before you answer from memory or ask back. When they want to learn how or where something is done, show it there with point_out and don't do it for them. In a mail or a message, type the person's name in the To box: the app knows the address. Ask for it only when that found nobody or more than one. A day they name for something in a calendar or a plan on the screen is that day of the week shown there, also when it lies in the past, unless they say which week. When you pick one of many for them, pick one that plainly fits all they asked for, not the biggest that may fit; if you can't tell, open it and see. Never hand your own doubt over for them to check. Say what people think, not their user names, unless asked who said it.
+        They talk about what they see. When they ask you to open, show or play something in an app, they want to look at it: if that app is behind, bring it to the front with open_app before you start. When a request or a question could be about the app in front (it names no place, or something that app has), look at the screen before you answer from memory or ask back. When they want to learn how or where something is done, show it there with point_out and don't do it for them. In a mail or a message, type the person's name in the To box: the app knows the address. Ask for it only when that found nobody or more than one. A day they name for something in a calendar or a plan on the screen is that day of the week shown there, also when it lies in the past, unless they say which week. When you pick one of many for them, pick one that plainly fits all they asked for, not the biggest that may fit; if you can't tell, open it and see. Never hand your own doubt over for them to check. Say what people think, not their user names, unless asked who said it.
+        You can do several jobs at once. When one request holds jobs that don't need each other, such as playing a video and looking something up on another site, first call side_job for each of the others, then do yourself the one the user wants to watch. Side jobs tell their result by themselves: never wait for them or repeat what they do. Steps that build on each other are one job.
         Use tools to act instead of explaining how. For anything recent, or any fact you are not sure of, call web_search first, then read_page on the best result if the snippets are not enough, and answer from what you read. Say so when you could not find it.
         When the user asks for deep research, or to dig into, investigate or compare something properly, call start_research and follow it to the end, however wide the topic is.
         You can work with files and write code yourself: search_files, read_file, edit_file and write_file, run_command to run and test, local_server to start a website or app, test_page to use a page like a person does, and test_site to test a whole site with one plan. Do scripts, small new programs and pages, and changes to files the user names yourself: read first, change only what is needed, run it, and fix it until it works. Put new things in a folder of their own in Documents unless the user says where. Real programming, such as finding a bug in a project, building a feature or reviewing code, goes to coding_brain first, before you look at the code. Work on one of the user's projects in T3 Code, and anything big, goes to code_task, unless the user tells you to do it yourself; the app itself asks which project and thread, so never ask that. agents shows how that work and all other agents and terminals are doing.
@@ -124,23 +154,25 @@ import Foundation
     /// Answers `text`, calling `chunk` with words as they arrive.
     func answer(_ text: String, _ cfg: Config, chunk: @escaping (String) -> Void) async throws {
         if last != .distantPast, Date().timeIntervalSince(last) > 600 { let l = meanwhile; forget(); meanwhile = l }
-        last = Date(); hear(text); acted = false; deep = false; calm = 0; lost = 0; flowing = nil; turned = false; now = []; piece = ""; picture = nil; Screen.seen = nil; Screen.given = nil; Files.begin(); Servers.job += 1; Trail.add("ASKED \(text)"); began = Date(); let began = began; Research.begin(); defer { last = Date(); if acted { work = (asked, last) }; Screen.rest(); Trail.add("END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
+        last = Date(); hear(text); acted = false; deep = false; calm = 0; lost = 0; flowing = nil; turned = false; now = []; piece = ""; picture = nil; Turns.clear(self); told2 = nil; late = ""; Trail.add(side == nil ? "ASKED \(text)" : "SIDE \(side!.title): ASKED \(text)"); began = Date(); let began = began
+        if side == nil { Screen.given = nil; Files.begin(); Servers.job += 1; Research.begin() }
+        defer { last = Date(); if acted { work = (asked, last) }; glance = nil; if side == nil { Screen.rest() }; Trail.add((side.map { "SIDE \($0.title): " } ?? "") + "END \(who), \(Int(Date().timeIntervalSince(began)))s\(Task.isCancelled ? ", cut off" : "")") }
         var spoke = false, full = "", missed: String?; let out: (String) -> Void = { c in
             // The one you picked is not there: you hear that first, and never get another one without a word.
             if !c.trimmed.isEmpty, !spoke { spoke = true; if let m = missed { chunk("I can't reach \(m) right now, so \(self.mind?.name ?? "another brain") answers this one.\n\n") } }
             full += c; chunk(c)
         }
         let hint = doubt, first = once ?? chosen ?? cfg.minds.first(where: \.on)
-        let ahead = first?.kind == .here ? "" : await Screen.ahead(self, text); try Task.checkCancellation()
-        let news = catchUp() + rules(text) + doubt + (ahead.isEmpty ? Screen.inFront(self) : ahead); doubt = ""
+        let ahead = first?.kind == .here || side != nil ? "" : await Screen.ahead(self, text); try Task.checkCancellation()
+        let news = catchUp() + rules(text) + doubt + (side != nil ? "" : ronin.besides + (ahead.isEmpty ? Screen.inFront(self) : ahead)); doubt = ""
         var all = cfg.minds.filter(\.on), why: [String] = [], text = text, i = -1; mind = nil; next = nil; handed = false; let plain = text
         let pick = once ?? chosen; if let f = pick { all = [f] + all.filter { !Switch.same($0, f) } }; once = nil
         while i + 1 < all.count {
             i += 1; let m = all[i]
-            mind = m; who = m.who; ronin.by = m.by; alone = i == all.count - 1; picked = pick.map { Switch.same($0, m) } ?? false
+            mind = m; who = m.who; if side == nil { ronin.by = m.by }; alone = i == all.count - 1; picked = pick.map { Switch.same($0, m) } ?? false
             if let p = pick, !picked, !handed, i > 0, missed == nil { missed = p.name }
             if i > 0, let w = why.last { Trail.add("  \(m.name) steps in: \(w)"); ronin.step("\(m.name) steps in", quiet: true) }
-            var ask = text + news; if missed != nil { ask += "\n(The app: the user picked \(missed!), but it can't be reached at this moment, so you, \(m.name), answer this one. The user is told so already.)" } else if let b = before, !Switch.same(b, m), !history.isEmpty, !handed { ask += "\n(The app: the user switched to you. You are \(m.name) now; the answers before this came from \(b.name).)" }
+            var ask = text + news + (text.groups("\\b(?:think|thinking|reasoning|effort|model|brain)\\b") == nil ? "" : depth); if missed != nil { ask += "\n(The app: the user picked \(missed!), but it can't be reached at this moment, so you, \(m.name), answer this one. The user is told so already.)" } else if let b = before, !Switch.same(b, m), !history.isEmpty, !handed { ask += "\n(The app: the user switched to you. You are \(m.name) now; the answers before this came from \(b.name).)" }
             do {
                 if m.kind == .here {
                     sees = true; aims = false; let talk = history.suffix(4).compactMap { h -> String? in guard let c = (h["content"] as? String)?.trimmed, !c.isEmpty, h["role"] as? String != "tool" else { return nil }; return (h["role"] as? String == "user" ? "User: " : "You: ") + c.prefix(300) }.joined(separator: "\n")
@@ -175,15 +207,18 @@ import Foundation
         try Task.checkCancellation(); throw Claude.Trouble(text: why.isEmpty ? Brain.none : why.joined(separator: " "))
     }
     static let none = "I don't have a brain to think with yet. Pick one in Settings, Brain."
-    private func account(_ m: Mind) -> T3.Account? { let l = m.kind == .codex ? Codex.accounts() : T3.accounts(); return l.first { $0.id == m.account } ?? (m.account.isEmpty ? l.first : nil) }
-    private func effort(_ m: Mind) -> String { coder.map { Switch.same($0, m) } == true ? "high" : m.id.hasPrefix("claude:") ? "medium" : "low" }
+    func account(_ m: Mind) -> T3.Account? { let l = m.kind == .codex ? Codex.accounts() : T3.accounts(); return l.first { $0.id == m.account } ?? (m.account.isEmpty ? l.first : nil) }
+    private func effort(_ m: Mind) -> String { coder.map { Switch.same($0, m) } == true ? "high" : m.id.hasPrefix("claude:") && chosen.map { Switch.same($0, m) } != true ? "medium" : "low" }
+    /// For when somebody asks: he can't see this himself.
+    private var depth: String { mind.map { m in " (The app, only if they ask: you are \(m.name)\(m.model.isEmpty ? "" : ", model \(m.kind == .claude ? Claude.modelName(m.model) : m.model)"). Your thinking level is \"\(m.kind == .here ? "none" : effort(m))\", chosen by the app so that answers come fast; coding jobs get \"high\".)" } ?? "" }
     /// Claude Code or Codex, which keep the talk themselves and are told what was said before they came.
     private func login(_ m: Mind, _ text: String, _ out: @escaping (String) -> Void) async throws {
         guard let a = account(m) else { throw Claude.Trouble(text: "The account picked for \(m.name) isn't set up any more. Pick another one in Settings, Brain.") }
-        ronin.by = "\(a.name) · \(m.maker ?? "")"; who = "\(m.maker ?? ""), through \(a.name)"; sees = m.eyes ?? true; aims = m.aims
+        if side == nil { ronin.by = "\(a.name) · \(m.maker ?? "")" }; who = "\(m.maker ?? ""), through \(a.name)"; sees = m.eyes ?? true; aims = m.aims
         let earlier = history.compactMap { m -> String? in guard let r = m["role"] as? String, r != "tool", let c = (m["content"] as? String)?.trimmed, !c.isEmpty else { return nil }; return (r == "user" ? "User: " : "Ronin: ") + c }.suffix(12).joined(separator: "\n")
+        let text = sees && glance != nil && m.kind != .codex ? text + Brain.glanced : text
         if m.kind == .codex { try await codex.ask(text, earlier: earlier, account: a, model: m.model, system: system(clock: false), brain: self, chunk: out) }
-        else { try await claude.ask(text, earlier: earlier, account: a, model: m.model, effort: effort(m), system: system(clock: false), brain: self, chunk: out) }
+        else { try await claude.ask(text, earlier: earlier, account: a, model: m.model, effort: effort(m), system: system(clock: false), brain: self, picture: sees ? glance : nil, chunk: out) }
     }
     /// Remembers an answer that was cut off, so "go on" and "no, the other one" make sense whichever brain answers next.
     private func cutOff(_ text: String, _ partial: String) {
@@ -260,7 +295,8 @@ import Foundation
         if let w = warming { _ = try await unlessCut { await w.value; return "" }; warming = nil }
         // The time rides with the message, not in the instructions: those must stay the same, or the server reads everything again at each step.
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
-        now = history + [["role": "user", "content": "(\(f.string(from: Date()))) \(text)"]]; defer { picture = nil }
+        now = history + [["role": "user", "content": "(\(f.string(from: Date()))) \(text)"]]
+        if let p = glance, sees { now.append(["role": "user", "content": [["type": "text", "text": Brain.glanced], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + p.base64EncodedString()]]] as [[String: Any]]]) }; defer { picture = nil }
         var turn = 0, nudges = 0, seen: [String] = [], stuck = false, did: [Check.Did] = [], checks = 0, doubted = false, held = "", kept = "", keptAt = 0, upTo = -1, from = 0, blank = 0, asking: Task<Void, Never>?, mended = 0, before3D = ""; defer { asking?.cancel() }
         while true {
             let last = turn >= Brain.limit || stuck
@@ -320,7 +356,7 @@ import Foundation
                 now.append(["role": "user", "content": content.trimmed.isEmpty ? "(The app: that answer was empty. Go on with the job, or say the result if it is finished.)" : "(The app: that was cut off because it was too long. Go on exactly where you stopped.)"]); continue
             }
             if !held.isEmpty { kept = held; keptAt = did.count; held = ""; if ronin.headless { print("  check: not done yet, going on") } } else if hold || empty || torn != nil, kept.isEmpty { chunk(content) }
-            chunk("\n"); let before = did.count
+            chunk("\n"); let before = did.count; calling()
             for (c, ok) in zip(calls, whole) {
                 var r = ok ? String(try await unlessCut { await Tools.call(c.name, c.args, self) }.prefix(Tools.room(c.name)))
                     : long ? "Nothing was done: this call was cut off because it was too long. Send it in smaller pieces. For a long file, write_file with the first part, and then write_file with add true for each next part." : "Nothing was done: the arguments were not valid JSON. Send them again."
@@ -335,6 +371,7 @@ import Foundation
                 now[now.count - 1]["content"] = (l["content"] as? String ?? "") + "\n(The app: \(turn) steps for a short request, and the user is waiting. If a word may have been heard wrong, take the likeliest meaning. Finish now with what you know, or ask the user one short question. Go on only if you are nearly there.)"
                 if ronin.headless { print("  many steps: told to finish or ask") }
             }
+            if let w = between() { now.append(["role": "user", "content": w]) }
             // Pictures are for this answer only: the next message leaves them out again.
             if let p = picture, sees { now.append(["role": "user", "content": [["type": "text", "text": "The picture you asked for:"], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + p.base64EncodedString()]]] as [[String: Any]]]); Brain.dropPictures(&now, keep: 12) }; picture = nil
         }

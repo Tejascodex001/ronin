@@ -82,6 +82,9 @@ struct SettingsView: View {
             LabeledContent("Try it") { Button("Hear it") { keepKey(); r.voice.stop(); r.voice.retry(); r.voice.say("This is how I sound now.", r.cfg); Task { try? await Task.sleep(for: .seconds(4)); if r.cfg.voiceFrom == "server", !r.voice.trouble.isEmpty { voiceNote = r.voice.trouble + " You heard the built-in voice." } } } }
         } header: { Text("His voice") } footer: { if r.cfg.voiceFrom == "server" { foot("Any server that works like OpenAI's speech service will do, such as Svara. What he says is sent to it. If it doesn't answer, he uses the built-in voice.") } }
         Section { row("Microphone on when I open him", "", $r.cfg.listen) } header: { Text("Listening") } footer: { foot("Hands-free, he hears everything said near the Mac until you close him, and shows answers instead of speaking. Speech is turned into text on this Mac.") }
+        #if RONIN_TEST
+        LiveView(r: r)   // the trial with Gemini; an open model of his own takes its place
+        #endif
         OwnerView(r: r)
     }
     @ViewBuilder private var words: some View {
@@ -138,6 +141,24 @@ struct SettingsView: View {
 }
 
 /// "Only my voice": he learns it here, once.
+struct LiveView: View {
+    @ObservedObject var r: Ronin
+    @State private var key = ""
+    @State private var has = false
+    @State private var note = ""
+    var body: some View {
+        Section {
+            Toggle(isOn: Binding { !r.cfg.talk.isEmpty } set: { on in r.endLive(); r.cfg.talk = on ? Live.models[0].0 : "" }) { Text("Live talk"); Text("Hands-free, he sees your screen all the time and talks with you while he works.") }.disabled(!has)
+            if !r.cfg.talk.isEmpty { Picker("Model", selection: $r.cfg.talk) { ForEach(Live.models, id: \.0) { Text($0.1).tag($0.0) } } }
+            SecureField("Gemini key", text: $key, prompt: Text(has ? "Saved in your Keychain" : "Paste it here")).onSubmit(keep)
+            HStack { if !note.isEmpty { Text(note).font(.callout).foregroundStyle(.secondary) }; Spacer(); Link("Get a key", destination: URL(string: "https://aistudio.google.com/apikey")!)
+                if has { Button("Remove key") { r.endLive(); Keys.forget(Live.door); r.cfg.talk = ""; has = false; note = "" } }; Button("Save", action: keep).disabled(key.trimmed.isEmpty) }
+        } header: { Text("Live") } footer: { Text("While it is on and the microphone is open, everything you say and everything on your screen goes to Google. On its free level Google may use that to improve its products; on the paid level it says it does not. Password apps are left out of the picture. Bigger jobs go to your brain in Settings, together with one picture of the screen. Without it, he listens on this Mac as before.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+        .onAppear { has = Live.key != nil }
+    }
+    private func keep() { guard !key.trimmed.isEmpty else { return }; if let no = Keys.save(key, Live.door) { note = no } else { key = ""; has = true; note = "Saved." } }
+}
+
 struct OwnerView: View {
     @ObservedObject var r: Ronin
     @ObservedObject private var o = Owner.shared

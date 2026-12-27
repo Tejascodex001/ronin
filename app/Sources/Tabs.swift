@@ -9,10 +9,10 @@ import AppKit
     private static var ways: [String: Int] = [:]
 
     static func quoted(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").filter { !$0.isNewline } + "\"" }
-    static func opening(_ id: String, _ u: URL, front: Bool = true) -> [String] {
+    static func opening(_ id: String, _ u: URL, front: Bool = true, focus: Bool = true) -> [String] {
         // Once the tab is there the script must not fail any more, or the page would be opened a second time some other way.
         let head = "set r to \"\"\ntell application id \(quoted(id))\nif (count of windows) is 0 then error \"no window\" number 9001\n", p = "with properties {URL:\(quoted(u.absoluteString))}"
-        func then(_ s: String) -> String { "\ntry\n\(s)\nend try\ntry\n\(front ? "activate" : "")\nend try\ntry\nset r to (id of t) as text\nend try\nend tell\nreturn r" }
+        func then(_ s: String) -> String { "\ntry\n\(focus ? s : "")\nend try\ntry\n\(front ? "activate" : "")\nend try\ntry\nset r to (id of t) as text\nend try\nend tell\nreturn r" }
         if id == "com.apple.Safari" { return [head + "set t to make new tab at end of tabs of front window \(p)" + then("set current tab of front window to t")] }
         return [
             head + "set t to make new tab \(p)" + then("focus t"),
@@ -21,9 +21,9 @@ import AppKit
         ]
     }
     /// False when this browser isn't open or can't be asked, such as Firefox: then the link goes to it the usual way.
-    private static func fresh(_ u: URL, front: Bool) async -> Bool {
+    private static func fresh(_ u: URL, front: Bool, focus: Bool = true) async -> Bool {
         guard let id = Mac.browser(mine: true), id.groups("^[A-Za-z0-9.-]+$") != nil, !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return false }
-        let l = opening(id, u, front: front); guard ways[id] != -1 else { return false }
+        let l = opening(id, u, front: front, focus: focus); guard ways[id] != -1 else { return false }
         for i in ways[id].map({ [$0] }) ?? Array(l.indices) {
             let r = await run("/usr/bin/osascript", ["-e", l[i]], timeout: 20); if r.code == 0 { ways[id] = i; made = r.out.trimmed; if !made.isEmpty { own.insert(made) }; return true }
             if Task.isCancelled { return true }
@@ -63,6 +63,17 @@ import AppKit
         if front, await filled(u) { return "Opened \(h) in the new tab." }
         if await fresh(u, front: front) { return "Opened \(h) in a new tab." + tail }
         return Task.isCancelled ? "Stopped by the user." : front ? Mac.openURL(u) : await Mac.openBehind(u)
+    }
+
+    /// "In another tab in the background": the page is there to look at later, and the tab in front stays in front.
+    static func back(_ u: URL) async -> String {
+        guard Web.allowed(u), Config.trial == nil else { return Mac.openURL(u) }
+        let h = u.host() ?? "the page", kept = made; defer { made = kept }
+        guard let (id, tabs, _) = await open(), let t = tabs.first(where: { $0.front && $0.window == 1 }) else { return await fresh(u, front: false) ? "Opened \(h) in a new tab." : await Mac.openBehind(u) }
+        guard await fresh(u, front: false, focus: false) else { return Task.isCancelled ? "Stopped by the user." : await Mac.openBehind(u) }
+        // Most browsers go to a new tab by themselves.
+        if let now = await open(), now.tabs.first(where: { $0.front && $0.window == 1 })?.id != t.id || t.id.isEmpty { for act in acts where (await run("/usr/bin/osascript", ["-e", on(id, t, act)], timeout: 20)).out.contains("done") { break } }
+        return "Opened \(h) in a tab in the background. The user still sees \"\(t.title.prefix(60))\". To read it use read_page with its link."
     }
 
     // MARK: what is open

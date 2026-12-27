@@ -93,7 +93,7 @@ import Darwin
     private func run(_ name: String, _ args: String, _ s: Session) async -> (String, Data?) {
         guard let r = ronin, Lend.lent.contains(name) else { return ("There is no tool called \(name).", nil) }
         while let t = task { await t.value; if Task.isCancelled { return ("Stopped by the user.", nil) } }
-        if r.busy || r.quietBrain != nil { return ("Ronin is doing something for the user right now. Nothing was done. Wait a little and try again.", nil) }
+        if r.working || r.quietBrain != nil { return ("Ronin is doing something for the user right now. Nothing was done. Wait a little and try again.", nil) }
         var out: (String, Data?) = ("", nil)
         let t = Task {
             // What an agent does is never covered by Overdrive, which you switched on for yourself.

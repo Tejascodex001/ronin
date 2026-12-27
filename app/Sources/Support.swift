@@ -21,13 +21,14 @@ struct Config: Codable {
     var overdrive = false    // asks nothing and goes everywhere, see Overdrive
     var pointer = 1.0        // his own pointer: 0 is off, 1 normal, 2 slow
     var lend = false         // other agents may use his eyes and hands, see Lend
+    var talk = ""            // live talk: which model hears and sees all the time, or empty for off, see Live
     var onlyMe = false       // hands-free he only listens to your voice, see Owner
 
     static let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Ronin")
     static let file = dir.appending(path: "config.json")
     /// For the test bench only: memory, notes and old copies go to this folder, and nothing shows on the screen or leaves the Mac. The real app has no such switch.
     #if RONIN_TEST
-    static let trial: URL? = Set(CommandLine.arguments).isDisjoint(with: ["--ask", "--tool", "--remote", "--talk"]) ? nil : ProcessInfo.processInfo.environment["RONIN_TRIAL"].map { URL(filePath: $0) }
+    static let trial: URL? = Set(CommandLine.arguments).isDisjoint(with: ["--ask", "--tool", "--remote", "--talk", "--live"]) ? nil : ProcessInfo.processInfo.environment["RONIN_TRIAL"].map { URL(filePath: $0) }
     /// For a test in a practice window: he has only his eyes and hands, and only in this one program. Nothing else on the Mac can be reached.
     static let only: pid_t? = ProcessInfo.processInfo.environment["RONIN_ONLY"].flatMap { pid_t($0) }
     #else
@@ -60,7 +61,7 @@ struct Config: Codable {
         overdrive = try c.decodeIfPresent(Bool.self, forKey: .overdrive) ?? z.overdrive
         pointer = try c.decodeIfPresent(Double.self, forKey: .pointer) ?? z.pointer
         lend = try c.decodeIfPresent(Bool.self, forKey: .lend) ?? z.lend
-        onlyMe = try c.decodeIfPresent(Bool.self, forKey: .onlyMe) ?? z.onlyMe
+        onlyMe = try c.decodeIfPresent(Bool.self, forKey: .onlyMe) ?? z.onlyMe; talk = try c.decodeIfPresent(String.self, forKey: .talk) ?? z.talk
     }
     private enum Was: String, CodingKey { case sense }
     /// Settings from before there was a list: one DeepSeek server, and Claude behind it. Both come over with their models, switches and "ask me" choices.

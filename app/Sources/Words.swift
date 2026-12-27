@@ -54,7 +54,11 @@ enum Words {
     /// Without the dots, commas and dashes that are left over at the start.
     static func tidy(_ s: String) -> String { s.trimmed.replacing(regex: "^[\\s.,;:!?…-]+(?=\\S)", with: "").trimmed.replacing(regex: "^[.,;:!?…-]+$", with: "") }
     /// Whether a sentence sounds as if more is coming.
-    static func unfinished(_ s: String) -> Bool { s.groups("\\b(?:claude|clause|claud|clot|clod|cloud) (?:to|for)$") == nil && s.groups("[a-z]$|,$") != nil && s.groups("(?:\\b(?:and|or|but|so|to|the|a|an|my|your|in|on|of|for|with|from|like|that|if|because|then|is|are|was|i|you|it|can|could|please|want|also|um|uh)|,)$") != nil }
+    static func unfinished(_ s: String) -> Bool {
+        // The recogniser puts a dot or a question mark also where somebody only takes a breath: "list the?", "the current window has...", "type the text called?"
+        if s.groups("(?:\\.{2,}|…)$") != nil || s.groups("\\b(?:the|an|my|your|and|or|but|because)[.?!]$") != nil || s.groups("\\b(?:called|named|titled|saying)[.?!]?$") != nil && s.groups("\\b(?:what|how|who)\\b") == nil { return true }
+        return s.groups("\\b(?:claude|clause|claud|clot|clod|cloud) (?:to|for)$") == nil && s.groups("[a-z]$|,$") != nil && s.groups("(?:\\b(?:and|or|but|so|to|the|a|an|my|your|in|on|of|for|with|from|like|that|if|because|then|is|are|was|i|you|it|can|could|please|want|also|um|uh)|,)$") != nil
+    }
     /// A short command that is complete as it stands, so there is no need to wait for more.
     static func whole(_ s: String) -> Bool { s.groups("^(?:(?:hey|ok|okay|ronin|please|now|just)[, ]+)*(?:scroll (?:up|down)(?: a (?:bit|little)| more)?|(?:a (?:bit|little) )?more|(?:open (?:a )?)?new tab|(?:next|previous) tab|go (?:back|forward)|reload|refresh|zoom (?:in|out)|stop|cancel|never ?mind|yes|no|yeah|nope|pause|resume|mute|unmute|play it|pause it|louder|quieter|go ahead|do it|hello|thanks?|thank you|(?:turn )?(?:the )?volume (?:up|down))[.!?]*$") != nil }
     /// Puts misheard words right in something that was said. Whole words only, everything in one pass, so a fix is never fixed again.
