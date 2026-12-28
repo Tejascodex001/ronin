@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 880" font-family="-apple-system, system-ui, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" role="img" aria-label="How Ronin fits together">
+<defs><marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9198a1"/></marker></defs>
+<path d="M410 70L410 120" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<path d="M410 190L410 250" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<text x="422" y="225" text-anchor="start" fill="#9198a1" font-size="14">no</text>
+<path d="M410 320L410 380" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<text x="422" y="355" text-anchor="start" fill="#9198a1" font-size="14">not sure</text>
+<path d="M550 155L650 155" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<text x="600" y="146" text-anchor="middle" fill="#9198a1" font-size="14">knows it</text>
+<path d="M550 285L650 285" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<text x="600" y="276" text-anchor="middle" fill="#9198a1" font-size="14">sure</text>
+<path d="M550 405L650 405" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<text x="600" y="396" text-anchor="middle" fill="#9198a1" font-size="14">finished</text>
+<path d="M650 445L550 445" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<text x="600" y="464" text-anchor="middle" fill="#9198a1" font-size="14">not yet</text>
+<path d="M380 470L380 550" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<text x="370" y="515" text-anchor="end" fill="#9198a1" font-size="14">asks for a tool</text>
+<path d="M440 550L440 470" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<text x="450" y="515" text-anchor="start" fill="#9198a1" font-size="14">what happened</text>
+<path d="M410 620L410 670" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M410 760L410 810" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M750 470L750 550" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<text x="762" y="515" text-anchor="start" fill="#9198a1" font-size="14">yes</text>
+<path d="M190 585L270 585" stroke="#9198a1" stroke-width="1.5" fill="none" marker-end="url(#a)"/>
+<rect x="270" y="10" width="280" height="60" rx="30" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
+<text x="410" y="35" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">You</text>
+<text x="410" y="55" text-anchor="middle" fill="#9198a1">voice, typing or phone</text>
+<rect x="270" y="120" width="280" height="70" rx="8" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
+<text x="410" y="150" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">1. Fixed rules</text>
+<text x="410" y="170" text-anchor="middle" fill="#9198a1">plain commands, no model</text>
+<rect x="270" y="250" width="280" height="70" rx="8" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
+<text x="410" y="280" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">2. Quick model</text>
+<text x="410" y="300" text-anchor="middle" fill="#9198a1">everyday words</text>
+<rect x="270" y="380" width="280" height="90" rx="8" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
+<text x="410" y="410" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">3. Brain</text>
+<text x="410" y="430" text-anchor="middle" fill="#9198a1">Claude, ChatGPT, others,</text>
+<text x="410" y="450" text-anchor="middle" fill="#9198a1">or private on this Mac</text>
+<rect x="270" y="550" width="280" height="70" rx="8" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
+<text x="410" y="580" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">Safety rules</text>
+<text x="410" y="600" text-anchor="middle" fill="#9198a1">go ahead, ask you, or never</text>
+<rect x="270" y="670" width="280" height="90" rx="8" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
+<text x="410" y="700" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">Tools</text>
+<text x="410" y="720" text-anchor="middle" fill="#9198a1">screen, browser, files, commands,</text>
+<text x="410" y="740" text-anchor="middle" fill="#9198a1">calendar, documents, video</text>
+<rect x="270" y="810" width="280" height="60" rx="30" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
+<text x="410" y="835" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">Your Mac</text>
+<text x="410" y="855" text-anchor="middle" fill="#9198a1">the web and your services</text>
+<rect x="650" y="120" width="200" height="200" rx="8" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
+<text x="750" y="215" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">Done at once</text>
+<text x="750" y="235" text-anchor="middle" fill="#9198a1">open, scroll, volume</text>
+<rect x="650" y="380" width="200" height="90" rx="8" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
+<text x="750" y="420" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">Last look</text>
+<text x="750" y="440" text-anchor="middle" fill="#9198a1">is it really done?</text>
+<rect x="650" y="550" width="200" height="70" rx="35" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
+<text x="750" y="580" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">Answer</text>
+<text x="750" y="600" text-anchor="middle" fill="#9198a1">on the panel, and spoken</text>
+<rect x="10" y="550" width="180" height="70" rx="35" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
+<text x="100" y="580" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">Other agents</text>
+<text x="100" y="600" text-anchor="middle" fill="#9198a1">over MCP</text>
+</svg>

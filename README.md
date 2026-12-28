@@ -186,22 +186,10 @@ To build the Android app: `cd android && ./gradlew assembleRelease`, copy the re
 
 ## How it fits together
 
-```mermaid
-flowchart TD
-    you(["<b>You</b><br/>voice, typing or phone"]) --> rules["<b>1. Fixed rules</b><br/>plain commands, no model"]
-    rules -- "knows it" --> now["<b>Done at once</b><br/>open, scroll, volume"]
-    rules -- "doesn't" --> quick["<b>2. Quick model</b><br/>everyday words"]
-    quick -- "sure" --> now
-    quick -- "not sure" --> brain["<b>3. Brain</b><br/>Claude, ChatGPT, others,<br/>or private on this Mac<br/><i>with notes of what worked</i>"]
-    brain -- "asks for a tool" --> safe{{"<b>Safety rules</b><br/>go ahead, ask you, or never"}}
-    agents(["<b>Other agents</b><br/>over MCP"]) --> safe
-    safe --> tools["<b>Tools</b><br/>screen, with sharp eyes<br/>browser, files, commands<br/>calendar, documents, video"]
-    tools -- "what happened" --> brain
-    tools <--> mac[("Your Mac, the web,<br/>your services")]
-    brain --> check["<b>Last look</b><br/>is it really done?<br/>If not, back to the brain"]
-    check --> answer(["<b>Answer</b><br/>on the panel, and spoken"])
-    now --> answer
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+  <img alt="You speak, type or use the phone. Fixed rules do plain commands at once, the quick model does everyday words, and the brain does the rest: it asks for tools through the safety rules, and takes a last look before the answer. Other agents go through the same safety rules." src="docs/architecture-light.svg">
+</picture>
 
 Plain commands are done at once and never reach a model. The brain gets everything the first two steps can't do. It never touches the Mac itself: it asks for a tool, and the safety rules decide. Other agents go through the same rules, and get only the screen. The quick model and the sharp eyes are optional; without them, the brain does that work.
 
