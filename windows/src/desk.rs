@@ -1,0 +1,123 @@
+//! What Ronin needs from the computer. The core only knows these two traits; `win/` fills them in on Windows, `Fake` in the tests.
+//! No rule about what is allowed lives behind them: the core decides and asks before it calls.
+use std::path::Path;
+
+/// One window. `id` is its HWND as a number.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Win {
+    pub id: u64,
+    /// The program as people call it, such as "Notepad" or "Google Chrome".
+    pub app: String,
+    /// The file name of the program, in small letters, such as "chrome.exe".
+    pub exe: String,
+    pub title: String,
+    pub front: bool,
+    pub minimised: bool,
+    /// Runs as administrator while Ronin doesn't: Windows lets nobody read or work it.
+    pub locked: bool,
+}
+
+/// One control or piece of text in a window.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Item {
+    /// Stays the same as long as this look is the newest one of its window.
+    pub id: u32,
+    /// button, link, field, checkbox, radio, menu, tab, item, combo, slider, text, image, group, row, cell, document
+    pub kind: String,
+    pub name: String,
+    /// What stands in it. Always empty for a password field.
+    pub value: String,
+    /// Such as "on", "off", "selected", "open", "closed".
+    pub state: String,
+    pub password: bool,
+    pub enabled: bool,
+    pub focused: bool,
+    /// It can be used, not only read.
+    pub works: bool,
+    /// Can be written in.
+    pub writes: bool,
+    /// Left, top, width, height on the whole screen, in real pixels.
+    pub at: (i32, i32, i32, i32),
+    /// The place among the parents, 0 for the top. Only for showing and for finding the group.
+    pub depth: u16,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Look {
+    pub win: Win,
+    /// The page's address, when it is a browser and shows it.
+    pub url: Option<String>,
+    /// In reading order, only what can be seen or scrolled to; nothing without a name or a use.
+    pub items: Vec<Item>,
+    /// More was there than fits, or the program was too slow to tell it all.
+    pub cut: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Press {
+    Once,
+    Twice,
+    Right,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Way {
+    Up,
+    Down,
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// Why something didn't work, in words the brain can use, such as "That control is gone. Look again."
+pub type Res<T> = Result<T, String>;
+
+/// Windows and what is in them. Lives on one thread.
+/// Everything that can be done without bringing the window forward is done so; the answer says whether it had to come forward.
+pub trait Desk {
+    fn windows(&mut self) -> Res<Vec<Win>>;
+    fn look(&mut self, win: u64) -> Res<Look>;
+    /// A picture of the window as PNG, made small enough that no side is over `side` pixels. Password fields are painted over.
+    fn picture(&mut self, win: u64, side: u32) -> Res<Vec<u8>>;
+    /// Uses a control of the last look. True when the window had to come forward.
+    fn press(&mut self, win: u64, item: u32, how: Press) -> Res<bool>;
+    /// Presses on a spot of the screen, in real pixels, only if `win` is the window at that spot.
+    fn press_at(&mut self, win: u64, x: i32, y: i32, how: Press) -> Res<bool>;
+    /// Writes into a field, in place of what stands there or behind it, and answers with what stands there afterwards.
+    fn write(&mut self, win: u64, item: u32, text: &str, replace: bool) -> Res<String>;
+    /// Types where the cursor is in this window. Stops when another window comes in front.
+    fn type_text(&mut self, win: u64, text: &str) -> Res<()>;
+    /// Such as "ctrl+s", "enter", "alt+f4", "win+d", "shift+tab".
+    fn keys(&mut self, win: u64, keys: &str) -> Res<()>;
+    fn scroll(&mut self, win: u64, item: Option<u32>, way: Way, pages: u32) -> Res<()>;
+    fn drag(&mut self, win: u64, from: (i32, i32), to: (i32, i32)) -> Res<()>;
+    fn front(&mut self, win: u64) -> Res<()>;
+    /// Asks the window to close, like the X does. The program may still ask whether to save.
+    fn close(&mut self, win: u64) -> Res<()>;
+    /// All programs in the Start menu, as people call them.
+    fn apps(&mut self) -> Res<Vec<String>>;
+    /// Starts it, or brings its window forward when it runs. Waits up to 10 s for its window.
+    fn open_app(&mut self, name: &str) -> Res<Win>;
+    /// The user is using mouse or keyboard right now (not Ronin himself).
+    fn user_busy(&mut self) -> bool;
+}
+
+/// The rest of the computer. Can be used from any thread.
+pub trait Shell: Send + Sync {
+    fn open_url(&self, url: &str) -> Res<()>;
+    fn open_file(&self, p: &Path) -> Res<()>;
+    /// Into the Recycle Bin, never past it: an error when the drive has none or the file is too big for it.
+    fn trash(&self, p: &Path) -> Res<()>;
+    fn clipboard(&self) -> Res<String>;
+    fn set_clipboard(&self, t: &str) -> Res<()>;
+    /// 0 to 100, and whether it is muted.
+    fn volume(&self) -> Res<(u32, bool)>;
+    fn set_volume(&self, percent: Option<u32>, mute: Option<bool>) -> Res<()>;
+    /// playpause, next, previous, stop
+    fn media(&self, key: &str) -> Res<()>;
+    /// A note of Windows in the corner of the screen.
+    fn notify(&self, title: &str, text: &str);
+    /// Keys to the brains, in the Windows Credential Manager under "Ronin/<name>".
+    fn key(&self, name: &str) -> Option<String>;
+    fn set_key(&self, name: &str, key: Option<&str>) -> Res<()>;
+}

@@ -1,0 +1,135 @@
+//! Ways to files, on Windows and, for the tests, on a Mac.
+use crate::text::{has, swap};
+use std::path::{Component, Path, PathBuf};
+
+pub fn home() -> PathBuf {
+    let k = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(k).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" }))
+}
+/// A whole path from what somebody wrote: "~" and %NAME% are filled in, ".." is worked out, and anything else starts at the home folder.
+pub fn path(s: &str) -> PathBuf {
+    let s = s.trim().trim_matches(|c| c == '"' || c == '\'');
+    let s = s.strip_prefix("file:///").map(|r| if cfg!(windows) { r.to_string() } else { format!("/{r}") }).unwrap_or(s.to_string());
+    let mut full = String::new();
+    let mut rest = s.as_str();
+    while let Some(i) = rest.find('%') {
+        full.push_str(&rest[..i]);
+        match rest[i + 1..].find('%').map(|j| (&rest[i + 1..i + 1 + j], i + j + 2)) {
+            Some((n, end)) if !n.is_empty() && cfg!(windows) && std::env::var(n).is_ok() => {
+                full.push_str(&std::env::var(n).unwrap());
+                rest = &rest[end..];
+            }
+            _ => {
+                full.push('%');
+                rest = &rest[i + 1..];
+            }
+        }
+    }
+    full.push_str(rest);
+    let p = match full.strip_prefix('~') {
+        Some(r) if r.is_empty() || r.starts_with(['/', '\\']) => home().join(r.trim_start_matches(['/', '\\'])),
+        _ => PathBuf::from(&full),
+    };
+    tidy(&if p.is_absolute() { p } else { home().join(p) })
+}
+/// Without "." and "..", as Windows would read it.
+pub fn tidy(p: &Path) -> PathBuf {
+    let mut o = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if o.parent().is_some() {
+                    o.pop();
+                }
+            }
+            c => o.push(c),
+        }
+    }
+    o
+}
+/// One spelling for comparing: small letters and "/" only.
+pub fn slashed(s: &str) -> String {
+    s.to_lowercase().replace('\\', "/")
+}
+pub fn key(p: &Path) -> String {
+    slashed(&p.to_string_lossy())
+}
+/// As people write it, with "~" for the home folder.
+pub fn short(p: &Path) -> String {
+    match p.strip_prefix(home()) {
+        Ok(r) if r.as_os_str().is_empty() => "~".into(),
+        Ok(r) => Path::new("~").join(r).to_string_lossy().into_owned(),
+        _ => p.to_string_lossy().into_owned(),
+    }
+}
+pub fn under(p: &Path, folder: &Path) -> bool {
+    key(p).starts_with(&(key(folder).trim_end_matches('/').to_string() + "/"))
+}
+/// Where it really is, with links followed. For a file that isn't there yet the folder around it counts.
+pub fn real(p: &Path) -> PathBuf {
+    if let Ok(r) = std::fs::canonicalize(p) {
+        let s = r.to_string_lossy().into_owned();
+        // Windows answers with \\?\C:\… and \\?\UNC\server\…
+        if let Some(u) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{u}"));
+        }
+        return PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s));
+    }
+    match (p.parent(), p.file_name()) {
+        (Some(d), Some(n)) if d != p => real(d).join(n),
+        _ => p.to_path_buf(),
+    }
+}
+pub fn project(p: &Path) -> Option<PathBuf> {
+    const MARKS: [&str; 11] = [".git", "package.json", "pyproject.toml", "requirements.txt", "Cargo.toml", "Package.swift", "go.mod", "pom.xml", "build.gradle", "Gemfile", "composer.json"];
+    let mut d = if p.is_dir() { p.to_path_buf() } else { p.parent()?.to_path_buf() };
+    while under(&d, &home()) {
+        if MARKS.iter().any(|m| d.join(m).exists()) {
+            return Some(d);
+        }
+        d = d.parent()?.to_path_buf();
+    }
+    None
+}
+
+/// Another computer, or a device such as \\.\C:. Only looking there can send your sign-in away.
+pub fn elsewhere(p: &Path) -> bool {
+    let s = p.to_string_lossy();
+    s.starts_with(r"\\") || s.starts_with("//")
+}
+/// Files that hold keys or passwords. They are never read, whoever asks.
+pub fn secret(p: &Path) -> bool {
+    let k = key(p);
+    // "name.txt::$DATA" and "name. " are other spellings of the same file on Windows.
+    let k = if cfg!(windows) { swap(&k, r"(?<=.{3}):.*$|[. ]+(?=/|$)", "") } else { k };
+    has(&k, r"\.pem$|\.p12$|\.pfx$|\.kdbx$|\.keychain|\.key$|\.ppk$|id_rsa|id_ed25519|/\.ssh(/|$)|/\.aws(/|$)|/\.azure(/|$)|/\.gnupg(/|$)|/\.kube(/|$)|/\.netrc|/_netrc|/\.npmrc|/\.pypirc|/\.git-credentials|/\.docker/config|\.env(rc)?(\.(?!example$|sample$|template$)\w+)?$")
+        || has(&k, r"/microsoft/(credentials|protect|vault|crypto)(/|$)|/system32/config(/|$)|/(ntuser|usrclass)\.dat|/user data/.*(login data|cookies|local state|web data)|/firefox/profiles/|/config/systemprofile|/unattend(ed)?\.xml|/ronin/keys")
+        || has(k.rsplit('/').next().unwrap_or(""), r"credential|secret|passwor[dt]|passwd|(?<![a-z])tokens?(?![a-z])") && !code(p)
+}
+pub fn code(p: &Path) -> bool {
+    const CODE: &str = " swift py js mjs cjs jsx ts tsx vue svelte html css scss go rs java kt c h cpp hpp cc m mm cs rb php lua dart scala r sql scad ipynb ps1 vb fs ";
+    p.extension().is_some_and(|e| CODE.contains(&format!(" {} ", e.to_string_lossy().to_lowercase())))
+}
+/// Only your own folders are his to change, and nothing that starts by itself or holds settings of Windows.
+pub fn may_change(p: &Path) -> bool {
+    if elsewhere(p) || secret(p) {
+        return false;
+    }
+    let r = real(p);
+    let k = key(&r);
+    if elsewhere(&r) || secret(&r) || cfg!(windows) && k.get(2..).is_some_and(|t| t.contains(':')) {
+        return false;
+    }
+    let h = real(&home());
+    if under(&r, &h) {
+        let inside = &k[key(&h).trim_end_matches('/').len() + 1..];
+        let start = inside.split('/').next().unwrap_or("");
+        let hidden = inside.split('/').any(|n| n.starts_with('.') && !has(n, r"^\.(gitignore|gitattributes|editorconfig|prettierrc[.a-z]*|prettierignore|eslintrc[.a-z]*|nvmrc|node-version|python-version|dockerignore|stylelintrc[.a-z]*|babelrc|env\.(example|sample|template)|github)$"));
+        // Scripts in these folders are run by PowerShell at every start.
+        let runs = has(inside, r"(^|/)(windows)?powershell/|profile\.ps1$");
+        return !start.is_empty() && start != "appdata" && start != "library" && !hidden && !runs && !inside.contains(".app/");
+    }
+    // Another drive, such as D:\, is yours too, apart from the folders of Windows itself.
+    cfg!(windows) && has(&k, r"^[a-z]:/.") && !has(&k, r"^[a-z]:/(windows|program files|program files \(x86\)|programdata|users|\$recycle\.bin|system volume information|recovery|boot|efi|perflogs|msys64)(/|$)") && !k.starts_with(&key(Path::new(&std::env::var("SystemDrive").unwrap_or("C:".into()))))
+}

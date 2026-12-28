@@ -1,0 +1,73 @@
+//! Settings, in one small JSON file: %APPDATA%\Ronin\config.json. Keys never stand in it, they are in the Credential Manager.
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Mind {
+    /// Shown to the user, and the name its key is kept under.
+    pub name: String,
+    /// Such as https://api.openai.com/v1 or http://localhost:11434/v1
+    pub url: String,
+    pub model: String,
+    /// "openai" (chat completions, which nearly all speak) or "anthropic".
+    pub kind: String,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    /// The first is used; the next ones step in when it can't be reached.
+    pub minds: Vec<Mind>,
+    /// The key that opens the panel.
+    pub hotkey: String,
+    /// Ask before every change in a window, not only the serious ones.
+    pub careful: bool,
+    /// Read answers aloud with the voice of Windows.
+    pub speak: bool,
+    /// Start with Windows.
+    pub startup: bool,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Config { minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false }
+    }
+}
+/// Ronin's own folder. RONIN_TRIAL puts it somewhere else for the tests.
+pub fn dir() -> PathBuf {
+    if let Some(t) = trial() {
+        return t;
+    }
+    match std::env::var_os("APPDATA") {
+        Some(a) if cfg!(windows) => PathBuf::from(a).join("Ronin"),
+        _ => crate::paths::home().join(".ronin-rust"),
+    }
+}
+pub fn trial() -> Option<PathBuf> {
+    std::env::var_os("RONIN_TRIAL").filter(|t| !t.is_empty()).map(PathBuf::from)
+}
+impl Config {
+    pub fn from(v: &Value) -> Config {
+        let d = Config::default();
+        let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").trim().to_string();
+        let minds = v["minds"].as_array().map_or(vec![], |a| {
+            a.iter()
+                .map(|m| Mind { name: s(m, "name"), url: s(m, "url"), model: s(m, "model"), kind: if s(m, "kind") == "anthropic" { "anthropic".into() } else { "openai".into() } })
+                .filter(|m| !m.name.is_empty() && !m.url.is_empty())
+                .collect()
+        });
+        Config { minds, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true, speak: v["speak"] == true, startup: v["startup"] == true }
+    }
+    pub fn json(&self) -> Value {
+        let minds: Vec<Value> = self.minds.iter().map(|m| json!({"name": m.name, "url": m.url, "model": m.model, "kind": m.kind})).collect();
+        json!({"minds": minds, "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup})
+    }
+    pub fn load() -> Config {
+        std::fs::read_to_string(dir().join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).map_or(Config::default(), |v| Config::from(&v))
+    }
+    /// Written beside the old file first, so a crash can't leave half of it.
+    pub fn save(&self) -> std::io::Result<()> {
+        let (d, f) = (dir(), dir().join("config.json"));
+        std::fs::create_dir_all(&d)?;
+        let new = d.join("config.new");
+        std::fs::write(&new, serde_json::to_string_pretty(&self.json()).unwrap_or_default())?;
+        std::fs::rename(new, f)
+    }
+}
