@@ -409,5 +409,147 @@ pub fn run() -> Res<()> {
     });
     test("hotkey", &mut shortcut);
     test("Edge", &mut || edge(&mut d));
+    test("panel demo", &mut || panel(&mut d));
     ensure(failed == 0, &format!("{failed} checks failed."))
+}
+
+fn panel(d: &mut WinDesk) -> Res<()> {
+    let app = own("--panel-demo")?;
+    let start = Instant::now();
+    let id = loop {
+        if let Some(w) = d.windows()?.into_iter().find(|w| {
+            w.title == "Ronin"
+                && unsafe {
+                    let mut pid = 0;
+                    GetWindowThreadProcessId(HWND(w.id as _), Some(&mut pid));
+                    pid == app.0.id()
+                }
+        }) {
+            break w.id;
+        }
+        ensure(start.elapsed().as_secs() < 6, "Panel never opened.")?;
+        pause(60)
+    };
+    pause(400);
+    let l = look(d, id, "panel")?;
+    item(&l, |i| i.name == "Settings")?;
+    let bytes = d.picture(id, 1400)?;
+    let image = image::load_from_memory(&bytes)
+        .map_err(|_| "No panel PNG.")?
+        .to_rgb8();
+    ensure(
+        image.pixels().any(|p| p.0[0] < 80) && image.pixels().any(|p| p.0[0] > 180),
+        "Blank panel.",
+    )?;
+    std::fs::write("panel.png", bytes).map_err(|_| "Cannot save the panel picture.")?;
+    d.keys(id, "esc")?;
+    pause(180);
+    ensure(
+        !unsafe { IsWindowVisible(HWND(id as _)) }.as_bool(),
+        "Esc did not hide the panel.",
+    )?;
+    let mut second = own("--panel-demo")?;
+    for _ in 0..40 {
+        if second
+            .0
+            .try_wait()
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.success())
+            && unsafe { IsWindowVisible(HWND(id as _)) }.as_bool()
+        {
+            return Ok(());
+        }
+        pause(60)
+    }
+    Err("Second start did not show the first panel.".into())
+}
+fn cpu(h: HANDLE) -> Res<u64> {
+    use windows::Win32::System::Threading::GetProcessTimes;
+    let [mut c, mut e, mut k, mut u] = [FILETIME::default(); 4];
+    unsafe {
+        GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u).map_err(|_| "Cannot read CPU time.")?
+    }
+    let ticks = |v: FILETIME| ((v.dwHighDateTime as u64) << 32) + v.dwLowDateTime as u64;
+    Ok(ticks(k) + ticks(u))
+}
+pub fn bench() -> Res<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::System::ProcessStatus::*;
+    let exe = std::env::current_exe().map_err(|_| "No executable.")?;
+    let size = exe.metadata().map_err(|_| "Cannot read size.")?.len();
+    let budget = |label: &str, n: u64, max: u64| {
+        println!(
+            "{label}  {n}  {}",
+            if n < max { "ok" } else { "over budget" }
+        )
+    };
+    budget("exe bytes (< 8 MiB)", size, 8 * 1024 * 1024);
+    let start = Instant::now();
+    let app = launch(
+        exe.to_str().ok_or("No executable.")?,
+        &["--panel-demo", "--hidden"],
+    )?;
+    loop {
+        if unsafe {
+            FindWindowW(w!("RoninPanel"), None)
+                .is_ok_and(|h| !GetPropW(h, w!("RoninReady")).is_invalid())
+        } {
+            break;
+        }
+        ensure(start.elapsed().as_secs() < 5, "Shortcut not ready.")?;
+        pause(1)
+    }
+    budget(
+        "startup microseconds (< 150 ms)",
+        start.elapsed().as_micros() as _,
+        150000,
+    );
+    pause(1500);
+    let h = HANDLE(app.0.as_raw_handle());
+    let mut mem = PROCESS_MEMORY_COUNTERS_EX::default();
+    mem.cb = size_of_val(&mem) as _;
+    unsafe {
+        GetProcessMemoryInfo(h, &mut mem as *mut _ as _, mem.cb)
+            .map_err(|_| "Cannot read memory.")?
+    }
+    budget(
+        "idle private bytes (< 15 MiB)",
+        mem.PrivateUsage as _,
+        15 * 1024 * 1024,
+    );
+    let before = cpu(h)?;
+    pause(10000);
+    let used = cpu(h)? - before;
+    budget(
+        "idle CPU ticks in 10 seconds (100 ns each, goal 0)",
+        used,
+        1,
+    );
+    drop(app);
+    let mut d = WinDesk::new();
+    let _pad = launch("notepad.exe", &[])?;
+    let h = find(&mut d, "Notepad")?;
+    pause(450);
+    look(&mut d, h, "Notepad cold")?;
+    look(&mut d, h, "Notepad warm")?;
+    let name = format!("RoninBench-{}", std::process::id());
+    let dir = std::env::temp_dir().join(&name);
+    std::fs::create_dir(&dir).map_err(|_| "Cannot make a test folder.")?;
+    for i in 0..600 {
+        std::fs::write(dir.join(format!("Sample {i}.txt")), "")
+            .map_err(|_| "Cannot fill the test folder.")?
+    }
+    let _explorer = launch("explorer.exe", &[dir.to_str().ok_or("Bad folder name.")?])?;
+    let h = find(&mut d, &name)?;
+    pause(1200);
+    let l = look(&mut d, h, "Explorer (600 files)")?;
+    look(&mut d, h, "Explorer warm")?;
+    d.close(h)?;
+    pause(250);
+    let _ = std::fs::remove_dir_all(dir);
+    ensure(
+        l.items.iter().any(|i| i.name.contains("Sample")),
+        "Explorer files missing.",
+    )
 }

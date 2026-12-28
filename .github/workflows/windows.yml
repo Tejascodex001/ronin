@@ -33,3 +33,12 @@ jobs:
       - name: Work real windows
         run: ./target/release/ronin.exe --probe
         working-directory: windows
+      - name: Measure the release build
+        if: always() && !cancelled()
+        run: ./target/release/ronin.exe --bench
+        working-directory: windows
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled() && hashFiles('windows/panel.png') != ''
+        with:
+          name: panel
+          path: windows/panel.png

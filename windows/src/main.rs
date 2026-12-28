@@ -19,8 +19,26 @@ mod wire;
 
 fn main() {
     #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--bench") {
+        std::process::exit(match probe::bench() {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        });
+    }
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--panel-demo") {
+        std::process::exit(if panel::demo().is_ok() { 0 } else { 1 });
+    }
+    #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("--fixture") {
-        std::process::exit(if unsafe { probe::fixture() }.is_ok() { 0 } else { 1 });
+        std::process::exit(if unsafe { probe::fixture() }.is_ok() {
+            0
+        } else {
+            1
+        });
     }
     #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("--probe") {
@@ -34,3 +52,6 @@ fn main() {
     }
     println!("Ronin for Windows {}", env!("CARGO_PKG_VERSION"));
 }
+
+#[cfg(windows)]
+mod panel;
