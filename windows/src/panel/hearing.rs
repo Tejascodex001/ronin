@@ -72,13 +72,13 @@ pub(super) struct Hearing {
     rx: mpsc::Receiver<(u64, What)>,
     names: Arc<Mutex<Names>>,
     getting: Option<crate::wire::Stop>,
-    /// The words that were heard last, until he begins with them.
-    pub words: Option<String>,
+    /// You hold the key and talk.
+    pub held: bool,
 }
 impl Hearing {
     pub fn new(h: HWND) -> Hearing {
         let (tx, rx) = mpsc::channel();
-        Hearing { h, mic: None, live: false, run: 0, gone: vec![], tx, rx, names: Default::default(), getting: None, words: None }
+        Hearing { h, mic: None, live: false, run: 0, gone: vec![], tx, rx, names: Default::default(), getting: None, held: false }
     }
     pub fn on(&self) -> bool {
         self.mic.is_some()
@@ -93,7 +93,6 @@ impl Hearing {
     fn start(&mut self, live: bool) -> Res<()> {
         self.stop();
         self.run += 1;
-        self.words = None;
         let (tx, rx) = mpsc::channel();
         let tell = self.teller();
         let out = tell.clone();
@@ -116,10 +115,11 @@ impl Hearing {
     /// Closes the microphone. What was said while a key was held is still told.
     fn stop(&mut self) {
         self.mic = None;
-        self.live = false;
+        (self.live, self.held) = (false, false);
+        crate::win::mic::LOUD.store(0, Ordering::Relaxed);
     }
     /// As if nothing had been said.
-    fn drop(&mut self) {
+    pub fn drop(&mut self) {
         self.gone.push(self.run);
         if self.gone.len() > 20 {
             self.gone.remove(0);
@@ -127,28 +127,7 @@ impl Hearing {
         self.stop();
     }
 }
-/// "ctrl+alt+space" as it stands on the keys.
-pub(super) fn keys(s: &str) -> String {
-    let up = |p: &str| p.trim().chars().take(1).flat_map(char::to_uppercase).chain(p.trim().chars().skip(1)).collect::<String>();
-    s.split('+').map(up).collect::<Vec<_>>().join("+")
-}
 impl Panel {
-    /// The panel comes up over the other windows, and the one you work in stays the one you work in.
-    fn peek(&self) {
-        unsafe {
-            if !IsWindowVisible(self.h).as_bool() || GetForegroundWindow() != self.h {
-                for z in [HWND_TOPMOST, HWND_NOTOPMOST] {
-                    let _ = SetWindowPos(self.h, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-                }
-            }
-        }
-    }
-    pub(super) fn say(&mut self, s: impl Into<String>) {
-        self.step = s.into();
-        if self.settings.is_none() {
-            self.draw_step()
-        }
-    }
     pub(super) fn key(&mut self, k: Key) {
         match k {
             // The first word often comes together with the key. A short press only opens the panel, and then this sound is thrown away.
@@ -162,10 +141,8 @@ impl Panel {
                 }
             }
             Key::Held if self.ears.live => {}
-            Key::Held if !ear::here() => {
-                self.open();
-                self.get_hearing();
-            }
+            // It is a download, and that is for you to say.
+            Key::Held if !ear::here() => self.settings(Some(Page::Voice)),
             Key::Held => {
                 voice::hush();
                 if !self.ears.on() {
@@ -174,25 +151,32 @@ impl Panel {
                         return self.say(e);
                     }
                 }
-                self.send(Order::Wake);
+                self.ears.held = true;
+                self.heard.clear();
+                self.hint.0.clear();
+                if !self.busy() {
+                    self.you.clear();
+                    self.answer.clear();
+                    self.by.clear();
+                    self.steps.clear();
+                }
                 self.peek();
-                self.say("Listening");
+                self.feel();
             }
             Key::Up => {
                 if !self.ears.live && self.ears.on() {
                     self.ears.stop()
                 }
+                self.feel()
             }
         }
     }
-    /// Asks first: it is a download.
     pub(super) fn get_hearing(&mut self) {
         if self.ears.getting.is_some() {
-            return self.say("His hearing is on its way");
-        }
-        if !self.ask(&format!("Ronin can hear you with a small model on this PC. Your voice never leaves it.\n\nGet it now ({})?", ear::size())) {
             return;
         }
+        self.pages.rest.trouble = None;
+        self.pages.rest.hearing = Some("Starting the download…".into());
         let stop = crate::wire::Stop::default();
         self.ears.getting = Some(stop.clone());
         let tell = self.ears.teller();
@@ -206,34 +190,37 @@ impl Panel {
             s.store(true, Ordering::SeqCst)
         }
     }
-    pub(super) fn getting(&self) -> bool {
-        self.ears.getting.is_some()
-    }
     pub(super) fn lose_hearing(&mut self) {
         self.ears.drop();
-        let r = ear::remove();
-        self.say(r.err().unwrap_or("His hearing is off this PC.".into()));
+        self.pages.rest.trouble = ear::remove().err().map(|e| ("hearing", e));
     }
     /// Keeps listening, or no longer.
     pub(super) fn live(&mut self, on: bool) {
         if !on {
             self.ears.drop();
-            return self.say("Not listening any more");
+            self.heard.clear();
+            self.quiet = Instant::now();
+        } else if !ear::here() {
+            return self.settings(Some(Page::Voice));
+        } else {
+            voice::hush();
+            self.heard.clear();
+            let r = self.ears.start(true);
+            self.peek();
+            if let Err(e) = r {
+                self.say(e)
+            }
         }
-        if !ear::here() {
-            return self.get_hearing();
-        }
-        self.peek();
-        let r = self.ears.start(true);
-        self.say(r.err().unwrap_or("Say what you want".into()));
+        self.feel();
+        self.draw()
     }
-    fn scene(&self) -> Scene {
+    pub(super) fn scene(&self) -> Scene {
         let n = self.ears.names.lock().unwrap();
         let (his, ended) = voice::now();
         Scene {
             his: if ended < 12.0 { his } else { String::new() },
             ended,
-            working: self.busy(),
+            working: self.working || self.sides.iter().any(Beside::on),
             question: self.question.as_ref().map(|q| q.serious),
             options: self.question.as_ref().map_or(vec![], |q| q.options.iter().map(|o| o.0.clone()).collect()),
             open: self.ears.live,
@@ -246,23 +233,24 @@ impl Panel {
     pub(super) fn heard(&mut self) {
         while let Ok((run, what)) = self.ears.rx.try_recv() {
             match what {
-                What::Getting(t) => self.say(t),
+                What::Getting(t) => {
+                    self.pages.rest.hearing = Some(t);
+                    self.leaf(false)
+                }
                 What::Got(r) => {
                     let left = self.ears.getting.take().is_some_and(|s| s.load(Ordering::SeqCst));
-                    self.peek();
-                    self.say(match r {
-                        Ok(()) => format!("He can hear you now. Hold {} and talk.", keys(&self.config.hotkey)),
-                        Err(_) if left => "Left off. What is here stays for the next time.".into(),
-                        Err(e) => e,
-                    });
+                    self.pages.rest.hearing = None;
+                    self.pages.rest.trouble = r.err().filter(|_| !left).map(|e| ("hearing", e));
+                    self.leaf(false)
                 }
                 _ if self.ears.gone.contains(&run) => {}
                 What::Over if run != self.ears.run => {}
                 What::Over => {
-                    if std::mem::take(&mut self.ears.live) {
-                        self.say("I stopped listening")
-                    }
-                    self.ears.mic = None;
+                    self.ears.stop();
+                    self.heard.clear();
+                    self.quiet = Instant::now();
+                    self.feel();
+                    self.draw()
                 }
                 What::Heard(Heard::Trouble(e)) => {
                     self.ears.drop();
@@ -282,7 +270,8 @@ impl Panel {
                             _ => {}
                         }
                     }
-                    self.say(format!("“{}…”", crate::text::last(&t, 60)));
+                    self.heard = t;
+                    self.draw()
                 }
                 What::Heard(Heard::Said(t)) => self.sentence(&t),
             }
@@ -293,35 +282,32 @@ impl Panel {
         if self.ears.live && win::shut() {
             return;
         }
+        self.heard.clear();
         if t.is_empty() {
-            return self.say("I didn't catch that");
+            return self.say("I didn't catch that.");
         }
         if let Some(on) = said::live(t) {
             return self.live(on);
         }
         match said::meant(t, &self.scene()) {
-            Do::Nothing => self.say(if self.busy() { "Working" } else { "Ronin" }),
+            Do::Nothing => self.draw(),
             Do::Stop => {
-                self.send(Order::Stop);
-                self.say("Stopped")
+                self.stop(true);
+                self.say("Stopped.")
             }
-            Do::Reply(yes) => self.reply(yes),
+            Do::Reply(yes) => self.pick(yes as usize),
             Do::Pick(n) => self.pick(n),
             Do::Tell(s) => {
                 self.peek();
                 self.say(s)
             }
             Do::Ask(t) => {
+                if self.question.is_some() {
+                    self.pick(0)
+                }
                 self.peek();
-                self.ears.words = Some(t.clone());
-                let t = self.with_files(t);
-                self.send(Order::Ask(t))
+                self.request(t)
             }
         }
     }
-}
-#[test]
-fn a_shortcut_as_on_the_keys() {
-    assert_eq!(keys("ctrl+alt+space"), "Ctrl+Alt+Space");
-    assert_eq!(keys("win+ F9"), "Win+F9");
 }

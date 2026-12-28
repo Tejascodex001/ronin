@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 const LIMIT: usize = 120;
 pub const NONE: &str = "I don't have a brain to think with yet. Pick one in Settings, Brain.";
+const OFF: &str = "All my brains are switched off in Settings.";
 const LEFT: &str = "[…the rest of this text is left out here…]";
 const REST: &str = "\n[The rest is left out to save room. Read it again if you need it.]";
 
@@ -463,7 +464,7 @@ impl Brain {
         match end {
             Some(e) if e.is_empty() => Answer { text: self.full.trim().into(), by, ok: true },
             e => {
-                let e = e.unwrap_or_else(|| if why.is_empty() { NONE.into() } else { why.join(" ") });
+                let e = e.unwrap_or_else(|| if why.is_empty() { if Config::load().minds.is_empty() { NONE } else { OFF }.into() } else { why.join(" ") });
                 let t = self.full.trim();
                 Answer { text: if t.is_empty() { e } else { format!("{t}\n{e}") }, by, ok: false }
             }

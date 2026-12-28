@@ -1,7 +1,7 @@
 //! The clear window over the screen. Clicks go through it, it never takes the keyboard, and it lives on a thread of its own, made when it is first needed.
 use super::*;
 use crate::{
-    glass::{time, way, Canvas, BLUE, WHITE},
+    glass::{paced, time, way, Canvas, BLUE, WHITE},
     numbers::places,
 };
 use std::{
@@ -314,7 +314,7 @@ fn go(arrow: &Sheet, edge: &Sheet, from: Option<(i32, i32)>, to: (i32, i32), r: 
     unsafe {
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut glides as *mut _ as _), Default::default());
     }
-    let long = if glides.as_bool() { time(((to.0 - from.0) as f32).hypot((to.1 - from.1) as f32), r.2.min(r.3) as f32) } else { 0.0 };
+    let long = if glides.as_bool() { paced() * time(((to.0 - from.0) as f32).hypot((to.1 - from.1) as f32), r.2.min(r.3) as f32) } else { 0.0 };
     let t0 = Instant::now();
     loop {
         let t = if long > 0.0 { t0.elapsed().as_secs_f32() / long } else { 1.0 };

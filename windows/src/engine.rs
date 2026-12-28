@@ -24,14 +24,16 @@ pub enum Order {
     /// An answer to `Event::Choice`: the number of the one you want, from 1. 0: none of them.
     Pick { id: u64, n: usize },
     Stop,
+    /// Only this job beside the others, or the sign-in to a service. 0: the job at hand, and what runs beside it goes on.
+    Halt(u64),
     /// The panel was opened, so a request is likely to follow.
     Wake,
     /// Forget the talk and start afresh.
     New,
     /// The settings were changed and saved.
     Reload,
-    /// Try out the brain with this name; `Event::Tried` comes back.
-    Try(String),
+    /// Look after a brain, also one that isn't saved yet; `Event::Checked` comes back. `key`: use this one instead of the saved one.
+    Check { mind: Box<crate::config::Mind>, key: Option<String>, how: How },
     /// Sign in to Claude or ChatGPT with the company's own program; `Event::Fetched` tells how it goes, `Unfetch` leaves off.
     SignIn(Box<crate::config::Mind>),
     /// Sign out of the logins that were taken off the list.
@@ -47,6 +49,15 @@ pub enum Order {
     /// Take it off the computer again.
     Drop,
     Quit,
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum How {
+    /// Only whether it is there. Asks nothing of the model, so it costs nothing.
+    Knock,
+    /// It has to use a real tool once.
+    Try,
+    /// Which models it has.
+    List,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Linking {
@@ -81,7 +92,8 @@ pub enum Event {
     Idle,
     /// A job beside it. Sent whole each time something about it changed.
     Side { id: u64, title: String, state: State, text: String },
-    Tried { brain: String, ok: bool, text: String },
+    /// `ok` is None when there is nothing good or bad to tell.
+    Checked { brain: String, how: How, ok: Option<bool>, text: String, models: Vec<crate::wire::Model> },
     /// `done`: nothing more follows. `ok`: the brain is here and ready.
     Fetched { text: String, done: bool, ok: bool },
 }
@@ -349,10 +361,43 @@ fn wire(shell: &Arc<dyn Shell>, stop: Stop, front: Option<Arc<Stage>>) -> Wire {
     });
     w
 }
+fn look(m: &crate::config::Mind, key: Option<String>, how: How, shell: &Arc<dyn Shell>) -> (Option<bool>, String, Vec<crate::wire::Model>) {
+    let mut w = wire(shell, Stop::default(), None);
+    if let Some(k) = key {
+        w.keys = Box::new(move |_| Some(k.clone()));
+    }
+    let own = login::who(m).is_some();
+    match how {
+        How::Try => {
+            let (ok, text) = w.check(m);
+            (Some(ok), text, vec![])
+        }
+        How::Knock if own => match login::signed_in(m) {
+            Ok((true, of)) => (Some(true), if of.is_empty() { "Signed in".into() } else { format!("Signed in · {of}") }, vec![]),
+            Ok(_) => (Some(false), "Signed out".into(), vec![]),
+            Err(e) => (Some(false), e, vec![]),
+        },
+        How::Knock if local::ours(m) => {
+            let here = local::installed();
+            (Some(here), if here { "Ready on this PC" } else { "It isn't downloaded yet" }.into(), vec![])
+        }
+        _ => match w.models(m, 6.0) {
+            Ok(l) if how == How::Knock => (Some(true), "Connected".into(), l),
+            Ok(l) => {
+                let n = l.len();
+                (None, if n == 0 { "It has no list. Type the name of the model.".into() } else { format!("{n} model{}. Click Pick to choose one.", if n == 1 { "" } else { "s" }) }, l)
+            }
+            Err(crate::wire::Trouble::Status(404 | 405 | 501, ..)) if how == How::Knock => (Some(true), "Connected".into(), vec![]),
+            Err(crate::wire::Trouble::Status(404 | 405 | 501, ..)) => (None, "It has no list. Type the name of the model.".into(), vec![]),
+            Err(crate::wire::Trouble::Line(..)) => (Some(false), "Can't be reached. Is the address right, and is the server running?".into(), vec![]),
+            Err(e) => (Some(false), e.say(), vec![]),
+        },
+    }
+}
 /// Nothing runs and nothing is opened before the first order: two threads that sleep.
 pub fn start(shell: Arc<dyn Shell>, make: Maker) -> Res<Link> {
     crate::day::ring(shell.clone());
-    begin(shell, make, Config::load, crate::config::dir().join("schedules.json"))
+    begin(shell, make, Config::used, crate::config::dir().join("schedules.json"))
 }
 /// Only the schedule, for the panel's demo.
 #[cfg(windows)]
@@ -494,12 +539,14 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                             }
                         }
                     }
-                    Order::Stop | Order::New => {
+                    Order::Stop | Order::New | Order::Halt(0) => {
                         if matches!(o, Order::Stop) {
-                            trail::add("STOP");
                             keeper.halt();
                             crew.halt(None);
                             part.store(true, SeqCst);
+                        }
+                        if !matches!(o, Order::New) {
+                            trail::add("STOP");
                         }
                         let mut l = nudges.lock().unwrap();
                         l.clear();
@@ -510,20 +557,20 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                             stop.store(true, SeqCst);
                         }
                     }
+                    Order::Halt(id) if id >= 1 << 40 => part.store(true, SeqCst),
+                    Order::Halt(id) if keeper.at().is_some_and(|a| a.0 == id) => keeper.halt(),
+                    Order::Halt(id) => crew.halt(Some(&[id])),
                     Order::Wake => {
                         if !shared.busy.load(SeqCst) {
                             let _ = jobs.send(Job::Wake);
                         }
                     }
                     Order::Reload => shared.reload.store(true, SeqCst),
-                    Order::Try(name) => {
+                    Order::Check { mind, key, how } => {
                         let (stage, shell) = (stage.clone(), shell.clone());
                         let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
-                            let (ok, text) = match Config::load().minds.iter().find(|m| m.name == name) {
-                                Some(m) => wire(&shell, Stop::default(), None).check(m),
-                                None => (false, "Save it first.".into()),
-                            };
-                            stage.send(Event::Tried { brain: name, ok, text });
+                            let (ok, text, models) = look(&mind, key, how, &shell);
+                            stage.send(Event::Checked { brain: mind.name.clone(), how, ok, text, models });
                         });
                     }
                     Order::Near => {

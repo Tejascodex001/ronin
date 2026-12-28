@@ -147,6 +147,15 @@ pub fn stronger(m: &Mind, c: &Config) -> Option<(Mind, bool)> {
         Strong::Ask => c.minds.iter().filter(|x| other(x) && level(x) >= 4).max_by_key(|x| level(x)).map(|x| (x.clone(), false)),
     }
 }
+/// All there is to choose from, with its title: each brain, and one with each of Claude's models where a login or key has them.
+pub fn doors(c: &Config) -> Vec<(String, Mind)> {
+    let l = c.minds.iter().filter(|m| !m.off);
+    l.flat_map(|m| {
+        let more = CLAUDE.iter().filter(|x| anthropic(m) && !m.model.contains(x.0)).map(|x| Mind { model: x.1.into(), ..m.clone() });
+        std::iter::once(m.clone()).chain(more).map(|m| (title(&m), m)).collect::<Vec<_>>()
+    })
+    .collect()
+}
 /// Whether there is more than one to choose from.
 pub fn several(c: &Config) -> bool {
     c.minds.len() > 1 || c.minds.first().is_some_and(anthropic)

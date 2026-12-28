@@ -4,8 +4,9 @@
 Several tests run at the same time, each with its own service and folder."""
 import json, os, re, subprocess, sys, tempfile, threading, time, shutil, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
-here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(here, '../../app/bench/connect')); sys.dont_write_bytecode = True
+here = os.path.dirname(os.path.abspath(__file__)); sys.dont_write_bytecode = True
 if os.environ.get('GITHUB_ACTIONS') and not os.path.exists(os.path.join(here, '../../app/bench/connect')): subprocess.run(['git', 'sparse-checkout', 'add', 'app/bench/connect'], cwd=here, check=True)   # there only a part of the files is laid out
+sys.path.insert(0, os.path.join(here, '../../app/bench/connect'))   # only now: Python remembers a folder that wasn't there
 from fake import *
 app = os.path.abspath(sys.argv[1]); only = sys.argv[2:]; tmp = os.path.realpath(tempfile.mkdtemp(prefix='ronin-links-')); tests = []; spot = threading.local()
 

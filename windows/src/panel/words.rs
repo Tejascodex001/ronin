@@ -106,12 +106,13 @@ fn path<'a>(s: &'a str, there: &dyn Fn(&str) -> Option<PathBuf>) -> Option<(&'a 
 fn name<'a>(s: &'a str, names: &[(String, PathBuf)]) -> Option<(&'a str, PathBuf)> {
     names.iter().filter(|n| s.get(..n.0.len()).is_some_and(|t| t.eq_ignore_ascii_case(&n.0)) && !s[n.0.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '\\' || c == '/')).max_by_key(|n| n.0.len()).map(|n| (&s[..n.0.len()], n.1.clone()))
 }
-pub fn render(text: &str, color: u32, link: u32, plain: bool, things: &Things) -> (Vec<u8>, Vec<Spot>) {
-    let mut p = Page { rtf: String::from(r"{\rtf1\ansi\uc1{\fonttbl{\f0 Segoe UI;}{\f1 Consolas;}}{\colortbl;"), at: 0 };
+/// Also gives back how many letters it shows. `plain`: exactly as it is, in letters of the same width.
+pub fn render(text: &str, color: u32, link: u32, plain: bool, things: &Things) -> (Vec<u8>, Vec<Spot>, usize) {
+    let mut p = Page { rtf: String::from(r"{\rtf1\ansi\uc1{\fonttbl{\f0 Segoe UI Semibold;}{\f1 Consolas;}}{\colortbl;"), at: 0 };
     for c in [color, link] {
         let _ = write!(p.rtf, r"\red{}\green{}\blue{};", c & 255, c >> 8 & 255, c >> 16 & 255);
     }
-    p.rtf.push_str(r"}\cf1\f0\fs23\sa80 ");
+    p.rtf.push_str(if plain { r"}\cf1\f1\fs18\sa0 " } else { r"}\cf1\f0\fs23\sa80 " });
     let mut spots = vec![];
     let mut block = false;
     for raw in text.lines() {
@@ -175,7 +176,7 @@ pub fn render(text: &str, color: u32, link: u32, plain: bool, things: &Things) -
         p.at += 1;
     }
     p.rtf.push_str("}\0");
-    (p.rtf.into_bytes(), spots)
+    (p.rtf.into_bytes(), spots, p.at)
 }
 
 #[cfg(test)]
@@ -201,7 +202,7 @@ mod tests {
     }
     /// What stands in the box, as it counts it, with the links cut out of it by their numbers.
     fn links(text: &str, t: &Things) -> Vec<(String, Goal)> {
-        let (r, spots) = render(text, 0, 0, false, t);
+        let (r, spots, _) = render(text, 0, 0, false, t);
         let r = String::from_utf8(r).unwrap();
         let mut shown: Vec<u16> = vec![];
         let body = r.split_once(r"\sa80 ").unwrap().1.trim_end_matches("}\0");

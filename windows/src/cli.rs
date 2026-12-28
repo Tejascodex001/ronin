@@ -169,7 +169,7 @@ pub fn run() -> bool {
     }
     let read = |n: &str| value(n).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok());
     // Without a list of brains in the test, the ones from the settings.
-    let mut c = read("--config").map_or_else(|| if has("--minds") { Config::default() } else { Config::load() }, |v| Config::from(&v));
+    let mut c = read("--config").map_or_else(|| if has("--minds") { Config::default() } else { Config::used() }, |v| Config::from(&v));
     // The keys of the test are named by its brains' ids, ours by their names.
     let mut keys = std::collections::HashMap::new();
     if let Some(l) = read("--minds") {

@@ -515,6 +515,8 @@ impl Desk for WinDesk {
     }
 }
 pub(crate) use shell::TRAY;
+/// The card, what lies behind it, and the icon.
+pub(crate) static MINE: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 #[test]
 fn a_hung_window_can_be_left() {

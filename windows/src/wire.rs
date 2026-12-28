@@ -176,7 +176,7 @@ type Keys = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 pub struct Wire {
     agent: ureq::Agent,
     pub stop: Stop,
-    keys: Keys,
+    pub keys: Keys,
     pub book: Book,
     /// The tests don't sit out the whole wait.
     haste: f64,
@@ -769,6 +769,7 @@ impl Wire {
 fn config_haste() -> f64 {
     std::env::var("RONIN_HASTE").ok().filter(|_| crate::config::testing()).and_then(|h| h.parse().ok()).unwrap_or(1.0)
 }
+#[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     pub id: String,
     pub eyes: Option<bool>,

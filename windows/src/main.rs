@@ -2,6 +2,7 @@
 // No black window beside the panel. What the tests print still arrives, because they read it through a pipe.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod address;
+mod art;
 mod brain;
 mod check;
 mod cli;
@@ -32,6 +33,7 @@ mod office;
 mod outlook;
 mod outside;
 mod papers;
+mod pages;
 mod paths;
 mod pc;
 #[cfg_attr(not(windows), allow(dead_code))]

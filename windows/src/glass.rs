@@ -15,7 +15,7 @@ impl Canvas {
         let (w, h) = (w.max(1) as usize, h.max(1) as usize);
         Canvas { w, h, px: vec![0; w * h] }
     }
-    fn put(&mut self, x: usize, y: usize, c: (u8, u8, u8), a: f32) {
+    pub fn put(&mut self, x: usize, y: usize, c: (u8, u8, u8), a: f32) {
         if a <= 0.003 {
             return;
         }
@@ -69,6 +69,14 @@ fn around(p: &[Spot], s: Spot) -> f32 {
         }
     }
     if inside { -best } else { best }
+}
+static PACE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+/// Twice as long with 2, half as long with 0.5.
+pub fn pace(k: f32) {
+    PACE.store((k * 100.0) as u32, std::sync::atomic::Ordering::Relaxed)
+}
+pub fn paced() -> f32 {
+    PACE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0
 }
 /// How long the pointer takes, in seconds: a near or a big thing is reached sooner than a far or a small one.
 pub fn time(far: f32, wide: f32) -> f32 {

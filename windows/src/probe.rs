@@ -838,28 +838,6 @@ fn places(d: &mut WinDesk) -> Res<()> {
     r
 }
 
-fn answer(id: u64) -> Res<String> {
-    let mut buffer = [0u16; 4096];
-    let mut n = 0;
-    unsafe {
-        let h = GetDlgItem(Some(HWND(id as _)), 18).map_err(|_| "Cannot find the answer.")?;
-        if SendMessageTimeoutW(
-            h,
-            WM_GETTEXT,
-            WPARAM(buffer.len()),
-            LPARAM(buffer.as_mut_ptr() as _),
-            SMTO_ABORTIFHUNG,
-            500,
-            Some(&mut n),
-        )
-        .0 == 0
-        {
-            return Err("Cannot read the answer.".into());
-        }
-    }
-    Ok(String::from_utf16_lossy(&buffer[..n.min(buffer.len())]))
-}
-
 /// The voice of Windows says this into a file, with a little silence around it.
 fn spoken(text: &str) -> Res<Vec<i16>> {
     let f = std::env::temp_dir().join(format!("ronin-voice-{}.wav", std::process::id()));
@@ -911,9 +889,7 @@ fn talks(d: &mut WinDesk) -> Res<()> {
     std::fs::write(&f, crate::ear::wav(&spoken("Look into the red folder.")?)).map_err(|e| e.to_string())?;
     std::env::set_var("RONIN_MIC", &f);
     let r = shown(d).and_then(|(_app, id)| {
-        let l = d.look(id)?;
-        d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "keep listening", true)?;
-        d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
+        ask(d, id, "keep listening")?;
         for held in [false, true] {
             let keys = |up: bool| {
                 for k in [VK_CONTROL, VK_MENU, VK_SPACE] {
@@ -926,17 +902,16 @@ fn talks(d: &mut WinDesk) -> Res<()> {
                 pause(4500);
                 keys(true);
             }
-            while !answer(id)?.to_lowercase().contains("red folder") {
+            while !part(id, DETAIL)?.to_lowercase().contains("red folder") {
                 ensure(t.elapsed().as_secs() < 15, &format!("What was said never arrived (key held: {held}). The panel shows: {}", d.look(id)?.items.iter().map(|i| &i.name[..]).collect::<Vec<_>>().join(" | ")))?;
                 pause(50)
             }
             println!("a spoken request arrived after {:.1?} (key held: {held})", t.elapsed());
-            std::fs::write(if held { "panel-held.png" } else { "panel-talk.png" }, d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
+            snap(if held { "panel-held.png" } else { "panel-talk.png" })?;
             pause(700);
-            let l = d.look(id)?;
-            d.press(id, item(&l, |i| i.name == "No")?, Press::Once)?;
+            tap(d, id, "No")?;
             pause(3000);
-            ensure(answer(id)?.trim() == "No", "The question stayed open.")?;
+            ensure(part(id, ANSWER)?.trim() == "No", "The question stayed open.")?;
         }
         Ok(())
     });
@@ -944,26 +919,125 @@ fn talks(d: &mut WinDesk) -> Res<()> {
     let _ = std::fs::remove_file(f);
     r
 }
-/// The panel with its demo, and its window.
+/// What a part of the card says. Nothing when it doesn't show.
+fn part(id: u64, n: i32) -> Res<String> {
+    let mut buffer = [0u16; 4096];
+    let mut len = 0;
+    unsafe {
+        let Ok(h) = GetDlgItem(Some(HWND(id as _)), n) else { return Ok(String::new()) };
+        if !IsWindowVisible(h).as_bool() {
+            return Ok(String::new());
+        }
+        if SendMessageTimeoutW(h, WM_GETTEXT, WPARAM(buffer.len()), LPARAM(buffer.as_mut_ptr() as _), SMTO_ABORTIFHUNG, 500, Some(&mut len)).0 == 0 {
+            return Err("Cannot read the card.".into());
+        }
+    }
+    Ok(String::from_utf16_lossy(&buffer[..len.min(buffer.len())]))
+}
+// The numbers of its parts, as in src/panel/mod.rs.
+const ANSWER: i32 = 18;
+const TITLE: i32 = 23;
+const DETAIL: i32 = 24;
+fn wait(id: u64, n: i32, has: &str) -> Res<()> {
+    let start = Instant::now();
+    loop {
+        let t = part(id, n)?;
+        if t.contains(has) {
+            return Ok(());
+        }
+        ensure(start.elapsed().as_secs() < 4, &format!("The card never showed \"{has}\" but \"{t}\"."))?;
+        pause(20)
+    }
+}
+fn shows(h: u64) -> bool {
+    unsafe { IsWindowVisible(HWND(h as _)) }.as_bool()
+}
+fn tell(id: u64, m: u32, l: u32) {
+    unsafe {
+        let _ = PostMessageW(Some(HWND(id as _)), m, WPARAM(0), LPARAM(l as _));
+    }
+}
+fn save(d: &mut WinDesk, id: u64, name: &str) -> Res<()> {
+    std::fs::write(format!("panel-{name}.png"), d.picture(id, 1400)?).map_err(|_| "Cannot save the picture.".into())
+}
+fn field(i: &Item) -> bool {
+    i.kind == "field" && !i.password && i.writes
+}
+/// Presses what has this name.
+fn tap(d: &mut WinDesk, w: u64, name: &str) -> Res<()> {
+    let start = Instant::now();
+    loop {
+        let l = d.look(w)?;
+        if let Some(i) = l.items.iter().find(|i| i.name == name && i.works && i.enabled) {
+            return d.press(w, i.id, Press::Once).map(|_| pause(200));
+        }
+        ensure(start.elapsed().as_secs() < 3, &format!("\"{name}\" is not there, only: {}", l.items.iter().map(|i| &i.name[..]).collect::<Vec<_>>().join(" | ")))?;
+        pause(100)
+    }
+}
+/// Writes to him on the card and presses Enter, as you do.
+fn ask(d: &mut WinDesk, id: u64, text: &str) -> Res<()> {
+    let l = d.look(id)?;
+    d.write(id, item(&l, field).map_err(|_| "The card has no field to type into.")?, text, true)?;
+    d.keys(id, "enter")
+}
+/// Its demo, with the card open and its window, as a click on the icon does it.
 fn shown(d: &mut WinDesk) -> Res<(Program, u64)> {
     let app = own("--panel-demo")?;
     let start = Instant::now();
-    let id = loop {
-        if let Some(w) = d.windows()?.into_iter().find(|w| {
-            w.title == "Ronin"
-                && unsafe {
-                    let mut pid = 0;
-                    GetWindowThreadProcessId(HWND(w.id as _), Some(&mut pid));
-                    pid == app.0.id()
-                }
-        }) {
-            break w.id;
+    let find = |class: windows::core::PCWSTR| unsafe {
+        FindWindowW(class, None).ok().filter(|h| {
+            let mut pid = 0;
+            GetWindowThreadProcessId(*h, Some(&mut pid));
+            pid == app.0.id()
+        })
+    };
+    let icon = loop {
+        if let Some(h) = find(w!("RoninIcon")).filter(|h| shows(h.0 as _)) {
+            break h.0 as u64;
         }
-        ensure(start.elapsed().as_secs() < 6, "Panel never opened.")?;
+        ensure(start.elapsed().as_secs() < 6, "His icon never showed.")?;
         pause(60)
     };
+    let id = find(w!("RoninPanel")).ok_or("He has no card.")?.0 as u64;
+    pause(400);
+    ensure(!shows(id), "The card is open although nobody asked for it.")?;
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(HWND(icon as _), &mut r);
+    }
+    d.press_at(icon, (r.left + r.right) / 2, (r.top + r.bottom) / 2, Press::Once)?;
+    let start = Instant::now();
+    while !shows(id) {
+        ensure(start.elapsed().as_secs() < 3, "A click on the icon did not open the card.")?;
+        pause(30)
+    }
     pause(400);
     Ok((app, id))
+}
+/// Opens the menu at his icon and picks this line.
+fn menu(d: &mut WinDesk, id: u64, line: &str) -> Res<()> {
+    tell(id, WM_APP + 2, WM_CONTEXTMENU);
+    let m = popup(d, id)?;
+    tap(d, m, line)
+}
+fn settings(d: &mut WinDesk, id: u64) -> Res<u64> {
+    menu(d, id, "Settings…")?;
+    let w = find(d, "Ronin Settings")?;
+    pause(300);
+    Ok(w)
+}
+/// Clicks a page in the list at the left.
+fn page(d: &mut WinDesk, w: u64, name: &str) -> Res<()> {
+    let l = d.look(w)?;
+    let at = l.items.iter().filter(|i| i.name == name).min_by_key(|i| i.at.0).ok_or(format!("The settings lack the page {name}."))?.at;
+    d.press_at(w, at.0 + at.2 / 2, at.1 + at.3 / 2, Press::Once)?;
+    pause(300);
+    Ok(())
+}
+/// All that stands on a window, as one text.
+fn all(d: &mut WinDesk, w: u64) -> Res<String> {
+    Ok(d.look(w)?.items.iter().map(|i| format!("{} {}", i.name, i.value)).collect::<Vec<_>>().join(" "))
 }
 /// The connections against pretend services, with a sign-in, a program and all that can go wrong.
 fn services() -> Res<()> {
@@ -978,227 +1052,218 @@ fn services() -> Res<()> {
     t.lines().filter(|l| !l.starts_with("ok ")).for_each(|l| println!("services: {l}"));
     ensure(o.status.success(), &format!("Some failed. {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")))
 }
-/// The window for a service that needs a little setup.
-fn service(d: &mut WinDesk, id: u64) -> Res<()> {
-    let l = d.look(id)?;
-    d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "connect my Slack", true)?;
-    d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
-    let w = find(d, "Connect Slack")?;
-    pause(200);
-    let l = d.look(w)?;
-    ensure(l.items.iter().any(|i| i.password && i.name == "Client secret") && l.items.iter().any(|i| i.focused && i.name == "Client ID"), "The fields for the service are not there.")?;
-    item(&l, |i| i.name == "Copy the text")?;
-    std::fs::write("panel-service.png", d.picture(w, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
-    d.keys(w, "esc")?;
-    pause(200);
-    ensure(!d.windows()?.iter().any(|x| x.id == w), "Esc did not close it.")?;
-    d.front(id)
+/// Light or dark, on a machine that is only there for tests.
+fn shade(id: u64, light: bool) {
+    let _ = Command::new("reg.exe").args(["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", "AppsUseLightTheme", "/t", "REG_DWORD", "/d", if light { "1" } else { "0" }, "/f"]).output();
+    tell(id, WM_APP + 7, 0);
+    pause(400)
 }
-/// What a new user sees: no brain yet, so the panel asks for one and leads there.
-fn first(d: &mut WinDesk, id: u64) -> Res<()> {
-    let ask = |d: &mut WinDesk| -> Res<()> {
-        let l = d.look(id)?;
-        d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "without a brain", true)?;
-        d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
-        pause(900);
-        ensure(answer(id)?.contains("Who should do the thinking"), "Nothing asks for a brain.")
-    };
-    let pick = |d: &mut WinDesk, has: &str| -> Res<()> {
-        let l = d.look(id)?;
-        d.press(id, item(&l, |i| i.name.contains(has))?, Press::Once)?;
-        pause(200);
-        if let Ok(b) = item(&d.look(id)?, |i| i.name == "Choose") {
-            d.press(id, b, Press::Once)?;
-            pause(300);
-        }
-        Ok(())
-    };
-    ask(d)?;
-    std::fs::write("panel-first.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
-    pick(d, "A key from")?;
-    pause(700);
-    pick(d, "DeepSeek")?;
-    let l = d.look(id)?;
-    ensure(l.items.iter().any(|i| i.value == "https://api.deepseek.com/v1"), "The company was not filled in.")?;
-    ensure(l.items.iter().any(|i| i.password && i.focused), "The field for the key is not ready to paste in.")?;
-    std::fs::write("panel-key.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
-    d.press(id, item(&l, |i| i.name == "Cancel")?, Press::Once)?;
-    pause(200);
-    ask(d)?;
-    pick(d, "My Claude plan")?;
-    let l = d.look(id)?;
-    ensure(l.items.iter().any(|i| i.value.contains("only a demo")) && l.items.iter().any(|i| i.name == "Sign in"), "The login did not start.")?;
-    d.press(id, item(&l, |i| i.name == "Cancel")?, Press::Once)?;
-    pause(200);
-    ask(d)?;
-    let l = d.look(id)?;
-    d.press(id, item(&l, |i| i.name == "Later")?, Press::Once)?;
-    pause(200);
-    ensure(answer(id)?.contains("volume 30"), "Later did not lead back.")
-}
+/// Every step on its own, so one run tells all that is wrong.
 fn panel(d: &mut WinDesk) -> Res<()> {
     let (_app, id) = shown(d)?;
-    let l = look(d, id, "panel")?;
-    item(&l, |i| i.name == "Settings")?;
-    let bytes = d.picture(id, 1400)?;
-    let image = image::load_from_memory(&bytes)
-        .map_err(|_| "No panel PNG.")?
-        .to_rgb8();
-    ensure(
-        image.pixels().any(|p| p.0[0] < 80) && image.pixels().any(|p| p.0[0] > 180),
-        "Blank panel.",
-    )?;
-    std::fs::write("panel.png", bytes).map_err(|_| "Cannot save the panel picture.")?;
-    ensure(
-        answer(id)?.contains("Ready to help"),
-        "Demo answer is missing.",
-    )?;
-    let field = item(&l, |i| i.kind == "field" && !i.password && i.writes)?;
-    let detail = "Keep **these** marks";
-    d.write(id, field, detail, true)?;
-    d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
-    let start = Instant::now();
-    while !answer(id)?.contains(detail) {
-        ensure(start.elapsed().as_secs() < 3, "Question lost its text.")?;
-        pause(20)
-    }
-    d.keys(id, "enter")?;
-    pause(200);
-    ensure(
-        answer(id)?.contains(detail),
-        "Early Enter answered the question.",
-    )?;
-    pause(500);
-    d.keys(id, "enter")?;
-    pause(220);
-    ensure(answer(id)?.trim() == "No", "Enter did not say No.")?;
-    // A list to pick from.
-    let l = d.look(id)?;
-    d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "which one", true)?;
-    d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
-    pause(900);
-    std::fs::write("panel-list.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
-    let l = d.look(id)?;
-    d.press(id, item(&l, |i| i.name.contains("Visual Studio Code"))?, Press::Once)?;
-    pause(200);
-    if let Ok(b) = item(&d.look(id)?, |i| i.name == "Choose") {
-        d.press(id, b, Press::Once)?;
-        pause(200);
-    }
-    ensure(answer(id)?.trim() == "Number 2 it is.", &format!("The list gave: {}", answer(id)?))?;
-    first(d, id)?;
-    service(d, id)?;
-    about(d, id)?;
-    // Two jobs at once: he can still be told things, and Stop stays for as long as one of them runs.
-    let wait = |has: &str| -> Res<()> {
-        let start = Instant::now();
-        while !answer(id)?.contains(has) {
-            ensure(start.elapsed().as_secs() < 3, &format!("The panel never showed: {has}"))?;
-            pause(20)
+    let mut bad = vec![];
+    let mut step = |name: &str, r: Res<()>| {
+        if let Err(e) = r {
+            println!("panel demo, {name}: {e}");
+            let _ = snap(&format!("panel-failed-{}.png", name.replace(' ', "-")));
+            bad.push(name.to_string());
         }
-        Ok(())
     };
-    for (say, has) in [("two at once", "Slow one"), ("one more thing", "That came through.")] {
-        let l = d.look(id)?;
-        d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, say, true)?;
-        d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
-        wait(has)?;
-        let l = d.look(id)?;
-        item(&l, |i| i.name == "Stop")?;
-        item(&l, |i| i.name == "Send")?;
+    for (name, f) in [("card", card as fn(&mut WinDesk, u64) -> Res<()>), ("list", list), ("side jobs", beside), ("file menu", about), ("pages", pages), ("brains", brains), ("service", service), ("phone", phone), ("links", links), ("closing", closing)] {
+        let r = f(d, id);
+        step(name, r);
+        // The next one finds the card open and nothing else in the way.
+        if let Some(w) = d.windows()?.into_iter().find(|w| w.title == "Ronin Settings") {
+            let _ = d.close(w.id);
+        }
+        if name != "closing" {
+            tell(id, WM_APP + 5, 0);
+        }
+        pause(300);
     }
-    ensure(answer(id)?.contains("Slow one"), "The side job left the panel.")?;
-    // An answer that comes while a menu is open.
+    ensure(bad.is_empty(), &format!("Not right: {}.", bad.join(", ")))
+}
+/// The card itself: what he says, what he asks, and the keys.
+fn card(d: &mut WinDesk, id: u64) -> Res<()> {
+    let l = look(d, id, "panel")?;
+    snap("panel.png")?;
+    let image = image::load_from_memory(&d.picture(id, 1400)?).map_err(|_| "No panel PNG.")?.to_rgb8();
+    ensure(image.pixels().any(|p| p.0[0] < 90) && image.pixels().any(|p| p.0[0] > 180), "Blank panel.")?;
+    wait(id, ANSWER, "Ready to help")?;
+    ensure(l.items.iter().any(|i| field(i) && i.focused), "The field doesn't have the keyboard.")?;
+    let detail = "Keep **these** marks";
+    ask(d, id, detail)?;
+    wait(id, DETAIL, detail)?;
+    d.keys(id, "enter")?;
+    pause(200);
+    ensure(part(id, DETAIL)?.contains(detail), "Early Enter answered the question.")?;
+    ensure(part(id, TITLE)? == "Continue?", "The question has no title.")?;
+    pause(500);
+    snap("panel-question.png")?;
+    d.keys(id, "enter")?;
+    pause(200);
+    ensure(part(id, DETAIL)?.contains(detail), "Enter in the empty field answered the question.")?;
+    tap(d, id, "No")?;
+    ensure(part(id, ANSWER)?.trim() == "No" && part(id, TITLE)?.is_empty(), "The button did not say No.")?;
+    // Typed instead of clicked.
+    ask(d, id, "and now")?;
+    wait(id, DETAIL, "and now")?;
+    pause(700);
+    ask(d, id, "yes")?;
+    pause(200);
+    ensure(part(id, ANSWER)?.trim() == "Yes", "A typed yes did not count.")
+}
+/// A list to pick from: one click is enough.
+fn list(d: &mut WinDesk, id: u64) -> Res<()> {
+    ask(d, id, "which one")?;
+    wait(id, TITLE, "Which one?")?;
+    pause(800);
+    snap("panel-list.png")?;
     let l = d.look(id)?;
-    d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "in a moment", true)?;
-    d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
-    unsafe {
-        let _ = PostMessageW(Some(HWND(id as _)), WM_APP + 2, WPARAM(0), LPARAM(WM_CONTEXTMENU as _));
-    }
+    let at = l.items.iter().find(|i| i.name.contains("Visual Studio Code")).ok_or("The list is empty.")?.at;
+    d.press_at(id, at.0 + at.2 / 2, at.1 + at.3 / 2, Press::Once)?;
+    wait(id, ANSWER, "Number 2 it is.")
+}
+/// Two jobs at once: he can still be told things, and each can be stopped by itself.
+fn beside(d: &mut WinDesk, id: u64) -> Res<()> {
+    ask(d, id, "two at once")?;
+    wait(id, 60, "Slow one")?;
+    ask(d, id, "one more thing")?;
+    wait(id, ANSWER, "That came through.")?;
+    ensure(part(id, 60)?.contains("Slow one"), "The side job left the card.")?;
+    // An answer that comes while a menu is open.
+    ask(d, id, "in a moment")?;
+    tell(id, WM_APP + 2, WM_CONTEXTMENU);
     let m = popup(d, id)?;
+    snap("panel-menu.png")?;
     let l = d.look(m)?;
-    for x in ["Talk to him", "Phone", "Show small steps", "What he did", "What he remembers", "Schedule"] {
+    for x in ["Stop", "Type to Ronin…", "Turn microphone on", "Hide Ronin", "Settings…", "Speak out loud", "Show the steps", "Open settings folder", "Show what he did", "Quit Ronin"] {
         item(&l, |i| i.name == x).map_err(|_| format!("The menu at the icon lacks: {x}"))?;
     }
     pause(1300);
     d.system("esc")?;
-    wait("It came.")?;
-    std::fs::write("panel-side.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
-    let l = d.look(id)?;
-    d.press(id, item(&l, |i| i.name == "Stop")?, Press::Once)?;
-    wait("stopped")?;
-    ensure(item(&d.look(id)?, |i| i.name == "Stop").is_err(), "Stop stayed with nothing to stop.")?;
-    phone(d, id)?;
-    wait("Ronin demo.txt is ready")?;
-    // A file he had in hand is clicked by its name, and opens.
-    let l = d.look(id)?;
-    d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "something to click", true)?;
-    d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
-    wait("their page (example.com)")?;
+    wait(id, ANSWER, "It came.")?;
+    snap("panel-side.png")?;
+    tap(d, id, "Stop Slow one")?;
+    wait(id, 62, "Stopped")?;
+    ensure(!d.look(id)?.items.iter().any(|i| i.name.starts_with("Stop") && i.kind == "button"), "Stop stayed with nothing to stop.")
+}
+/// Every page of the settings, light and dark, and the start for a new user.
+fn pages(d: &mut WinDesk, id: u64) -> Res<()> {
+    let w = settings(d, id)?;
+    let names = ["Set up", "General", "Brain", "Phone", "Safety", "Voice", "Words", "Coding", "Schedules", "Connections", "Memory"];
+    let test = std::env::var("GITHUB_ACTIONS").is_ok();
+    for light in if test { &[true, false][..] } else { &[true] } {
+        if test {
+            shade(id, *light)
+        }
+        for n in names {
+            // "Set up" is only there for as long as it is needed.
+            if n == "Set up" && !d.look(w)?.items.iter().any(|i| i.name == n) {
+                continue;
+            }
+            page(d, w, n)?;
+            let file = n.to_lowercase().replace(' ', "-");
+            save(d, w, &if *light { file } else { format!("dark-{file}") })?;
+        }
+        if !light {
+            snap("panel-dark.png")?;
+        }
+    }
+    if test {
+        shade(id, true)
+    }
+    page(d, w, "Schedules")?;
+    ensure(all(d, w)?.contains("water the plants"), "The job at its time is not on its page.")?;
+    // A switch does what it says, and the menu knows it.
+    page(d, w, "General")?;
+    let l = d.look(w)?;
+    let s = l.items.iter().find(|i| i.name == "Show the steps while he works" && i.works).ok_or("The switch for the steps has no name.")?.clone();
+    d.press(w, s.id, Press::Once)?;
     pause(200);
-    std::fs::write("panel-links.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
-    let l = d.look(id)?;
-    let at = l.items.iter().find(|i| i.name == "Answer").ok_or("The answer has no name.")?.at;
-    d.press_at(id, at.0 + 24, at.1 + 14, Press::Once)?;
-    let pad = find(d, "Ronin demo")?;
-    d.close(pad)?;
+    let l = d.look(w)?;
+    let now = l.items.iter().find(|i| i.name == s.name && i.works).ok_or("The switch is gone.")?.state.clone();
+    ensure(now != s.state, &format!("The switch stayed as it was: {now}"))?;
+    tap(d, w, &s.name)?;
+    d.keys(w, "esc")?;
+    pause(200);
+    ensure(!d.windows()?.iter().any(|x| x.id == w), "Esc did not close the settings.")
+}
+/// What a new user does: a company with its key, a login, and a model near by.
+fn brains(d: &mut WinDesk, id: u64) -> Res<()> {
+    let w = settings(d, id)?;
+    page(d, w, "Brain")?;
+    tap(d, w, "Add a brain…")?;
+    save(d, w, "brain-pick")?;
+    let l = d.look(w)?;
+    let row = l.items.iter().find(|i| i.name == "DeepSeek").ok_or("DeepSeek is not offered.")?.at;
+    // "Choose" in the same row. It may lie further down than what shows.
+    let b = l.items.iter().filter(|i| i.name == "Choose").min_by_key(|i| (i.at.1 - row.1).abs()).ok_or("Nothing to choose.")?.id;
+    d.press(w, b, Press::Once)?;
     pause(300);
-    let l = d.look(id)?;
-    d.press(id, item(&l, |i| i.name == "Settings")?, Press::Once)?;
-    pause(220);
-    let settings = d.look(id)?;
-    item(&settings, |i| i.password)?;
-    item(&settings, |i| i.name == "Save")?;
-    // The jobs at set times, in a menu.
-    d.press(id, item(&settings, |i| i.name == "Schedule")?, Press::Once)?;
-    let m = popup(d, id)?;
-    item(&d.look(m)?, |i| i.name.contains("water the plants"))?;
-    std::fs::write("panel-plans.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
-    d.system("esc")?;
-    pause(200);
-    // A model near by, picked from the list, is a brain to be saved.
-    let l = d.look(id)?;
-    d.press(id, item(&l, |i| i.name.starts_with("Look near"))?, Press::Once)?;
+    save(d, w, "brain-new")?;
+    let l = d.look(w)?;
+    let text = l.items.iter().map(|i| format!("{} {}", i.name, i.value)).collect::<Vec<_>>().join(" ");
+    ensure(text.contains("Get one from DeepSeek") && text.contains("New brain"), &format!("The company was not taken: {text}"))?;
+    ensure(l.items.iter().any(|i| i.password), "There is no field for the key.")?;
+    tap(d, w, "Back")?;
+    tap(d, w, "Back")?;
+    tap(d, w, "Look for models near me")?;
+    pause(300);
+    save(d, w, "brain-found")?;
+    let l = d.look(w)?;
+    let row = l.items.iter().find(|i| i.name.contains("demo:9b")).ok_or("The models near by are missing.")?.at;
+    let b = l.items.iter().filter(|i| i.name == "Add").min_by_key(|i| (i.at.1 - row.1).abs()).ok_or("Nothing to add.")?.id;
+    d.press(w, b, Press::Once)?;
+    pause(500);
+    save(d, w, "brain-one")?;
+    let t = all(d, w)?;
+    ensure(t.contains("demo:9b") && !t.contains("Ronin has no brain yet"), &format!("The model near by was not taken: {t}"))?;
+    // It is a line in the menu now.
+    d.keys(w, "esc")?;
+    tell(id, WM_APP + 2, WM_CONTEXTMENU);
     let m = popup(d, id)?;
     let l = d.look(m)?;
-    d.press(m, item(&l, |i| i.name == "demo:9b")?, Press::Once)?;
-    pause(250);
-    let settings = d.look(id)?;
-    ensure(settings.items.iter().any(|i| i.value == "demo:9b"), "The model near by was not taken.")?;
-    std::fs::write("panel-near.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
-    // A login needs no key and no address, only a button.
-    d.press(id, item(&settings, |i| i.name == "Preset")?, Press::Once)?;
-    d.keys(id, "c")?;
-    d.keys(id, "enter")?;
-    d.press(id, item(&settings, |i| i.name == "Add")?, Press::Once)?;
-    pause(250);
-    let settings = d.look(id)?;
-    item(&settings, |i| i.name == "Sign in" && i.enabled)?;
-    ensure(settings.items.iter().any(|i| i.value == "Your login" && !i.enabled), "A login shows an address to fill in.")?;
-    std::fs::write("panel-login.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
-    d.press(id, item(&settings, |i| i.name == "Cancel")?, Press::Once)?;
-    pause(100);
+    d.system("esc")?;
+    ensure(l.items.iter().any(|i| i.name.starts_with("Use ")), "The menu doesn't offer the new brain.")
+}
+/// A service that needs a little setup: its lines are open, and the first field waits.
+fn service(d: &mut WinDesk, id: u64) -> Res<()> {
+    ask(d, id, "connect my Slack")?;
+    let w = find(d, "Ronin Settings")?;
+    pause(400);
+    save(d, w, "service")?;
+    let l = d.look(w)?;
+    let names = || l.items.iter().map(|i| format!("{} {}{}", i.kind, i.name, if i.focused { " (here)" } else { "" })).collect::<Vec<_>>().join(" | ");
+    ensure(l.items.iter().any(|i| i.password && i.name == "Client secret"), &format!("The field for the secret is not there: {}", names()))?;
+    ensure(l.items.iter().any(|i| i.focused && i.name == "Client ID"), &format!("The first field doesn't have the keyboard: {}", names()))?;
+    item(&l, |i| i.name == "Copy the text").map(|_| ()).map_err(|_| "The text for Slack can't be copied.".into())
+}
+/// A file he had in hand is clicked by its name, and opens.
+fn links(d: &mut WinDesk, id: u64) -> Res<()> {
+    ask(d, id, "something to click")?;
+    wait(id, ANSWER, "their page (example.com)")?;
+    pause(200);
+    snap("panel-links.png")?;
+    let l = d.look(id)?;
+    let at = l.items.iter().find(|i| i.name == "Answer").ok_or("The answer has no name.")?.at;
+    d.press_at(id, at.0 + 24, at.1 + 10, Press::Once)?;
+    let pad = find(d, "Ronin demo")?;
+    d.close(pad)
+}
+/// Esc closes it, and starting him a second time opens the same card again.
+fn closing(d: &mut WinDesk, id: u64) -> Res<()> {
     d.keys(id, "esc")?;
-    pause(180);
-    ensure(
-        !unsafe { IsWindowVisible(HWND(id as _)) }.as_bool(),
-        "Esc did not hide the panel.",
-    )?;
+    pause(200);
+    ensure(!shows(id), "Esc did not hide the card.")?;
     let mut second = own("--panel-demo")?;
     for _ in 0..40 {
-        if second
-            .0
-            .try_wait()
-            .ok()
-            .flatten()
-            .is_some_and(|s| s.success())
-            && unsafe { IsWindowVisible(HWND(id as _)) }.as_bool()
-        {
+        if second.0.try_wait().ok().flatten().is_some_and(|s| s.success()) && shows(id) {
             return Ok(());
         }
         pause(60)
     }
-    Err("Second start did not show the first panel.".into())
+    Err("Second start did not show the first card.".into())
 }
 /// "Ask Ronin" in the right-click menu of a file, chosen through Windows itself.
 fn about(d: &mut WinDesk, id: u64) -> Res<()> {
@@ -1213,18 +1278,12 @@ fn about(d: &mut WinDesk, id: u64) -> Res<()> {
         let l = crate::commands::run(&c, &crate::paths::home(), 30, &Default::default(), &|_| {});
         println!("the menu of a file: {}", l.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" | "));
         ensure(l.contains("Ask Ronin"), "The menu of the file lacks \"Ask Ronin\".")?;
-        std::fs::write("panel-about.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
-        let l = d.look(id)?;
-        d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
-        let start = Instant::now();
-        while !(answer(id)?.contains("What is this?") && answer(id)?.contains(&name)) {
-            ensure(start.elapsed().as_secs() < 3, &format!("The file never came along: {}", answer(id)?))?;
-            pause(20)
-        }
+        snap("panel-about.png")?;
+        ask(d, id, "")?;
+        wait(id, DETAIL, "What is this?")?;
+        ensure(part(id, DETAIL)?.contains(&name), &format!("The file never came along: {}", part(id, DETAIL)?))?;
         pause(700);
-        let l = d.look(id)?;
-        d.press(id, item(&l, |i| i.name == "No")?, Press::Once)?;
-        pause(300);
+        tap(d, id, "No")?;
         win::menu::set(false)?;
         ensure(!win::menu::on(), "The line stayed in the menu.")
     })();
@@ -1234,20 +1293,12 @@ fn about(d: &mut WinDesk, id: u64) -> Res<()> {
 }
 /// Lets a phone in as you would, and says something from there.
 fn phone(d: &mut WinDesk, id: u64) -> Res<()> {
-    unsafe {
-        let _ = PostMessageW(Some(HWND(id as _)), WM_APP + 2, WPARAM(0), LPARAM(WM_CONTEXTMENU as _));
-    }
-    popup(d, id)?;
-    // Into the menu under "Phone", and round to its last line.
-    for k in ["p", "up", "enter"] {
-        pause(250);
-        d.system(k)?;
-    }
-    let w = find(d, "Connect a phone")?;
+    let w = settings(d, id)?;
+    page(d, w, "Phone")?;
+    tap(d, w, "Connect a phone…")?;
     pause(300);
-    let l = d.look(w)?;
-    let t = l.items.iter().map(|i| format!("{} {}", i.name, i.value)).collect::<Vec<_>>().join(" ");
-    std::fs::write("panel-phone.png", d.picture(w, 1400)?).map_err(|_| "Cannot save the picture of the code.")?;
+    save(d, w, "phone-code")?;
+    let t = all(d, w)?;
     let g = crate::text::groups(&t, r"open (127\.0\.0\.1:\d+) in[\s\S]*?\b((?:[2-9A-Z]{4}-){2}[2-9A-Z]{4})\b").ok_or(format!("No code to type: {t}"))?;
     let ask = |path: &str, key: &str, j: serde_json::Value| -> Res<serde_json::Value> {
         use std::io::{Read, Write};
@@ -1260,12 +1311,12 @@ fn phone(d: &mut WinDesk, id: u64) -> Res<()> {
         serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap_or("")).map_err(|e| e.to_string())
     };
     let r = ask("/pair", "", serde_json::json!({"code": g[2], "name": "Test phone"}))?;
-    pause(900);
-    let l = d.look(w)?;
-    ensure(l.items.iter().any(|i| format!("{} {}", i.name, i.value).contains("Test phone is connected")), "The window doesn't say that the phone is connected.")?;
-    d.close(w)?;
-    ask("/do", r["key"].as_str().unwrap_or(""), serde_json::json!({"key": "0123456789abcdef", "do": "say", "text": "something to click", "about": ""}))?;
-    Ok(())
+    pause(1200);
+    let t = all(d, w)?;
+    ensure(t.contains("Test phone is connected"), &format!("The page doesn't say that the phone is connected: {t}"))?;
+    save(d, w, "phone-connected")?;
+    ask("/do", r["key"].as_str().unwrap_or(""), serde_json::json!({"key": "0123456789abcdef", "do": "say", "text": "one more thing", "about": ""}))?;
+    wait(id, ANSWER, "That came through.")
 }
 /// The menu that a program has open.
 fn popup(d: &mut WinDesk, id: u64) -> Res<u64> {

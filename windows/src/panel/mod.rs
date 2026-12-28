@@ -1,13 +1,17 @@
 //! The window owns all controls. Other threads only leave messages in its queue.
 use crate::{
-    config::{Config, Mind},
+    art::{Look, Mood},
+    config::Config,
     desk::{Res, Shell},
-    engine::{Event, Keeper, Link, Order, State},
+    engine::{Event, Link, Order, State},
+    pages::{Deed, Get, Page, Pages, Slot},
     phone::Mirror,
+    said,
     win::{self, WinShell},
 };
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     sync::{
         atomic::Ordering,
         mpsc::{self, Sender},
@@ -24,23 +28,22 @@ use windows::{
         UI::{
             Accessibility::{
                 CAccPropServices, IAccPropServices, NotifyWinEvent, HCF_HIGHCONTRASTON,
-                HIGHCONTRASTW, PROPID_ACC_DESCRIPTION, PROPID_ACC_NAME,
+                HIGHCONTRASTW, PROPID_ACC_NAME,
             },
-            Controls::{RichEdit::*, SetWindowTheme, EM_CHARFROMPOS, EM_SETLIMITTEXT},
+            Controls::{RichEdit::*, EM_CHARFROMPOS, EM_SETLIMITTEXT},
             HiDpi::*,
-            Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
+            Input::KeyboardAndMouse::{EnableWindow, GetCapture, GetFocus, IsWindowEnabled, ReleaseCapture, SetCapture, SetFocus},
             Shell::*,
             WindowsAndMessaging::*,
         },
     },
 };
-mod connect;
-mod first;
-mod geometry;
+mod card;
+mod form;
 mod hearing;
+mod icon;
+mod kit;
 mod menus;
-mod service;
-mod settings;
 mod words;
 const CLASS: PCWSTR = w!("RoninPanel");
 const WAKE: u32 = WM_APP + 1;
@@ -51,31 +54,45 @@ const OPEN: u32 = WM_APP + 5;
 const LAYOUT: u32 = WM_APP + 6;
 const THEME: u32 = WM_APP + 7;
 const MENU: u32 = WM_APP + 8;
+/// Something was typed into the field with this number.
+const EDITED: u32 = WM_APP + 17;
 /// Only shown to the tests.
 static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// The clocks: messages that came at a bad time, the icon beside the clock, twice a second, and what moves.
 const AGAIN: usize = 1;
 const ICON: usize = 2;
+const TICK: usize = 3;
+const BEAT: usize = 4;
+// The parts of the card. The tests know some of them by their number.
 const ASK: i32 = 10;
-const SEND: i32 = 11;
 const STOP: i32 = 12;
 const YES: i32 = 13;
 const NO: i32 = 14;
-const SETTINGS: i32 = 15;
-const NEW: i32 = 16;
-const STEP: i32 = 17;
+const MIC: i32 = 15;
+const CLOSE: i32 = 16;
+const HEAD: i32 = 17;
 const ANSWER: i32 = 18;
-const QUIT: i32 = 19;
-const SHOW: i32 = 20;
+const HINT: i32 = 19;
+const HEARD: i32 = 20;
 const PICKS: i32 = 21;
+const YOU: i32 = 22;
+const TITLE: i32 = 23;
+const DETAIL: i32 = 24;
+const MORE: i32 = 25;
+const FILTER: i32 = 26;
+const TIP: i32 = 27;
+/// The last four steps.
+const STEP: i32 = 50;
+/// The jobs beside his own: the title, the step, the result and what stops it.
+const SIDE: i32 = 60;
+const SIDES: usize = 8;
 /// The mark on a message that carries a file's path from "Ask Ronin".
 const ABOUT: usize = 0x726f_6e69;
 thread_local! {
     /// Files that were handed to him, until the panel takes them.
     static GIVEN: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(vec![]) };
     /// What came while a menu, a box or a moving window had the queue.
-    static LATE: RefCell<Vec<(u32, usize)>> = const { RefCell::new(vec![]) };
-    static CONTRAST: Cell<bool> = const { Cell::new(false) };
-    static COLORS:Cell<(COLORREF,COLORREF,HBRUSH)>=Cell::default();
+    static LATE: RefCell<Vec<(u32, usize, isize)>> = const { RefCell::new(vec![]) };
 }
 fn post(h: HWND, m: u32, w: usize) {
     unsafe {
@@ -106,9 +123,6 @@ fn show(h: HWND, on: bool) {
     unsafe {
         let _ = ShowWindow(h, if on { SW_SHOW } else { SW_HIDE });
     }
-}
-fn ctrl(h: HWND, id: i32) -> HWND {
-    unsafe { GetDlgItem(Some(h), id).unwrap_or_default() }
 }
 fn child(h: HWND, id: i32, class: PCWSTR, name: &str, style: u32) -> Res<HWND> {
     unsafe {
@@ -147,24 +161,6 @@ fn accessible(c: HWND, property: windows::core::GUID, name: &str) {
         }
     }
 }
-fn button(h: HWND, id: i32, name: &str) -> Res<HWND> {
-    child(h, id, w!("BUTTON"), name, WS_TABSTOP.0)
-}
-fn place(h: HWND, id: i32, x: i32, y: i32, w: i32, height: i32) {
-    unsafe {
-        let dpi = GetDpiForWindow(h) as i32;
-        let px = |n: i32| n * dpi / 96;
-        let _ = SetWindowPos(
-            ctrl(h, id),
-            None,
-            px(x),
-            px(y),
-            px(w),
-            px(height),
-            SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        );
-    }
-}
 unsafe fn work_area(monitor: HMONITOR) -> Option<RECT> {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as _,
@@ -174,141 +170,31 @@ unsafe fn work_area(monitor: HMONITOR) -> Option<RECT> {
         .as_bool()
         .then_some(info.rcWork)
 }
-unsafe fn fit_window(h: HWND, r: RECT) {
-    let mut x = (r.left, r.right - r.left);
-    let mut y = (r.top, r.bottom - r.top);
-    if let Some(work) = work_area(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST)) {
-        x = geometry::fit(x.0, x.1, work.left, work.right);
-        y = geometry::fit(y.0, y.1, work.top, work.bottom);
+/// Puts a window here, or as near to here as the screen has room for all of it.
+unsafe fn fit(h: HWND, r: RECT) {
+    let (mut x, mut y, mut w, mut t) = (r.left, r.top, r.right - r.left, r.bottom - r.top);
+    if let Some(a) = work_area(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST)) {
+        (w, t) = (w.min(a.right - a.left), t.min(a.bottom - a.top));
+        (x, y) = (x.clamp(a.left, a.right - w), y.clamp(a.top, a.bottom - t));
     }
-    let _ = SetWindowPos(h, None, x.0, y.0, x.1, y.1, SWP_NOZORDER | SWP_NOACTIVATE);
+    let _ = SetWindowPos(h, None, x, y, w, t, SWP_NOZORDER | SWP_NOACTIVATE);
 }
-
-// The native single-line edit keeps its caret, cue and accessibility support.
-// The parent draws only the padding and border around it.
-unsafe fn ask_frame(h: HWND) -> Option<RECT> {
-    let edit = GetDlgItem(Some(h), ASK).ok()?;
-    if !IsWindowVisible(edit).as_bool() {
-        return None;
-    }
-    let mut r = RECT::default();
-    GetWindowRect(edit, &mut r).ok()?;
-    let mut p = [POINT {
-        x: r.left,
-        y: r.top,
-    }];
-    MapWindowPoints(None, Some(h), &mut p);
-    let d = GetDpiForWindow(h) as i32;
-    let (x, y) = (10 * d / 96, 8 * d / 96);
-    Some(RECT {
-        left: p[0].x - x,
-        top: p[0].y - y,
-        right: p[0].x + r.right - r.left + x,
-        bottom: p[0].y + r.bottom - r.top + y,
-    })
-}
-unsafe fn paint_frame(h: HWND, dc: HDC, r: RECT) {
-    let (fg, bg, brush) = COLORS.get();
-    let focused = GetFocus() == ctrl(h, ASK);
-    let color = if CONTRAST.get() {
-        if focused {
-            COLORREF(GetSysColor(COLOR_HIGHLIGHT))
-        } else {
-            fg
-        }
-    } else {
-        match (bg.0 == 0x2a2421, focused) {
-            (true, true) => COLORREF(0xffcf80),
-            (true, false) => COLORREF(0x827b76),
-            (false, true) => COLORREF(0xb65c00),
-            (false, false) => COLORREF(0xd3cec9),
-        }
-    };
-    let d = GetDpiForWindow(h) as i32;
-    let pen = CreatePen(PS_SOLID, if focused { 2 * d / 96 } else { d / 96 }, color);
-    let old = SelectObject(dc, pen.into());
-    let fill = SelectObject(dc, brush.into());
-    let _ = RoundRect(
-        dc,
-        r.left,
-        r.top,
-        r.right,
-        r.bottom,
-        10 * d / 96,
-        10 * d / 96,
-    );
-    SelectObject(dc, fill);
-    SelectObject(dc, old);
-    let _ = DeleteObject(pen.into());
-}
-
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
-        WM_CLOSE => {
-            win::voice::hush();
-            show(h, false)
-        }
+        WM_CLOSE => post(h, ACTION, CLOSE as _),
         WM_DESTROY => PostQuitMessage(0),
-        WM_COMMAND => {
-            if w.0 as u16 == ASK as u16 && matches!((w.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS)
-            {
-                if let Some(r) = ask_frame(h) {
-                    let _ = InvalidateRect(Some(h), Some(&r), true);
-                }
-            }
+        WM_COMMAND => match (w.0 as u16 as i32, (w.0 >> 16) as u32) {
+            (id @ (ASK | FILTER), EN_CHANGE) => post(h, EDITED, id as _),
             // Going through the list with the arrows picks nothing yet.
-            if w.0 >> 16 == 0 || w.0 as u16 != PICKS as u16 && w.0 >> 16 == CBN_SELCHANGE as usize {
-                post(h, ACTION, w.0 & 65535)
-            }
-        }
-        WM_SIZE if w.0 != SIZE_MINIMIZED as usize => post(h, LAYOUT, 0),
-        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => post(h, THEME, 0),
-        WM_DPICHANGED => {
-            fit_window(h, *(l.0 as *const RECT));
-            post(h, THEME, 0)
-        }
-        WM_GETMINMAXINFO => {
-            let mm = &mut *(l.0 as *mut MINMAXINFO);
-            let d = GetDpiForWindow(h).max(96) as i32;
-            mm.ptMinTrackSize = POINT {
-                x: 530 * d / 96,
-                y: 336 * d / 96,
-            };
-            if let Some(work) = work_area(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) {
-                mm.ptMinTrackSize.x = mm.ptMinTrackSize.x.min(work.right - work.left);
-                mm.ptMinTrackSize.y = mm.ptMinTrackSize.y.min(work.bottom - work.top);
-            }
-        }
-        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN => {
-            let (fg, bg, brush) = COLORS.get();
-            let dc = HDC(w.0 as _);
-            SetTextColor(dc, fg);
-            SetBkColor(dc, bg);
-            return LRESULT(brush.0 as _);
-        }
-        WM_LBUTTONDOWN => {
-            let point = POINT {
-                x: l.0 as i16 as i32,
-                y: (l.0 >> 16) as i16 as i32,
-            };
-            if ask_frame(h).is_some_and(|r| PtInRect(&r, point).as_bool()) {
-                focus(ctrl(h, ASK));
-            }
-        }
-        WM_PAINT => {
-            let mut paint = PAINTSTRUCT::default();
-            let dc = BeginPaint(h, &mut paint);
-            if let Some(r) = ask_frame(h) {
-                paint_frame(h, dc, r);
-            }
-            let _ = EndPaint(h, &paint);
-        }
-        WM_ERASEBKGND => {
-            let mut r = RECT::default();
-            let _ = GetClientRect(h, &mut r);
-            FillRect(HDC(w.0 as _), &r, COLORS.get().2);
-            return LRESULT(1);
-        }
+            (id, 0) => post(h, ACTION, id as _),
+            _ => {}
+        },
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DPICHANGED => post(h, THEME, 0),
+        WM_DISPLAYCHANGE => post(h, icon::MOVED, 1),
+        // A click on the card, not on a part of it, goes to the field.
+        WM_LBUTTONDOWN => post(h, ACTION, ASK as _),
+        // Windows gives it to the card as a whole when it comes back to the front.
+        WM_SETFOCUS => post(h, ACTION, ASK as _),
         WM_COPYDATA => {
             let c = &*(l.0 as *const COPYDATASTRUCT);
             if c.dwData == ABOUT && c.cbData > 0 && c.cbData < 65_536 && !c.lpData.is_null() {
@@ -335,15 +221,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             _ => {}
         },
         // Only the loop in `run` can do these. One that has the queue for a while, such as a menu's, hands them here.
-        WAKE | ACTION | TOGGLE | OPEN | LAYOUT | THEME | MENU | hearing::KEY | hearing::HEARD => {
-            LATE.with_borrow_mut(|l| {
-                if !l.contains(&(m, w.0)) {
-                    l.push((m, w.0))
+        WAKE..=icon::MOVED | EDITED => {
+            LATE.with_borrow_mut(|k| {
+                if !k.contains(&(m, w.0, l.0)) {
+                    k.push((m, w.0, l.0))
                 }
             });
             SetTimer(Some(h), AGAIN, 30, None);
         }
-        _ => return DefWindowProcW(h, m, w, l),
+        _ => return kit::drawn(h, m, w, l).unwrap_or_else(|| DefWindowProcW(h, m, w, l)),
     }
     LRESULT(0)
 }
@@ -351,10 +237,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 fn enter_only_accepts_a_focused_nonserious_yes() {
     assert_eq!(enter_reply(YES, false), Some(true));
     assert_eq!(enter_reply(NO, true), Some(false));
-    for id in [YES, STOP, ANSWER, ASK] {
+    for id in [YES, STOP, ANSWER, MIC] {
         assert_eq!(enter_reply(id, true), None);
     }
-    for id in [STOP, ANSWER, ASK] {
+    for id in [STOP, ANSWER, MIC] {
         assert_eq!(enter_reply(id, false), None);
     }
 }
@@ -377,7 +263,8 @@ fn shortcut(h: HWND, s: &str) -> Res<win::Hotkey> {
 }
 struct Question {
     id: u64,
-    body: String,
+    title: String,
+    detail: String,
     serious: bool,
     /// A list to pick from. Empty: it is about Yes or No.
     options: Vec<(String, String)>,
@@ -388,61 +275,58 @@ struct Beside {
     title: String,
     state: State,
     text: String,
+    /// You clicked its result to read all of it.
+    whole: bool,
 }
 impl Beside {
     fn on(&self) -> bool {
         matches!(self.state, State::Waiting | State::Working)
     }
 }
-/// What he says, and under it the jobs that run beside it.
-fn whole(answer: &str, sides: &[Beside], steps: bool) -> String {
-    let mut s = answer.trim_end().to_string();
-    for b in sides {
-        let t = b.text.trim();
-        s += if s.is_empty() { "" } else { "\n\n" };
-        s += &format!("**{}**", b.title.replace('*', ""));
-        s += &match b.state {
-            State::Waiting => "  waits for its turn".into(),
-            State::Working if t.is_empty() || !steps => "  Working".into(),
-            State::Working => format!("  {t}"),
-            State::Stopped => "  stopped".into(),
-            State::Failed => format!("  did not work\n\n{t}"),
-            State::Done => format!("\n\n{t}"),
-        };
-    }
-    s
-}
-#[test]
-fn side_jobs_stand_under_the_answer() {
-    let b = |state, text: &str| Beside { id: 1, title: "A*b".into(), state, text: text.into() };
-    assert_eq!(whole("Hi.\n", &[], true), "Hi.");
-    assert_eq!(whole("", &[b(State::Working, "")], true), "**Ab**  Working");
-    assert_eq!(whole("", &[b(State::Working, "Reading")], false), "**Ab**  Working");
-    assert_eq!(whole("Hi.", &[b(State::Done, "Found."), b(State::Stopped, "")], false), "Hi.\n\n**Ab**\n\nFound.\n\n**Ab**  stopped");
-    assert!(b(State::Waiting, "").on() && !b(State::Failed, "").on());
-}
+/// What stands in a box that can be scrolled, how wide it is, for which screen, and on what colour.
+type Shown = (String, i32, u32, crate::art::Color);
 struct Panel {
-    sides: Vec<Beside>,
     h: HWND,
+    /// The rounded shape behind the card.
+    back: HWND,
+    board: kit::Board,
+    icon: icon::Icon,
+    book: Option<form::Book>,
+    /// The settings. What they say counts for all of the panel.
+    pages: Pages,
     orders: Sender<Order>,
     shortcut: Option<win::Hotkey>,
     escape: Option<win::Escape>,
-    font: HFONT,
-    dark: bool,
-    dpi: u32,
-    question: Option<Question>,
-    answer: String,
-    working: bool,
-    settings: Option<settings::Editor>,
-    fetching: bool,
-    fetch_note: String,
-    /// The brain picked on the first page, while it is still coming.
-    first: Option<crate::config::Mind>,
-    config: Config,
-    step: String,
-    plans: Option<std::sync::Arc<Keeper>>,
     phones: std::sync::Arc<Mirror>,
     ears: hearing::Hearing,
+    question: Option<Question>,
+    sides: Vec<Beside>,
+    working: bool,
+    you: String,
+    heard: String,
+    by: String,
+    steps: Vec<String>,
+    answer: String,
+    hint: (String, Instant),
+    /// What stands in the two fields.
+    draft: String,
+    filter: String,
+    /// The card shows, and the field to type into is on it.
+    open: bool,
+    typing: bool,
+    /// Where the card stands, with its rounded edge.
+    at: (i32, i32, i32, i32),
+    /// The rows in the list to pick from.
+    rows: Vec<(usize, String, String)>,
+    /// The boxes that can be scrolled, and how high they would be in full.
+    rich: HashMap<i32, (Shown, i32)>,
+    look: Look,
+    born: Instant,
+    glad: Option<Instant>,
+    /// Since when nothing happens any more.
+    quiet: Instant,
+    /// When Esc was last pressed.
+    esc: Option<Instant>,
     /// What the next request is about.
     about: Vec<std::path::PathBuf>,
     /// The files he had in hand, the newest first, by the names an answer calls them.
@@ -482,7 +366,7 @@ impl Panel {
         if !matches!(m, WM_MOUSEMOVE | WM_LBUTTONUP) || self.spots.borrow().is_empty() {
             return;
         }
-        let h = ctrl(self.h, ANSWER);
+        let h = self.board.at(ANSWER);
         let p = POINTL { x: at.0 as i16 as i32, y: (at.0 >> 16) as i16 as i32 };
         let Some(goal) = self.spot(send(h, EM_CHARFROMPOS, 0, &p as *const _ as _) as usize) else { return };
         if m == WM_MOUSEMOVE {
@@ -496,16 +380,95 @@ impl Panel {
     /// What is marked in the text; both the same is only the cursor.
     fn marked(&self) -> Option<(usize, usize)> {
         let mut r = CHARRANGE::default();
-        send(ctrl(self.h, ANSWER), EM_EXGETSEL, 0, &mut r as *mut _ as _);
+        send(self.board.at(ANSWER), EM_EXGETSEL, 0, &mut r as *mut _ as _);
         Some((usize::try_from(r.cpMin).ok()?, usize::try_from(r.cpMax).ok()?))
     }
-    /// Something can be stopped: his job, or one beside it.
+    /// Whether he lets you pick from a list right now.
+    fn picks(&self) -> bool {
+        self.question.as_ref().is_some_and(|q| !q.options.is_empty())
+    }
+    /// He works on what you asked, or waits for your answer.
     fn busy(&self) -> bool {
-        self.working || self.sides.iter().any(Beside::on)
+        self.working || self.question.is_some()
+    }
+    fn speaks(&self) -> bool {
+        let n = win::voice::now();
+        !n.0.is_empty() && n.1 == 0.0
+    }
+    fn mood(&self) -> Mood {
+        match () {
+            _ if self.question.is_some() => Mood::Asking,
+            _ if self.ears.held => Mood::Listening,
+            _ if self.speaks() => Mood::Speaking,
+            _ if self.working && self.steps.is_empty() => Mood::Thinking,
+            _ if self.working => Mood::Working,
+            _ if self.ears.live => Mood::Listening,
+            _ => Mood::Idle,
+        }
+    }
+    /// He looks the way things are now. Something moves only while something goes on.
+    fn feel(&mut self) {
+        let mood = self.mood();
+        if self.glad.is_some_and(|t| t.elapsed() > Duration::from_secs(3)) {
+            self.glad = None;
+        }
+        let glad = self.glad.is_some();
+        let moves = mood != Mood::Idle || glad;
+        let still = kit::still();
+        let t = if still { 1.0 } else { self.born.elapsed().as_secs_f32() };
+        let level = match mood {
+            Mood::Listening => win::mic::LOUD.load(Ordering::Relaxed) as f32 / 1000.0,
+            // The voice of Windows doesn't tell how loud it is, so this only looks like speaking.
+            Mood::Speaking if !still => 0.2 + 0.6 * ((t * 7.3).sin() * (t * 2.9).sin()).abs(),
+            Mood::Speaking => 0.5,
+            _ => 0.0,
+        };
+        let new = Look { mood, glad, level, t: if moves { t } else { 1.0 }, still };
+        let turned = (new.mood, new.glad) != (self.look.mood, self.look.glad);
+        if new == self.look {
+            return;
+        }
+        self.look = new;
+        if self.icon.on {
+            self.icon.draw(&new);
+        }
+        if self.open {
+            self.board.look(new);
+        }
+        if turned {
+            if mood == Mood::Idle {
+                self.quiet = Instant::now();
+            }
+            self.icon.name(mood.word());
+            self.draw();
+            unsafe {
+                if moves {
+                    SetTimer(Some(self.h), BEAT, 33, None);
+                } else {
+                    let _ = KillTimer(Some(self.h), BEAT);
+                }
+            }
+        }
+    }
+    /// Twice a second: what only shows for a while goes.
+    fn tick(&mut self) {
+        self.feel();
+        let since = self.hint.1.elapsed().as_secs();
+        if !self.hint.0.is_empty() && since >= 8 {
+            self.hint.0.clear();
+            self.draw();
+        }
+        let idle = self.look.mood == Mood::Idle && !self.typing && self.draft.is_empty() && !self.sides.iter().any(Beside::on);
+        if self.open && idle && self.quiet.elapsed().as_secs() >= 14 && unsafe { GetForegroundWindow() } != self.h {
+            self.hide()
+        }
+        if self.book.is_some() && self.pages.tick() {
+            self.leaf(false)
+        }
     }
     /// Esc twice stops him for as long as anything runs.
-    fn listen(&mut self) {
-        if !self.busy() {
+    fn watch(&mut self) {
+        if !self.busy() && !self.sides.iter().any(Beside::on) {
             self.escape = None;
         } else if self.escape.is_none() {
             let orders = self.orders.clone();
@@ -517,10 +480,9 @@ impl Panel {
         }
     }
     fn beside(&mut self, id: u64, title: String, state: State, text: String) {
-        let was = self.busy();
         // A job at its time that ended without a word leaves nothing behind.
         let gone = state == State::Stopped && text.is_empty();
-        let new = Beside { id, title, state, text };
+        let new = Beside { id, title, state, text, whole: false };
         let over = !new.on();
         match self.sides.iter_mut().find(|b| b.id == id) {
             Some(b) if b.state == new.state && b.text == new.text => return,
@@ -530,61 +492,45 @@ impl Panel {
         if gone {
             self.sides.retain(|b| b.id != id);
         }
-        self.listen();
-        if was != self.busy() && self.settings.is_none() {
-            let lost = unsafe { GetFocus() } == ctrl(self.h, STOP);
-            self.layout();
-            if lost && self.question.is_none() {
-                focus(ctrl(self.h, ASK));
-            }
-        }
-        if self.settings.is_none() && self.question.is_none() {
-            self.draw_body();
-        }
+        self.watch();
         if over && !gone {
             let b = self.sides.iter().find(|b| b.id == id).unwrap();
             if b.state != State::Stopped {
-                if self.config.speak && !self.working {
+                if self.pages.config.speak && !self.working {
                     win::voice::say(&format!("{}. {}", b.title, b.text));
                 }
-                unsafe {
-                    if !IsWindowVisible(self.h).as_bool() {
-                        let _ = ShowWindow(self.h, SW_SHOWNOACTIVATE);
-                    }
-                    NotifyWinEvent(EVENT_OBJECT_LIVEREGIONCHANGED, ctrl(self.h, ANSWER), OBJID_CLIENT.0, 0);
-                }
+                self.quiet = Instant::now();
+                return self.peek();
             }
         }
+        self.draw()
     }
     fn send(&self, order: Order) {
-        if matches!(
-            order,
-            Order::Ask(_) | Order::New | Order::Stop | Order::Quit
-        ) {
+        if matches!(order, Order::Ask(_) | Order::Stop | Order::Halt(0) | Order::Quit) {
             win::voice::hush()
         }
         let _ = self.orders.send(order);
     }
+    /// A line that goes by itself after a while.
+    fn say(&mut self, s: impl Into<String>) {
+        self.hint = (s.into(), Instant::now());
+        self.draw()
+    }
     /// Takes the files that were handed over, and shows what the next request is about.
     fn given(&mut self) {
-        let new = GIVEN.take();
-        if new.is_empty() {
-            return;
-        }
-        for p in new.into_iter().filter(|p| p.exists()) {
+        for p in GIVEN.take().into_iter().filter(|p| p.exists()) {
             if !self.about.contains(&p) && self.about.len() < 20 {
                 self.about.push(p)
             }
         }
-        self.cue();
     }
-    fn cue(&self) {
-        let s = HSTRING::from(match &self.about[..] {
-            [] => "Ask Ronin".into(),
+    /// What stands in the empty field.
+    fn cue(&self) -> String {
+        match &self.about[..] {
+            [] => "Tell Ronin what to do".into(),
             [p] => format!("Ask about {}", crate::paths::short(p)),
             l => format!("Ask about these {}", l.len()),
-        });
-        send(ctrl(self.h, ASK), windows::Win32::UI::Controls::EM_SETCUEBANNER, 1, s.as_ptr() as _);
+        }
     }
     /// The request, together with the files it is about.
     fn with_files(&mut self, ask: String) -> String {
@@ -592,297 +538,196 @@ impl Panel {
         if l.is_empty() {
             return ask;
         }
-        self.cue();
         let ask = if ask.trim().is_empty() { "What is this? Tell me in a few sentences.".into() } else { ask };
         format!("{ask}\n(This is about: {})", l.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("; "))
     }
-    fn open(&self) {
-        self.send(Order::Wake);
+
+    // Opening and closing.
+
+    fn put_up(&mut self) {
+        self.open = true;
+        self.draw();
         unsafe {
-            let _ = ShowWindow(self.h, SW_RESTORE);
+            for h in [self.back, self.h] {
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+            SetTimer(Some(self.h), TICK, 500, None);
+        }
+    }
+    /// The card comes up over the other windows, and the one you work in stays the one you work in.
+    fn peek(&mut self) {
+        if !self.open {
+            self.send(Order::Wake);
+        }
+        self.put_up()
+    }
+    /// The card with the field to type into, and the keyboard goes there.
+    fn write(&mut self) {
+        self.given();
+        self.send(Order::Wake);
+        self.icon.show(true);
+        self.typing = true;
+        self.put_up();
+        unsafe {
             let _ = SetForegroundWindow(self.h);
         }
-        focus(ctrl(
-            self.h,
-            if self.picks() {
-                PICKS
-            } else if self.question.is_some() {
-                NO
-            } else if self.settings.is_some() {
-                settings::LIST
-            } else {
-                ASK
-            },
-        ));
+        self.settle()
     }
-    fn theme(&mut self, force: bool) {
-        unsafe {
-            let mut light = 1u32;
-            let _ = RegGetValueW(
-                HKEY_CURRENT_USER,
-                w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-                w!("AppsUseLightTheme"),
-                RRF_RT_REG_DWORD,
-                None,
-                Some(&mut light as *mut _ as _),
-                Some(&mut 4),
-            );
-            let mut hc = HIGHCONTRASTW {
-                cbSize: size_of::<HIGHCONTRASTW>() as _,
-                ..Default::default()
-            };
-            let contrast = SystemParametersInfoW(
-                SPI_GETHIGHCONTRAST,
-                hc.cbSize,
-                Some(&mut hc as *mut _ as _),
-                Default::default(),
-            )
-            .is_ok()
-                && hc.dwFlags.contains(HCF_HIGHCONTRASTON);
-            let dpi = GetDpiForWindow(self.h);
-            let dark = !contrast && light == 0;
-            let (fg, bg) = if contrast {
-                (
-                    COLORREF(GetSysColor(COLOR_WINDOWTEXT)),
-                    COLORREF(GetSysColor(COLOR_WINDOW)),
-                )
-            } else if dark {
-                (COLORREF(0xf0ecea), COLORREF(0x2a2421))
-            } else {
-                (COLORREF(0x2d221a), COLORREF(0xfaf9f8))
-            };
-            if !force
-                && self.dpi == dpi
-                && self.dark == dark
-                && CONTRAST.get() == contrast
-                && COLORS.get().0 == fg
-                && COLORS.get().1 == bg
-            {
-                return;
+    /// The keyboard goes to what you need next.
+    fn settle(&self) {
+        let many = self.question.as_ref().is_some_and(|q| q.options.len() > 6);
+        focus(self.board.at(if many { FILTER } else if self.picks() { PICKS } else if self.typing { ASK } else if self.question.is_some() { NO } else { CLOSE }))
+    }
+    fn hide(&mut self) {
+        (self.open, self.typing) = (false, false);
+        self.draft.clear();
+        show(self.h, false);
+        show(self.back, false);
+        if self.book.is_none() {
+            unsafe {
+                let _ = KillTimer(Some(self.h), TICK);
             }
-            CONTRAST.set(contrast);
-            self.dpi = dpi;
-            self.dark = dark;
-            let dark = self.dark as i32;
-            let _ = DwmSetWindowAttribute(
-                self.h,
-                DWMWA_USE_IMMERSIVE_DARK_MODE,
-                &dark as *const _ as _,
-                4,
-            );
-            let old = COLORS.replace((fg, bg, CreateSolidBrush(bg))).2;
-            if !old.is_invalid() {
-                let _ = DeleteObject(old.into());
+        }
+    }
+    /// He ends what he does. The jobs beside it end only with `all`.
+    fn stop(&mut self, all: bool) {
+        win::voice::hush();
+        if all && (self.busy() || self.sides.iter().any(Beside::on)) {
+            self.send(Order::Stop)
+        } else if self.working {
+            self.send(Order::Halt(0))
+        }
+    }
+    fn close(&mut self) {
+        if self.ears.live {
+            self.ears.drop()
+        }
+        self.stop(false);
+        self.hide();
+        self.feel()
+    }
+    /// One tap: stops him if he is busy, closes him if he is open, and otherwise opens him.
+    fn tap(&mut self) {
+        if self.busy() || self.speaks() {
+            self.stop(true)
+        } else if self.open {
+            self.close()
+        } else {
+            self.write();
+            if self.pages.config.listen && !self.ears.live && crate::ear::here() {
+                self.live(true)
             }
-            let font = CreateFontW(
-                -((GetDpiForWindow(self.h) * 16 / 96) as i32),
-                0,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                CLEARTYPE_QUALITY,
-                0,
-                w!("Segoe UI"),
-            );
-            for id in ASK..=settings::LAST {
-                if let Ok(c) = GetDlgItem(Some(self.h), id) {
-                    let _ = SetWindowTheme(
-                        c,
-                        if contrast {
-                            PCWSTR::null()
-                        } else if self.dark {
-                            w!("DarkMode_Explorer")
-                        } else {
-                            w!("Explorer")
-                        },
-                        None,
-                    );
-                    send(c, WM_SETFONT, font.0 as _, 1);
+        }
+        self.feel()
+    }
+    /// Esc on the card stops first, then closes. Twice in a row ends everything.
+    fn escape(&mut self) {
+        let twice = self.esc.replace(Instant::now()).is_some_and(|t| t.elapsed() < Duration::from_millis(600));
+        if twice {
+            self.esc = None;
+            self.stop(true);
+            self.close()
+        } else if self.busy() || self.speaks() {
+            self.stop(true)
+        } else {
+            self.close()
+        }
+        self.feel()
+    }
+
+    // What you say to him.
+
+    fn typed(&mut self) {
+        let t = text(self.board.at(ASK));
+        self.draft.clear();
+        set(self.board.at(ASK), "");
+        if let Some(on) = said::live(&t) {
+            return self.live(on);
+        }
+        if self.question.is_some() && !t.trim().is_empty() {
+            // Typed by hand, so nobody else in the room can have said it.
+            let s = said::Scene { his: String::new(), open: false, ..self.scene() };
+            match said::meant(&t, &s) {
+                said::Do::Nothing => {}
+                said::Do::Stop => self.stop(true),
+                said::Do::Reply(yes) => self.pick(yes as usize),
+                said::Do::Pick(n) => self.pick(n),
+                said::Do::Tell(s) => self.say(s),
+                said::Do::Ask(t) => {
+                    self.pick(0);
+                    self.request(t)
                 }
             }
-            if !self.font.is_invalid() {
-                let _ = DeleteObject(self.font.into());
-            }
-            self.font = font;
-            send(ctrl(self.h, ANSWER), EM_SETBKGNDCOLOR, 0, bg.0 as _);
-            self.draw();
-            self.layout();
-        }
-    }
-    /// Whether he lets you pick from a list right now.
-    fn picks(&self) -> bool {
-        self.question.as_ref().is_some_and(|q| !q.options.is_empty())
-    }
-    fn layout(&self) {
-        let h = self.h;
-        let mut r = RECT::default();
-        unsafe {
-            let _ = GetClientRect(h, &mut r);
-        }
-        let d = unsafe { GetDpiForWindow(h) }.max(96) as i32;
-        let (w, b) = (r.right * 96 / d, r.bottom * 96 / d);
-        unsafe {
-            let _ = InvalidateRect(Some(h), None, true);
-        }
-        if let Some(editor) = &self.settings {
-            settings::layout(h, w, b, editor);
             return;
         }
-        let asking = self.question.is_some();
-        let hidden: &[i32] = if asking {
-            &[ASK, SEND, NEW, SETTINGS]
-        } else if self.busy() {
-            &[YES, NO]
-        } else {
-            &[YES, NO, STOP]
-        };
-        for &id in hidden {
-            show(ctrl(h, id), false);
+        if t.trim().is_empty() && self.about.is_empty() {
+            return;
         }
-        let list = asking && self.picks();
-        if !list {
-            show(ctrl(h, PICKS), false);
-        }
-        place(h, STEP, 20, 18, w - 248, 28);
-        if !asking {
-            place(h, NEW, w - 210, 10, 78, 32);
-            place(h, SETTINGS, w - 124, 10, 104, 32);
-        }
-        // A list needs its room more than the question over it.
-        let top = if !list { b - 138 } else if self.question.as_ref().is_some_and(|q| q.body.trim().contains('\n')) { (b - 138) / 3 } else { 34 };
-        place(h, ANSWER, 20, 58, w - 40, top);
-        if list {
-            place(h, PICKS, 20, 66 + top, w - 40, b - 146 - top);
-        }
-        if asking {
-            set(ctrl(h, YES), if list { "&Choose" } else { "&Yes" });
-            let own = self.question.as_ref().is_some_and(Question::own);
-            set(ctrl(h, NO), if own { "&Later" } else if list { "&None" } else { "&No" });
-            place(h, YES, w - 224, b - 58, 98, 38);
-            place(h, NO, w - 116, b - 58, 96, 38);
-            if own && !self.busy() {
-                show(ctrl(h, STOP), false);
+        self.request(t)
+    }
+    fn request(&mut self, t: String) {
+        let new = crate::links::known::asked(&t).filter(|k| !crate::links::items().iter().any(|i| i.kind == k.id));
+        if let Some(k) = new {
+            if k.how == crate::links::known::How::Click {
+                self.send(Order::Link(crate::engine::Linking::Add(Box::new(crate::links::Wish::of(k)))));
             } else {
-                place(h, STOP, 20, b - 58, 90, 38);
+                self.settings(None);
+                self.pages.show(k);
+                self.leaf(false);
+                if let Some(b) = &self.book {
+                    b.first()
+                }
             }
-        } else {
-            // While he works you can still tell him more, or ask for something else.
-            let stop = if self.busy() { 108 } else { 0 };
-            place(h, ASK, 30, b - 50, w - 170 - stop, 22);
-            if stop > 0 {
-                place(h, STOP, w - 224, b - 58, 96, 38);
-            }
-            place(h, SEND, w - 116, b - 58, 96, 38);
-        }
-    }
-    fn draw(&self) {
-        if self.settings.is_some() {
             return;
         }
-        self.draw_step();
-        self.draw_body();
-    }
-    fn draw_step(&self) {
-        let s = if self.question.is_some() {
-            if self.question.as_ref().is_some_and(Question::own) { "A brain for Ronin" } else { "Ronin needs your answer" }
-        } else if self.working && !self.config.steps {
-            "Working"
-        } else {
-            &self.step
-        };
-        // While the microphone stays on, you can always see that it does.
-        let on = if self.ears.live { "  ·  listening" } else { "" };
-        set(ctrl(self.h, STEP), &format!("{s}{on}"));
-    }
-    fn draw_body(&self) {
-        let body = &self.question.as_ref().map_or_else(|| whole(&self.answer, &self.sides, self.config.steps), |q| q.body.clone());
-        let (fg, _, _) = COLORS.get();
-        let link = if CONTRAST.get() { unsafe { GetSysColor(COLOR_HOTLIGHT) } } else if self.dark { 0xffcf80 } else { 0xb65c00 };
-        let things = words::Things { names: &self.things, there: &on_disk };
-        let (bytes, spots) = words::render(body, fg.0, link, self.question.is_some(), &things);
-        self.spots.replace(spots);
-        let params = SETTEXTEX {
-            flags: 0,
-            codepage: 0,
-        };
-        let h = ctrl(self.h, ANSWER);
-        send(
-            h,
-            EM_SETTEXTEX,
-            &params as *const _ as _,
-            bytes.as_ptr() as _,
-        );
-    }
-    fn reply(&mut self, yes: bool) {
-        let n = if !yes { 0 } else if self.picks() { (send(ctrl(self.h, PICKS), LB_GETCURSEL, 0, 0) + 1).max(0) as usize } else { 1 };
-        if yes && n == 0 {
-            return focus(ctrl(self.h, PICKS));
+        if self.working {
+            self.you = format!("{}\n{}", self.you, t.trim());
         }
-        self.pick(n)
-    }
-    /// Fills the list to pick from.
-    fn offer(&self, options: &[(String, String)]) {
-        let list = ctrl(self.h, PICKS);
-        send(list, LB_RESETCONTENT, 0, 0);
-        for (i, (t, note)) in options.iter().enumerate() {
-            let line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-            let s = HSTRING::from(format!("{}   {}{}{}", i + 1, line(t), if note.trim().is_empty() { "" } else { "  ·  " }, line(note)));
-            send(list, LB_ADDSTRING, 0, s.as_ptr() as _);
-        }
-        send(list, LB_SETCURSEL, 0, 0);
+        let t = self.with_files(t);
+        self.send(Order::Ask(t));
+        self.draw()
     }
     /// 0 is No or none of them, 1 is Yes or the first.
     fn pick(&mut self, n: usize) {
-        if self
-            .question
-            .as_ref()
-            .is_some_and(|q| q.since.elapsed() >= Duration::from_millis(600))
-        {
-            if let Some(q) = self.question.take() {
-                if q.own() {
-                    self.step = "Ronin".into();
-                    self.layout();
-                    if let Err(e) = self.picked(q.id, n) {
-                        self.step = e;
-                    }
-                    self.draw();
-                    if self.settings.is_none() {
-                        self.open();
-                    }
-                    return;
-                }
-                self.send(if q.options.is_empty() { Order::Reply { id: q.id, yes: n > 0 } } else { Order::Pick { id: q.id, n } });
-                self.step = if self.working { "Working" } else { "Ronin" }.into();
-                self.layout();
-                self.draw();
-                focus(ctrl(self.h, ASK));
-            }
+        // What was typed or clicked before you could read it doesn't count.
+        if self.question.as_ref().is_none_or(|q| q.since.elapsed() < Duration::from_millis(600)) {
+            return;
+        }
+        let q = self.question.take().unwrap();
+        self.send(if q.options.is_empty() { Order::Reply { id: q.id, yes: n > 0 } } else { Order::Pick { id: q.id, n } });
+        self.over()
+    }
+    /// The question is gone from the card.
+    fn over(&mut self) {
+        self.filter.clear();
+        self.rows.clear();
+        let mine = unsafe { GetForegroundWindow() } == self.h;
+        self.feel();
+        self.draw();
+        if mine {
+            self.settle()
         }
     }
     fn event(&mut self, event: Event) {
-        let mut layout = true;
-        let mut body_changed = true;
-        let mut announce = false;
-        let mut step_changed = true;
+        let (news, deeds) = self.pages.hear(&event);
+        self.deeds(deeds);
+        if news {
+            self.leaf(false)
+        }
         match event {
-            Event::Begun(_) => {
+            Event::Begun(t) => {
                 win::voice::hush();
                 self.working = true;
+                self.heard.clear();
                 self.answer.clear();
-                self.step = self.ears.words.take().map_or("Working".into(), |w| format!("“{}”", crate::text::first(&w, 70)));
+                self.by.clear();
+                self.steps.clear();
+                self.hint.0.clear();
+                self.glad = None;
+                self.you = t.split("\n(This is about: ").next().unwrap_or("").trim().into();
                 self.sides.retain(Beside::on);
-                self.listen();
             }
-            Event::Side { id, title, state, text } => {
-                self.beside(id, title, state, text);
-                return;
-            }
+            Event::Side { id, title, state, text } => return self.beside(id, title, state, text),
             Event::Thing(p) => {
                 let Some(n) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
                 self.things.retain(|t| !t.0.eq_ignore_ascii_case(&n));
@@ -890,62 +735,32 @@ impl Panel {
                 self.things.truncate(60);
                 return;
             }
-            Event::Changed => {
-                // Open settings show what you are changing there right now.
-                if self.settings.is_none() {
-                    self.config = Config::load();
-                }
-                return;
-            }
-            Event::Near(l) => {
-                self.offered(l);
-                return;
-            }
             Event::Step(s) => {
-                if self.step == s {
+                if self.steps.last() == Some(&s) {
                     return;
                 }
-                self.step = s;
-                if self.settings.is_none() && self.question.is_none() {
-                    self.draw_step();
-                }
-                return;
+                self.steps.push(s);
             }
             Event::Words(s) => {
                 if self.answer == s {
                     return;
                 }
                 self.answer = s;
-                if self.settings.is_none() && self.question.is_none() {
-                    self.draw_body();
-                }
-                return;
             }
-            Event::Answer { text, by, .. } => {
-                if self.config.speak {
+            Event::Answer { text, by, ok } => {
+                if self.pages.config.speak {
                     win::voice::say(&text)
                 }
-                body_changed = self.answer != text;
-                self.answer = text;
-                self.step = by;
-                layout = false;
-                announce = true;
-                if self.lacks(&self.answer.clone()) {
-                    self.answer.clear();
-                    layout = true;
-                    step_changed = true;
-                }
+                (self.answer, self.by) = (text, by);
+                self.glad = ok.then(Instant::now);
+                self.quiet = Instant::now();
+                self.draw();
+                unsafe { NotifyWinEvent(EVENT_OBJECT_LIVEREGIONCHANGED, self.board.at(ANSWER), OBJID_CLIENT.0, 0) }
             }
+            // A question that is still open belongs to a job beside this one.
             Event::Idle => {
-                // A question that is still open belongs to a job beside this one.
-                body_changed = false;
-                layout = self.working && self.question.as_ref().is_none_or(Question::own);
                 self.working = false;
-                self.listen();
-                step_changed = self.step == "Working";
-                if self.step == "Working" {
-                    self.step = "Ronin".into()
-                }
+                self.quiet = Instant::now();
             }
             e @ (Event::Question { .. } | Event::Choice { .. }) => {
                 let (id, title, detail, serious, options) = match e {
@@ -953,120 +768,193 @@ impl Panel {
                     Event::Choice { id, title, detail, options } => (id, title, detail, false, options),
                     _ => return,
                 };
-                self.leave_settings();
-                self.offer(&options);
-                if self.config.speak {
+                if self.pages.config.speak {
                     win::voice::say(&[vec![title.clone()], options.iter().take(6).map(|o| o.0.clone()).collect()].concat().join(". "))
                 }
-                accessible(
-                    ctrl(self.h, NO),
-                    PROPID_ACC_DESCRIPTION,
-                    &format!("{title} Review the Answer field for details."),
-                );
-                self.question = Some(Question {
-                    id,
-                    body: if detail.trim().is_empty() { title } else { format!("{title}\n\n{detail}") },
-                    serious,
-                    options,
-                    since: Instant::now(),
-                });
-            }
-            Event::Over(id) => {
-                if self.question.as_ref().is_some_and(|q| q.id == id) {
-                    self.question = None
-                } else {
-                    return;
-                }
-            }
-            Event::Fetched { text, done, ok } => {
-                self.fetched(text, done);
-                if done && ok {
-                    if let Err(e) = self.arrived() {
-                        set(ctrl(self.h, settings::NOTE), &e)
-                    }
+                self.filter.clear();
+                self.rows.clear();
+                self.question = Some(Question { id, title, detail, serious, options, since: Instant::now() });
+                self.watch();
+                self.feel();
+                self.peek();
+                if unsafe { GetForegroundWindow() } == self.h {
+                    self.settle()
                 }
                 return;
             }
-            Event::Tried { brain, text, .. } => {
-                if self.settings.is_some() {
-                    set(ctrl(self.h, settings::NOTE), &format!("{brain}  {text}"));
-                    return;
-                }
-                self.step = brain;
-                self.answer = text;
-            }
-        }
-        if layout {
-            self.layout()
-        }
-        if self.settings.is_none() {
-            if step_changed {
-                self.draw_step();
-            }
-            if body_changed {
-                self.draw_body();
-            }
-            if announce {
-                unsafe {
-                    NotifyWinEvent(
-                        EVENT_OBJECT_LIVEREGIONCHANGED,
-                        ctrl(self.h, ANSWER),
-                        OBJID_CLIENT.0,
-                        0,
-                    );
+            Event::Over(id) => {
+                if self.question.as_ref().is_some_and(|q| q.id == id) {
+                    self.question = None;
+                    self.over();
                 }
             }
+            Event::Changed | Event::Near(_) | Event::Fetched { .. } | Event::Checked { .. } => {}
         }
-        if self.question.is_some() && layout {
-            self.open()
-        } else if self.question.is_none() && self.settings.is_none() && unsafe { GetForegroundWindow() } == self.h {
-            focus(ctrl(self.h, ASK))
-        }
+        self.watch();
+        self.feel();
+        self.draw()
     }
-    fn action(&mut self, id: i32) -> Res<bool> {
-        let h = self.h;
+    /// A button of the card, or a line of the menu.
+    fn action(&mut self, id: i32) -> bool {
         match id {
-            QUIT => {
-                self.send(Order::Quit);
-                return Ok(false);
-            }
-            SHOW => self.open(),
-            STOP => self.send(Order::Stop),
-            YES | NO => self.reply(id == YES),
-            _ if self.question.is_some() => self.open(),
-            SETTINGS => {
-                self.edit()?;
-                self.open()
-            }
-            _ if self.settings.is_some() => self.change(id)?,
-            NEW if !self.working => {
-                self.send(Order::New);
-                self.phones.clear();
-                self.answer.clear();
-                self.things.clear();
-                self.about.clear();
-                self.cue();
-                self.sides.retain(Beside::on);
-                self.step = "Ronin".into();
-                self.draw();
-            }
-            SEND => {
-                let ask = text(ctrl(h, ASK));
-                if let Some(on) = crate::said::live(&ask) {
-                    set(ctrl(h, ASK), "");
-                    self.live(on);
-                } else if let Some(k) = crate::links::known::asked(&ask).filter(|k| !crate::links::items().iter().any(|i| i.kind == k.id)) {
-                    set(ctrl(h, ASK), "");
-                    self.service(Some(k));
-                } else if !ask.trim().is_empty() || !self.about.is_empty() {
-                    let ask = self.with_files(ask);
-                    set(ctrl(h, ASK), "");
-                    self.send(Order::Ask(ask));
+            CLOSE => self.close(),
+            STOP => self.stop(true),
+            MIC => self.live(!self.ears.live),
+            YES | NO => self.pick((id == YES) as usize),
+            ASK => self.settle(),
+            _ if (SIDE..SIDE + 4 * SIDES as i32).contains(&id) => {
+                let n = self.sides.len().saturating_sub(SIDES) + (id - SIDE) as usize / 4;
+                let Some(s) = self.sides.get_mut(n) else { return true };
+                if (id - SIDE) % 4 == 3 {
+                    let id = s.id;
+                    self.send(Order::Halt(id));
+                } else if (id - SIDE) % 4 == 2 {
+                    s.whole = !s.whole;
+                    self.draw()
                 }
             }
             _ => {}
         }
-        Ok(true)
+        true
+    }
+
+    // The settings.
+
+    /// Opens them, at this page if it is told.
+    fn settings(&mut self, page: Option<Page>) {
+        if self.book.is_none() {
+            self.pages.begin();
+            match form::Book::open(self.h) {
+                Ok(b) => self.book = Some(b),
+                Err(e) => return self.say(e),
+            }
+            self.pages.rest.files = win::menu::on();
+            unsafe {
+                SetTimer(Some(self.h), TICK, 500, None);
+            }
+        }
+        if let Some(p) = page {
+            self.pages.turn(p)
+        }
+        self.leaf(true);
+        if let Some(b) = &self.book {
+            b.front()
+        }
+    }
+    /// The page is shown as it is now.
+    fn leaf(&mut self, again: bool) {
+        if let Some(Err(e)) = self.book.as_mut().map(|b| b.show(&self.pages, again)) {
+            self.say(e)
+        }
+    }
+    fn shut_settings(&mut self) {
+        self.new_keys();
+        self.book = None;
+        if !self.open {
+            unsafe {
+                let _ = KillTimer(Some(self.h), TICK);
+            }
+        }
+    }
+    /// Something on the page was clicked.
+    fn clicked(&mut self, c: HWND) {
+        let Some(b) = self.book.as_ref().and_then(|b| b.part(c)) else { return };
+        let act = match b.what {
+            kit::What::Act(a) => Some(a),
+            kit::What::Menu(now, l) => {
+                let lines: Vec<(String, bool)> = l.iter().map(|x| (x.0.clone(), x.1.is_some())).collect();
+                kit::choose(self.h, Some(c), &lines, &|i| !now.is_empty() && l[i].0 == now).and_then(|i| l.get(i).and_then(|x| x.1.clone()))
+            }
+            _ => None,
+        };
+        if let Some(a) = act {
+            let d = self.pages.act(a);
+            self.deeds(d);
+            self.leaf(false);
+        }
+    }
+    fn wrote(&mut self, c: HWND) {
+        let Some(kit::What::Slot(s)) = self.book.as_ref().and_then(|b| b.part(c)).map(|b| b.what) else { return };
+        self.pages.write(s, &text(c));
+        self.leaf(false)
+    }
+    /// You typed another shortcut and are done with it.
+    fn new_keys(&mut self) {
+        let t = self.pages.typed(Slot::Shortcut);
+        if t.eq_ignore_ascii_case(&crate::pages::keys(&self.pages.config.hotkey)) {
+            return;
+        }
+        let t = t.to_lowercase();
+        // The old one goes first, for it may be a part of the new one.
+        let old = self.shortcut.take();
+        let new = shortcut(self.h, &t);
+        self.pages.rest.trouble = None;
+        match new {
+            Ok(k) => {
+                drop(old);
+                self.shortcut = Some(k);
+                self.pages.config.hotkey = t;
+                self.kept();
+            }
+            Err(e) => {
+                drop(old);
+                self.shortcut = shortcut(self.h, &self.pages.config.hotkey).ok();
+                self.pages.rest.trouble = Some(("shortcut", e));
+            }
+        }
+        let k = crate::pages::keys(&self.pages.config.hotkey);
+        self.pages.write(Slot::Shortcut, &k);
+        self.leaf(false)
+    }
+    fn kept(&mut self) {
+        if self.pages.config.save().is_err() {
+            self.say("Cannot save settings.")
+        }
+        self.send(Order::Reload);
+        if !self.pages.config.speak {
+            win::voice::hush()
+        }
+        self.draw()
+    }
+    fn deeds(&mut self, l: Vec<Deed>) {
+        for d in l {
+            match d {
+                Deed::Kept => self.kept(),
+                Deed::Sure(t, more, yes, a) => {
+                    if self.sure(&t, &more, &yes) {
+                        let d = self.pages.act(a);
+                        self.deeds(d)
+                    }
+                }
+                Deed::Corner => {
+                    self.icon.place(None);
+                    self.moved()
+                }
+                Deed::Startup(on) => {
+                    let r = win::startup(on);
+                    self.pages.rest.trouble = r.as_ref().err().map(|e| ("startup", e.clone()));
+                    if r.is_ok() {
+                        self.pages.config.startup = on;
+                        self.kept()
+                    }
+                }
+                Deed::Files(on) => {
+                    self.pages.rest.trouble = win::menu::set(on).err().map(|e| ("files", e));
+                    self.pages.rest.files = win::menu::on();
+                }
+                Deed::HearIt => win::voice::say("This is how I sound now."),
+                Deed::Hearing(Get::Get) => self.get_hearing(),
+                Deed::Hearing(Get::Leave) => self.leave_hearing(),
+                Deed::Hearing(Get::Drop) => self.lose_hearing(),
+                Deed::Phone => self.phone(),
+                Deed::Log => self.log(),
+            }
+        }
+    }
+    /// The icon was put somewhere else, or the screen is another one.
+    fn moved(&mut self) {
+        self.icon.draw(&self.look);
+        self.draw()
     }
 }
 fn forward(link: Link, h: HWND) -> (Sender<Order>, mpsc::Receiver<Event>, std::sync::Arc<Mirror>) {
@@ -1104,8 +992,7 @@ fn forward(link: Link, h: HWND) -> (Sender<Order>, mpsc::Receiver<Event>, std::s
 }
 pub fn run(link: Link) -> Res<()> {
     unsafe {
-        let mutex = CreateMutexW(None, false, w!("Local\\RoninPanel"))
-            .map_err(|_| "Cannot start Ronin.")?;
+        let mutex = CreateMutexW(None, false, w!("Local\\RoninPanel")).map_err(|_| "Cannot start Ronin.")?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             for _ in 0..60 {
                 if let Ok(h) = FindWindowW(CLASS, None) {
@@ -1126,52 +1013,17 @@ pub fn run(link: Link) -> Res<()> {
             }
             return Err("Ronin is already starting.".into());
         }
-        let instance = GetModuleHandleW(None)
-            .map_err(|_| "Cannot load Ronin.")?
-            .into();
-        let icon = LoadIconW(Some(instance), PCWSTR(1 as _))
-            .or_else(|_| LoadIconW(None, IDI_APPLICATION))
-            .map_err(|_| "Cannot load the icon.")?;
-        RegisterClassW(&WNDCLASSW {
-            hInstance: instance,
-            lpszClassName: CLASS,
-            lpfnWndProc: Some(proc),
-            hIcon: icon,
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            ..Default::default()
-        });
-        let d = GetDpiForSystem() as i32;
-        let h = CreateWindowExW(
-            Default::default(),
-            CLASS,
-            w!("Ronin"),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            630 * d / 96,
-            530 * d / 96,
-            None,
-            None,
-            Some(instance),
-            None,
-        )
-        .map_err(|_| "Cannot open the panel.")?;
-        let mut initial = RECT::default();
-        if GetWindowRect(h, &mut initial).is_ok() {
-            fit_window(h, initial);
-        }
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        LoadLibraryW(w!("Msftedit.dll")).map_err(|_| "Cannot load RichEdit.")?;
+        let instance = GetModuleHandleW(None).map_err(|_| "Cannot load Ronin.")?.into();
+        let icon = LoadIconW(Some(instance), PCWSTR(1 as _)).or_else(|_| LoadIconW(None, IDI_APPLICATION)).map_err(|_| "Cannot load the icon.")?;
+        RegisterClassW(&WNDCLASSW { hInstance: instance, lpszClassName: CLASS, lpfnWndProc: Some(proc), hIcon: icon, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() });
+        let back = card::backdrop()?;
+        let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, CLASS, w!("Ronin"), WS_POPUP | WS_CLIPCHILDREN, 0, 0, 1, 1, Some(back), None, Some(instance), None).map_err(|_| "Cannot open the panel.")?;
         let mut config = Config::load();
         config.phone |= DEMO.load(Ordering::Relaxed);
         let key = shortcut(h, &config.hotkey);
-        let mut tray = NOTIFYICONDATAW {
-            cbSize: size_of::<NOTIFYICONDATAW>() as _,
-            hWnd: h,
-            uID: 1,
-            uFlags: NIF_ICON | NIF_TIP | NIF_MESSAGE,
-            hIcon: icon,
-            uCallbackMessage: TRAY,
-            ..Default::default()
-        };
+        let mut tray = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as _, hWnd: h, uID: 1, uFlags: NIF_ICON | NIF_TIP | NIF_MESSAGE, hIcon: icon, uCallbackMessage: TRAY, ..Default::default() };
         tray.szTip[..5].copy_from_slice(w!("Ronin").as_wide());
         if !Shell_NotifyIconW(NIM_ADD, &tray).as_bool() {
             // Right after signing in the taskbar may be too busy to answer. That is no reason to be gone.
@@ -1185,270 +1037,286 @@ pub fn run(link: Link) -> Res<()> {
         let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
         let plans = link.plans.clone();
         let (orders, events, phones) = forward(link, h);
-        let hidden = std::env::args().any(|a| a == "--hidden") && key.is_ok();
+        let hidden = std::env::args().any(|a| a == "--hidden");
+        let now = Instant::now();
+        let spot = config.spot;
+        let welcomed = config.welcomed;
+        let mut pages = Pages::new(config, orders.clone(), std::sync::Arc::new(WinShell::new()));
+        (pages.plans, pages.phones, pages.demo) = (plans, Some(phones.clone()), DEMO.load(Ordering::Relaxed));
         let mut panel = Panel {
-            sides: vec![],
             h,
+            back,
+            board: kit::Board::new(h),
+            icon: icon::Icon::new(h, spot)?,
+            book: None,
+            pages,
             orders,
-            step: key.as_ref().err().cloned().unwrap_or("Ronin".into()),
-            shortcut: key.ok(),
-            config,
-            font: HFONT::default(),
-            dark: false,
-            dpi: 0,
-            question: None,
-            answer: String::new(),
-            working: false,
-            settings: None,
-            fetching: false,
-            fetch_note: String::new(),
-            first: None,
+            shortcut: None,
             escape: None,
-            plans,
             phones,
             ears: hearing::Hearing::new(h),
+            question: None,
+            sides: vec![],
+            working: false,
+            you: String::new(),
+            heard: String::new(),
+            by: String::new(),
+            steps: vec![],
+            answer: String::new(),
+            hint: (String::new(), now),
+            draft: String::new(),
+            filter: String::new(),
+            open: false,
+            typing: false,
+            at: (0, 0, 0, 0),
+            rows: vec![],
+            rich: HashMap::new(),
+            look: Look { t: 1.0, ..Default::default() },
+            born: now,
+            glad: None,
+            quiet: now,
+            esc: None,
             about: vec![],
             things: vec![],
             spots: Default::default(),
         };
+        panel.icon.place(spot);
+        panel.icon.draw(&panel.look);
+        panel.icon.show(true);
+        for (at, w) in win::MINE.iter().zip([h, back, panel.icon.h]) {
+            at.store(w.0 as _, Ordering::Relaxed);
+        }
         panel.phone();
-        let mut ready = false;
-        let mut init = |p: &mut Panel| -> Res<()> {
-            if ready {
-                return Ok(());
-            }
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            LoadLibraryW(w!("Msftedit.dll")).map_err(|_| "Cannot load RichEdit.")?;
-            child(h, STEP, w!("STATIC"), "Ronin", 0)?;
-            child(
-                h,
-                ANSWER,
-                w!("RICHEDIT50W"),
-                "",
-                WS_TABSTOP.0 | WS_VSCROLL.0 | (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32,
-            )?;
-            label(ctrl(h, ANSWER), "Answer");
-            send(ctrl(h, ANSWER), EM_SETLIMITTEXT, 0x7ffffffe, 0);
-            let ask = child(h, ASK, w!("EDIT"), "", WS_TABSTOP.0 | ES_AUTOHSCROLL as u32)?;
-            label(ask, "Ask Ronin");
-            label(child(h, PICKS, w!("LISTBOX"), "", WS_TABSTOP.0 | WS_VSCROLL.0 | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32)?, "List");
-            send(
-                ask,
-                windows::Win32::UI::Controls::EM_SETCUEBANNER,
-                1,
-                w!("Ask Ronin").as_ptr() as _,
-            );
-            for (id, name) in [
-                (SEND, "&Send"),
-                (STOP, "Sto&p"),
-                (YES, "&Yes"),
-                (NO, "&No"),
-                (SETTINGS, "Se&ttings"),
-                (NEW, "Ne&w"),
-            ] {
-                button(h, id, name)?;
-            }
-            ready = true;
-            p.theme(true);
-            Ok(())
-        };
         DragAcceptFiles(h, true);
         if win::menu::on() {
             // He may have been moved to another folder since.
             let _ = win::menu::set(true);
         }
         GIVEN.with_borrow_mut(|l| l.extend(std::env::args_os().skip(1).skip_while(|a| a != "--about").skip(1).map(std::path::PathBuf::from)));
-        if !hidden {
-            init(&mut panel)?;
-            panel.given();
-            panel.greet();
-            panel.open()
+        match key {
+            Ok(k) => panel.shortcut = Some(k),
+            Err(e) => {
+                panel.peek();
+                panel.say(e)
+            }
         }
-        let mut msg = MSG::default();
+        if GIVEN.with_borrow(|l| !l.is_empty()) {
+            panel.write()
+        } else if !welcomed && !hidden {
+            panel.settings(None)
+        }
+        let (mut msg, mut had) = (MSG::default(), None);
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let m = msg.message;
+            let (wp, lp) = (msg.wParam.0, msg.lParam);
             if m == taskbar {
                 let _ = Shell_NotifyIconW(NIM_ADD, &tray);
                 continue;
             }
             if msg.hwnd == h {
+                let mut known = true;
                 match m {
                     WAKE => {
                         // All there are: some of their knocks may have gone unheard.
                         while let Ok(e) = events.try_recv() {
-                            init(&mut panel)?;
                             panel.event(e)
                         }
-                        continue;
                     }
-                    WM_TIMER if msg.wParam.0 == ICON => {
+                    WM_TIMER if wp == ICON => {
                         // It may be there although the answer came too late.
                         if Shell_NotifyIconW(NIM_MODIFY, &tray).as_bool() || Shell_NotifyIconW(NIM_ADD, &tray).as_bool() {
                             let _ = KillTimer(Some(h), ICON);
                         }
-                        continue;
                     }
-                    WM_TIMER if msg.wParam.0 == AGAIN => {
+                    WM_TIMER if wp == AGAIN => {
                         let _ = KillTimer(Some(h), AGAIN);
-                        for (m, w) in LATE.take() {
-                            post(h, m, w)
+                        for (m, w, l) in LATE.take() {
+                            let _ = PostMessageW(Some(h), m, WPARAM(w), LPARAM(l));
                         }
-                        continue;
                     }
-                    OPEN | TOGGLE => {
-                        init(&mut panel)?;
-                        if m == TOGGLE && IsWindowVisible(h).as_bool() {
-                            win::voice::hush();
-                            show(h, false)
-                        } else {
-                            panel.given();
-                            panel.greet();
-                            panel.open()
-                        }
-                        continue;
-                    }
-                    hearing::KEY => {
-                        let k = [win::Key::Down, win::Key::Tap, win::Key::Held, win::Key::Up][msg.wParam.0.min(3)];
-                        if k == win::Key::Held {
-                            init(&mut panel)?;
-                        }
-                        panel.key(k);
-                        continue;
-                    }
-                    hearing::HEARD => {
-                        init(&mut panel)?;
-                        panel.heard();
-                        continue;
-                    }
+                    WM_TIMER if wp == TICK => panel.tick(),
+                    WM_TIMER if wp == BEAT => panel.feel(),
+                    OPEN => panel.write(),
+                    TOGGLE => panel.tap(),
+                    hearing::KEY => panel.key([win::Key::Down, win::Key::Tap, win::Key::Held, win::Key::Up][wp.min(3)]),
+                    hearing::HEARD => panel.heard(),
                     MENU => {
-                        init(&mut panel)?;
-                        panel.icon_menu();
-                        continue;
+                        if !panel.menu() {
+                            break;
+                        }
                     }
                     ACTION => {
-                        init(&mut panel)?;
-                        match panel.action(msg.wParam.0 as i32) {
-                            Ok(false) => break,
-                            Ok(true) => {}
-                            Err(e) => {
-                                if panel.settings.is_some() {
-                                    set(ctrl(h, settings::NOTE), &e)
-                                } else {
-                                    panel.step = e;
-                                    panel.draw()
-                                }
-                            }
-                        }
-                        continue;
+                        panel.action(wp as i32);
                     }
-                    THEME | LAYOUT => {
-                        if GetDlgItem(Some(h), ASK).is_ok() {
-                            if m == THEME {
-                                panel.theme(false)
-                            } else {
-                                panel.layout()
-                            }
-                        }
-                        continue;
+                    EDITED if wp as i32 == ASK => panel.draft = text(panel.board.at(ASK)),
+                    EDITED => {
+                        panel.filter = text(panel.board.at(FILTER));
+                        panel.draw()
                     }
-                    _ => {}
+                    icon::MOVED => {
+                        if wp == 0 {
+                            let r = panel.icon.at().0;
+                            panel.pages.config.spot = Some((r.left, r.top));
+                            panel.kept()
+                        }
+                        let s = panel.pages.config.spot;
+                        panel.icon.place(s);
+                        panel.moved()
+                    }
+                    LAYOUT => panel.draw(),
+                    THEME => {
+                        panel.moved();
+                        panel.leaf(true)
+                    }
+                    form::CLICK => panel.clicked(HWND(wp as _)),
+                    form::TYPED => panel.wrote(HWND(wp as _)),
+                    form::TURN => {
+                        if let Some(p) = panel.book.as_ref().and_then(|b| b.picked()).filter(|p| *p != panel.pages.page) {
+                            panel.pages.turn(p);
+                            panel.leaf(false)
+                        }
+                    }
+                    form::SHUT => panel.shut_settings(),
+                    form::DRAG => {
+                        if let Some(b) = &mut panel.book {
+                            b.drag(wp == 1, lp.0 as i32)
+                        }
+                    }
+                    _ => known = false,
+                }
+                if known {
+                    continue;
                 }
             }
-            if service::owns(msg.hwnd) {
-                if !service::key(&msg) {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
+            if panel.book.as_ref().is_some_and(|b| b.owns(msg.hwnd)) {
+                panel.leafing(&msg, &mut had);
                 continue;
             }
-            if connect::owns(msg.hwnd) {
-                if m == WM_KEYDOWN && msg.wParam.0 == 27 {
-                    connect::close();
-                } else {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-                continue;
-            }
-            if m == WM_KEYDOWN || m == WM_SYSKEYDOWN {
-                let key = msg.wParam.0;
-                let focused = GetFocus();
-                let id = GetDlgCtrlID(focused);
-                if matches!(key, 13 | 27)
-                    && panel.settings.is_some()
-                    && matches!(id, settings::LIST | settings::PRESET | settings::KIND)
-                    && send(focused, CB_GETDROPPEDSTATE, 0, 0) != 0
-                {
-                    DispatchMessageW(&msg);
-                    continue;
-                }
-                if key == 27 {
-                    win::voice::hush();
-                    if panel.settings.is_some() {
-                        panel.leave_settings();
-                    } else {
-                        show(h, false);
-                    }
-                    continue;
-                }
-                if let Some(q) = &panel.question {
-                    if q.since.elapsed() < Duration::from_millis(600)
-                        || (matches!(key, 13 | 32 | 78 | 89) && msg.lParam.0 & (1 << 30) != 0)
-                    {
-                        continue;
-                    }
-                    if key == 13 && panel.picks() && matches!(id, PICKS | YES | NO) {
-                        panel.reply(id != NO);
-                        continue;
-                    }
-                    if key == 13 {
-                        // Enter on Stop or on the text must never authorize a step.
-                        // Serious Yes still requires an explicit click or Space.
-                        if id == STOP {
-                            panel.send(Order::Stop);
-                        } else if let Some(yes) = enter_reply(id, q.serious) {
-                            panel.reply(yes);
-                        }
-                        continue;
-                    }
-                } else if key == 13 && id == ANSWER {
-                    if let Some(goal) = panel.marked().and_then(|m| panel.spot(m.0)) {
-                        follow(goal)
-                    }
-                    continue;
-                } else if key == 13
-                    && (id == ASK
-                        || matches!(id, SEND | NEW | SETTINGS | STOP)
-                        || settings::is_button(id))
-                {
-                    post(h, ACTION, if id == ASK { SEND } else { id } as _);
-                    continue;
-                }
-            }
-            if !IsDialogMessageW(h, &msg).as_bool() {
+            if !panel.keyed(&msg) && !IsDialogMessageW(h, &msg).as_bool() {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            if m == WM_LBUTTONUP && !msg.hwnd.is_invalid() && msg.hwnd == ctrl(h, PICKS) && panel.picks() {
-                // One click on a line is enough. The other half says whether it was below the last one.
-                let at = send(msg.hwnd, LB_ITEMFROMPOINT, 0, msg.lParam.0);
-                if at >> 16 == 0 {
-                    panel.pick(at as usize + 1)
-                }
+            if msg.hwnd.is_invalid() {
+                continue;
             }
-            if !msg.hwnd.is_invalid() && msg.hwnd == ctrl(h, ANSWER) {
-                panel.mouse(m, msg.lParam)
+            if m == WM_LBUTTONUP && panel.picks() && msg.hwnd == panel.board.at(PICKS) {
+                // One click on a line is enough.
+                if let Some(n) = panel.pointed(lp) {
+                    panel.pick(n)
+                }
+            } else if msg.hwnd == panel.board.at(ANSWER) {
+                panel.mouse(m, lp)
             }
         }
         let _ = Shell_NotifyIconW(NIM_DELETE, &tray);
+        panel.send(Order::Quit);
+        drop(panel);
         let _ = DestroyWindow(h);
-        let _ = DeleteObject(panel.font.into());
-        let _ = DeleteObject(COLORS.get().2.into());
         let _ = CloseHandle(mutex);
-        if ready {
-            CoUninitialize()
-        }
+        CoUninitialize();
         Ok(())
+    }
+}
+impl Panel {
+    /// The keyboard and the wheel on the card. True: that was all there is to do.
+    fn keyed(&mut self, msg: &MSG) -> bool {
+        let id = unsafe { GetDlgCtrlID(msg.hwnd) };
+        if msg.message == WM_MOUSEWHEEL {
+            // Over a box that is longer than what shows of it.
+            let at = unsafe {
+                let p = POINT { x: msg.lParam.0 as i16 as i32, y: (msg.lParam.0 >> 16) as i16 as i32 };
+                WindowFromPoint(p)
+            };
+            let lines = -((msg.wParam.0 >> 16) as i16 as isize) * 3 / 120;
+            if at == self.board.at(PICKS) {
+                let top = send(at, LB_GETTOPINDEX, 0, 0) + lines.signum();
+                send(at, LB_SETTOPINDEX, top.max(0) as _, 0);
+            } else if at == self.board.at(ANSWER) || at == self.board.at(DETAIL) {
+                send(at, windows::Win32::UI::Controls::EM_LINESCROLL, 0, lines);
+                self.draw()
+            }
+            return true;
+        }
+        if !matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) || !(msg.hwnd == self.h || unsafe { IsChild(self.h, msg.hwnd) }.as_bool()) {
+            return false;
+        }
+        let key = msg.wParam.0;
+        let again = msg.lParam.0 & (1 << 30) != 0;
+        if key == 27 {
+            if !again {
+                self.escape()
+            }
+            return true;
+        }
+        if key == 13 && again {
+            return true;
+        }
+        match (key, id) {
+            (13, ASK) => self.typed(),
+            (13, FILTER | PICKS) => {
+                if let Some(n) = self.chosen() {
+                    self.pick(n)
+                }
+            }
+            // From the field down into the list, and back.
+            (40, FILTER) => focus(self.board.at(PICKS)),
+            (13, ANSWER) => {
+                if let Some(goal) = self.marked().and_then(|m| self.spot(m.0)) {
+                    follow(goal)
+                }
+            }
+            (13, YES | NO) => {
+                // Enter never says Yes to something serious. That takes a click or the space bar.
+                if let Some(yes) = enter_reply(id, self.question.as_ref().is_some_and(|q| q.serious)) {
+                    self.pick(yes as usize)
+                }
+            }
+            (13, _) => {
+                self.action(id);
+            }
+            (32 | 78 | 89, YES | NO) if again => {}
+            _ => return false,
+        }
+        true
+    }
+    /// A message for the settings window.
+    fn leafing(&mut self, msg: &MSG, had: &mut Option<isize>) {
+        let Some(b) = &mut self.book else { return };
+        let top = b.h;
+        let mut done = true;
+        match (msg.message, msg.wParam.0) {
+            (WM_MOUSEWHEEL, w) => b.roll((w >> 16) as i16 as i32),
+            (WM_KEYDOWN, 27) => return self.shut_settings(),
+            (WM_KEYDOWN, 13) => {
+                let (f, main) = (unsafe { GetFocus() }, b.enter());
+                if b.part(f).is_some_and(|x| x.what == kit::What::Slot(Slot::Shortcut)) {
+                    self.new_keys()
+                } else if let Some(c) = main {
+                    self.clicked(c)
+                }
+            }
+            (WM_KEYDOWN, k @ (33 | 34)) => b.roll(if k == 33 { 600 } else { -600 }),
+            _ => done = false,
+        }
+        if !done {
+            unsafe {
+                if !IsDialogMessageW(top, msg).as_bool() {
+                    let _ = TranslateMessage(msg);
+                    DispatchMessageW(msg);
+                }
+            }
+        }
+        // Where the keyboard went is shown, and what was typed as a new shortcut counts once you leave it.
+        let now = unsafe { GetFocus() }.0 as isize;
+        if *had != Some(now) {
+            let left = had.replace(now).and_then(|w| self.book.as_ref()?.part(HWND(w as _)));
+            if let Some(b) = &mut self.book {
+                b.follow()
+            }
+            if left.is_some_and(|x| x.what == kit::What::Slot(Slot::Shortcut)) {
+                self.new_keys()
+            }
+        }
     }
 }
 pub fn demo() -> Res<()> {
@@ -1535,14 +1403,10 @@ pub fn demo() -> Res<()> {
                     });
                     let _ = tx.send(Event::Idle);
                 }
-                Order::Try(brain) => {
-                    let _ = tx.send(Event::Tried {
-                        brain,
-                        text: "Demo only".into(),
-                        ok: true,
-                    });
+                Order::Check { mind, how, .. } => {
+                    let _ = tx.send(Event::Checked { brain: mind.name.clone(), how, ok: Some(true), text: "Only a demo.".into(), models: vec![] });
                 }
-                Order::Stop => {
+                Order::Stop | Order::Halt(_) => {
                     let _ = tx.send(side(State::Stopped, "Stopped."));
                     let _ = tx.send(Event::Over(1));
                     let _ = tx.send(Event::Idle);
@@ -1559,8 +1423,15 @@ pub fn demo() -> Res<()> {
     plans.add("water the plants", plans.rule("09:00", "every day", None, false)?, None, None)?;
     DEMO.store(true, Ordering::Relaxed);
     crate::config::test();
+    // What is changed there is kept at once, and must never be your own.
+    let own = std::env::temp_dir().join(format!("ronin-demo-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&own);
+    std::env::set_var("RONIN_TRIAL", &own);
+    if !std::env::args().any(|a| a == "--new") {
+        Config { welcomed: true, ..Config::load() }.save().map_err(|e| e.to_string())?;
+    }
     let r = run(Link { orders, events, plans: Some(plans) });
     let _ = std::fs::remove_file(file);
-    let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("ronin-demo-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(own);
     r
 }

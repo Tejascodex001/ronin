@@ -1,6 +1,6 @@
 //! The microphone. It is open only while you hold the key or have him listen.
 use crate::{desk::Res, ear::RATE};
-use std::sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc::Sender, Arc};
+use std::sync::{atomic::{AtomicBool, AtomicU32, Ordering::Relaxed}, mpsc::Sender, Arc};
 use std::time::{Duration, Instant};
 use windows::Win32::{Foundation::*, Media::Audio::*, System::Threading::*};
 
@@ -20,6 +20,7 @@ impl Mic {
         let thread = std::thread::Builder::new().spawn(move || match file() {
             Some(sound) => {
                 for b in sound.chunks(RATE / 20) {
+                    loud(b);
                     if o.load(Relaxed) || to.send(b.to_vec()).is_err() {
                         break;
                     }
@@ -34,6 +35,13 @@ impl Mic {
         });
         thread.map(|_| Mic(off)).map_err(|_| "Cannot start listening.".into())
     }
+}
+/// How loud it is right now, from 0 to 1. Only for his face.
+pub static LOUD: AtomicU32 = AtomicU32::new(0);
+fn loud(b: &[i16]) {
+    let sum: f64 = b.iter().map(|s| (*s as f64 / 32768.0).powi(2)).sum();
+    let v = ((sum / b.len().max(1) as f64).sqrt() * 9.0).min(1.0) as f32;
+    LOUD.store((LOUD.load(Relaxed) as f32 * 0.4 + v * 1000.0 * 0.6) as u32, Relaxed)
 }
 /// The tests have no microphone. They put a sound file in its place.
 fn file() -> Option<Vec<i16>> {
@@ -70,6 +78,7 @@ unsafe fn record(to: &Sender<Vec<i16>>, off: &AtomicBool) -> Res<()> {
             if flags & WHDR_DONE == 0 {
                 break;
             }
+            loud(&sound[next][..len.min(BIT)]);
             if len > 0 && to.send(sound[next][..len.min(BIT)].to_vec()).is_err() {
                 return None;
             }

@@ -465,7 +465,8 @@ fn named(asked: &str, label: &str) -> bool {
 }
 /// His pointer goes there first, so you see what he is about to touch. Behind another window it would only point at that one.
 pub(crate) fn lead(h: &mut Hands, id: u64, i: &Item) -> Result<(), String> {
-    if h.config.pointer {
+    if h.config.pointer > 0.0 {
+        crate::glass::pace(h.config.pointer);
         let d = h.desk()?;
         if d.clear_at(id, i.at.0 + i.at.2 / 2, i.at.1 + i.at.3 / 2) {
             d.sign(id, Sign::Go(i.at, i.name.trim().to_string()));

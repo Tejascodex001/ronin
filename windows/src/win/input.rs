@@ -206,6 +206,36 @@ fn point(h: HWND, x: i32, y: i32) -> Res<()> {
     }
     Ok(())
 }
+/// Ronin's own card and icon lie over everything. They step aside while he clicks what is under them.
+struct Aside(Vec<HWND>);
+impl Aside {
+    fn over(l: &[(i32, i32)]) -> Aside {
+        unsafe {
+            if !l.iter().any(|&(x, y)| pid(WindowFromPoint(POINT { x, y })) == std::process::id()) {
+                return Aside(vec![]);
+            }
+            let l: Vec<HWND> = super::MINE.iter().map(|h| hwnd(h.load(std::sync::atomic::Ordering::Relaxed))).filter(|h| IsWindowVisible(*h).as_bool()).collect();
+            for h in &l {
+                let _ = ShowWindow(*h, SW_HIDE);
+            }
+            wait(15);
+            Aside(l)
+        }
+    }
+}
+impl Drop for Aside {
+    fn drop(&mut self) {
+        if !self.0.is_empty() {
+            // What was clicked gets the click first.
+            wait(40);
+        }
+        for h in self.0.iter().rev() {
+            unsafe {
+                let _ = ShowWindow(*h, SW_SHOWNOACTIVATE);
+            }
+        }
+    }
+}
 /// Turns the wheel over a window that need not be in front. The pointer goes back to where you left it.
 pub(super) fn wheel(h: HWND, r: RECT, first: Option<(i32, i32)>, delta: i32, flat: bool, times: u32) -> Res<()> {
     go()?;
@@ -250,6 +280,7 @@ pub(super) fn wheel(h: HWND, r: RECT, first: Option<(i32, i32)>, delta: i32, fla
 pub(super) fn click(id: u64, x: i32, y: i32, how: Press) -> Res<bool> {
     let h = check(id)?;
     let raised = foreground(h).is_err();
+    let _aside = Aside::over(&[(x, y)]);
     bring(h)?;
     let (down, up) = if how == Press::Right {
         (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
@@ -263,6 +294,7 @@ pub(super) fn click(id: u64, x: i32, y: i32, how: Press) -> Res<bool> {
     Ok(raised)
 }
 pub(super) fn drag(h: HWND, (x, y): (i32, i32), (a, b): (i32, i32)) -> Res<()> {
+    let _aside = Aside::over(&[(x, y), (a, b)]);
     bring(h)?;
     point(h, x, y)?;
     send(Some(h), &[mouse(MOUSEEVENTF_LEFTDOWN)])?;

@@ -23,7 +23,7 @@ impl Found {
         Mind { name, url: self.url.clone(), model: model.into(), kind: "openai".into(), ..Default::default() }
     }
 }
-const HERE: &str = "This PC";
+pub const HERE: &str = "This PC";
 
 pub fn look(stop: &Stop) -> Vec<Found> {
     let homes: Vec<(String, String)> = std::iter::once(("127.0.0.1".into(), HERE.into())).chain(status().map_or(vec![], |j| mates(&j))).collect();
