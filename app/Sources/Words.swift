@@ -2,7 +2,7 @@ import AppKit
 
 /// Your own words: names and terms that speech recognition gets wrong, and how it usually mishears them.
 /// They help in three places: the recogniser is told to expect them, wrong spellings are put right before he acts, and the brain knows them.
-/// Kept as plain text, one per line, so it can be edited by hand: `NOCA: noka, nokia`
+/// Kept as plain text, one per line, so it can be edited by hand: `Kubernetes: cooper netties`
 enum Words {
     struct Word: Equatable { var write: String, heard: [String] = [] }
     static var file = Config.dir.appending(path: "words.txt")
@@ -48,7 +48,7 @@ enum Words {
 
     /// What the recogniser is told to expect.
     static var hints: [String] { all.prefix(100).map(\.write) }
-    /// For the brain, which can guess the rest: "nokia bench" next to NOCA is clear enough.
+    /// For the brain, which can guess the rest: "cooper netties cluster" next to Kubernetes is clear enough.
     static var note: String { let l = all.prefix(100); return l.isEmpty ? "" : "Names and terms the user uses. Speech recognition may have spelled them wrongly, so read words that sound like one of them that way: " + l.map(\.write).joined(separator: ", ") + "." }
 
     /// Without the dots, commas and dashes that are left over at the start.

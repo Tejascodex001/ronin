@@ -1,6 +1,6 @@
 # Everyday jobs, checked
 
-18 jobs a person would really give an assistant (tidy a folder, add up bills, fix a small program, find what changed in a contract), each with a check that decides pass or fail from the outcome. Made to compare Ronin with other assistants on the same jobs and the same model.
+18 jobs a person would really give an assistant (tidy a folder, add up bills, fix a small program, find what changed in a contract), each with a check that decides pass or fail from the outcome. Made to see whether a change makes Ronin better or worse.
 
     python3 selftest.py                        # do the checks work? needs no assistant
     python3 run_ronin.py --app <Ronin binary>  # all jobs, one after the other

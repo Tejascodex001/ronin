@@ -88,9 +88,9 @@ struct SettingsView: View {
         OwnerView(r: r)
     }
     @ViewBuilder private var words: some View {
-        Section { TextField("Word", text: $write, prompt: Text("NOCA")); TextField("Sounds like", text: $heard, prompt: Text("noka, nokia (you can leave this empty)")).onSubmit(teach)
+        Section { TextField("Word", text: $write, prompt: Text("Kubernetes")); TextField("Sounds like", text: $heard, prompt: Text("cooper netties (you can leave this empty)")).onSubmit(teach)
             HStack { if !wrong.isEmpty { Text(wrong).font(.callout).foregroundStyle(.red) }; Spacer(); Button("Add", action: teach).disabled(write.trimmed.isEmpty) }
-        } header: { Text("Teach him a word") } footer: { foot("For names and terms he keeps mishearing. You can also just tell him: \"when I say noka, write NOCA\".") }
+        } header: { Text("Teach him a word") } footer: { foot("For names and terms he keeps mishearing. You can also just tell him: \"when I say cooper netties, write Kubernetes\".") }
         Section { if known.isEmpty { Text("No words yet.").foregroundStyle(.secondary) }
             ForEach(known, id: \.write) { w in HStack(alignment: .firstTextBaseline) { VStack(alignment: .leading, spacing: 2) { Text(w.write); if !w.heard.isEmpty { Text("Sounds like " + w.heard.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary) } }
                 Spacer(); Button { wrong = Words.remove(w.write) ?? ""; known = Words.all } label: { Image(systemName: "trash") }.buttonStyle(.borderless).accessibilityLabel("Remove \(w.write)") } }
