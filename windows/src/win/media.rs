@@ -63,7 +63,9 @@ unsafe fn bytes(s: &IMFSample) -> WinResult<Vec<u8>> {
     Ok(v)
 }
 /// Decoders fill the last lines up to a multiple of 16. This much of it is the picture.
-unsafe fn seen(m: &IMFMediaType, all: Size) -> Size {
+unsafe fn seen(m: &IMFMediaType, film: &IMFMediaType, all: Size) -> Size {
+    let own = film.GetUINT64(&MF_MT_FRAME_SIZE).map_or(all,pair);
+    let all = (all.0.min(own.0),all.1.min(own.1));
     let mut b = [0; size_of::<MFVideoArea>()];
     if m.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE,&mut b,None).is_err() { return all }
     let a = std::ptr::read_unaligned(b.as_ptr() as *const MFVideoArea).Area;
@@ -156,7 +158,7 @@ impl Video {
             const PART: &str = "Windows gave an incomplete picture.";
             let mut frame = if plain {
                 let film = r.GetNativeMediaType(VIDEO,0).map_err(err)?;
-                paint::unpacked(&b,pitch.unsigned_abs() as usize,h as usize,seen(&m,(w,h)),paper(&m,&film,h)).ok_or(PART)?
+                paint::unpacked(&b,pitch.unsigned_abs() as usize,h as usize,seen(&m,&film,(w,h)),paper(&m,&film,h)).ok_or(PART)?
             } else {
                 let stride = pitch.unsigned_abs() as usize;
                 let row = w as usize*4;
