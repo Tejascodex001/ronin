@@ -1,0 +1,161 @@
+# The Mac app and the Windows version, feature by feature
+
+Read from the code of both apps on 28 December 2026.
+**Has**: works on Windows too. **Partly**: something of it is there. **Missing**: not built yet.
+**Other way**: Windows has no such thing, so it needs another road.
+
+## Talking to him
+
+| On the Mac | Windows | What is missing, and how it could be done |
+| --- | --- | --- |
+| Type a request | Has | |
+| Hold a key and talk, heard on the device | Missing | A speech model on the PC. Win+H types into his box today, but sends sound to Microsoft |
+| Hands-free: the microphone stays on, a pause ends a sentence | Missing | Needs the hearing first |
+| Talk over him, and he falls silent | Missing | Needs the hearing first |
+| Knows the names in the window, your apps and your words when he hears | Missing | Needs the hearing first; the word list can move over |
+| Learned words ("you keep writing it wrong") | Missing | Simple |
+| Only my voice | Missing | Needs the hearing first and a small voice model |
+| Speaks his answers | Partly | The voice of Windows only |
+| His own voice, metallic edge, a voice server | Missing | The voice model can run on Windows too |
+| Live talk with Gemini, which sees the screen | Missing | Large |
+| Correct him while he works | Has | Typed only |
+| Side jobs that run beside the main one | Missing | One job at a time today |
+| Stop, and Esc twice | Has | |
+| Answers a question by voice, or picks from a list | Partly | Yes and No buttons; no list to choose from |
+
+## Things done at once, without a brain
+
+| On the Mac | Windows | What is missing, and how it could be done |
+| --- | --- | --- |
+| Open an app, a site or a folder by name | Has | |
+| "Open WhatsApp and Notes", two quick things in one sentence | Partly | Goes to the brain, so it is slower |
+| Asks which app when several fit | Partly | The brain asks; there is no list to click |
+| Volume, mute, louder, play, pause, next | Has | |
+| Timer, time, date, battery, sums, notes | Has | |
+| Screen brightness | Missing | Simple on laptops; other screens only when they allow it |
+| Scroll, "a bit more", to the top, zoom | Missing | The scrolling is there; the sentences are not |
+| New tab, previous tab, go back | Missing | Simple, by shortcut |
+| Show numbers, then say or type one | Missing | The list of buttons is there; the numbers on the screen are not |
+| Open a page of the system settings by name | Missing | Simple: Windows has an address for each page |
+| Skip to a time in a video | Missing | Needs the browser link, see below |
+| Everyday words through the small Ronin Quick model | Missing | The helper that runs models is there already |
+
+## Using apps
+
+| On the Mac | Windows | What is missing, and how it could be done |
+| --- | --- | --- |
+| Read a window as a numbered list, also behind others | Has | |
+| Take a picture of a window | Has | |
+| Click, double-click, right-click, type, keys, scroll, drag, several steps in one go | Has | |
+| Work behind your window while you use another | Partly | Buttons and fields that offer it. Keys and clicks by place bring the window forward |
+| Use a minimised window without showing it | Partly | It is brought up first |
+| Hand over for a password, a code or a payment | Has | |
+| Scroll straight to a heading by name | Missing | Simple |
+| Circle things on the screen and explain | Missing | A clear window on top |
+| His own pointer that shows where he goes | Missing | The same clear window |
+| Sharp eyes: finds things without a name by their looks | Missing | The same model runs on Windows; slow without a graphics card |
+| Learns the way that worked, and starts with it next time | Missing | Medium |
+| Know-how you teach him ("learn this") | Missing | Medium |
+| Record the screen | Missing | Medium |
+
+## Browser and web
+
+| On the Mac | Windows | What is missing, and how it could be done |
+| --- | --- | --- |
+| Search the web, read a page | Has | |
+| Read a PDF from the web | Missing | Comes with reading PDFs |
+| Open a page or a search for you | Has | |
+| Open it in a browser you name, or behind your window | Missing | Simple for the first |
+| Read the whole page in your browser, signed in | Partly | Through the window, not the page itself |
+| List tabs, go to one, close one | Partly | By clicking. No tool of its own |
+| YouTube: go to a time, speed, subtitles | Missing | Other way: Windows browsers can't be asked by script, so by keys or an add-on |
+| Deep research, several searches at once, a report with links | Missing | Medium; searching and reading are there |
+
+## Files and documents
+
+| On the Mac | Windows | What is missing, and how it could be done |
+| --- | --- | --- |
+| List, read, write, change, move files; Recycle Bin | Has | |
+| Find files by name | Has | |
+| Find files by words inside | Partly | Text files only; Windows' own search index could do the rest |
+| Find the same file twice in a folder | Missing | Simple |
+| Read PDF, Word, Excel, PowerPoint, and pictures | Missing | Text files only today |
+| Make and change Excel files | Missing | Medium |
+| Make letters and invoices as Word or PDF, change words in a Word file | Missing | Medium |
+| Make presentations, with free pictures | Missing | Large. Keynote files can't exist on Windows |
+| Watch, cut and caption videos | Missing | Large. Other way: the Mac's video tools don't exist on Windows |
+
+## Your day
+
+| On the Mac | Windows | What is missing, and how it could be done |
+| --- | --- | --- |
+| Read the calendar, add, move and cancel events, find free time | Missing | Other way: Outlook, or a Google or Microsoft sign-in |
+| Reminders: read, add, tick off | Missing | Other way: Microsoft To Do, or a list of his own |
+| Look up a person in the contacts | Missing | Same as the calendar |
+| Fill in an email draft | Has | |
+| Take a note, remember a fact | Has | |
+| See and forget single remembered facts in Settings | Missing | Simple; today it is a text file |
+| To-dos in Obsidian notes | Missing | Simple, it only reads and writes text files |
+| Jobs at a set time, repeated jobs, watching a page | Missing | Medium |
+
+## Code and other agents
+
+| On the Mac | Windows | What is missing, and how it could be done |
+| --- | --- | --- |
+| Run commands, and ask before risky ones | Has | |
+| Commands locked in a sandbox, with a gate to the internet | Other way | Windows has nothing as simple. He asks more often instead |
+| Type a command into a terminal you have open | Partly | By typing into the window; none of the Mac's extra checks |
+| Keep a local server running to try something | Missing | Medium |
+| Try out a web page, or test a whole site, in a hidden browser | Missing | Medium; Edge can do it |
+| Try out a phone app | Missing | Android only. iPhone simulators need a Mac |
+| Hand coding jobs to T3 Code, see and answer coding agents | Missing | Medium |
+| Lend his eyes and hands to other agents | Missing | Medium |
+| What you worked on in the last days | Missing | Medium |
+| Build in Blender | Missing | Medium; Blender's own side is the same on Windows |
+| Connected services: Notion, Gmail, Slack and more | Missing | Large, and it opens many doors at once, a Google calendar too |
+
+## Brains
+
+| On the Mac | Windows | What is missing, and how it could be done |
+| --- | --- | --- |
+| Keys from the AI companies, Ollama, any OpenAI-style server | Has | |
+| The next brain takes over when one can't be reached | Has | |
+| Claude login, ChatGPT login | Missing | Medium; both programs exist for Windows |
+| Several accounts, and going on with the next at a limit | Missing | Comes after the logins |
+| Look for models near me, also over Tailscale | Missing | Simple |
+| Try a brain before using it | Has | |
+| Switch brains by saying so, or for one job only | Missing | Medium |
+| Hand hard jobs to a stronger brain | Missing | Medium |
+| A private brain on this device only | Has | A different, small text model that uses his tools |
+| Asking first, set for each brain | Partly | One switch for all of them |
+
+## Safety
+
+| On the Mac | Windows | What is missing, and how it could be done |
+| --- | --- | --- |
+| Asks before serious things; some commands never run | Has | |
+| Text from pages and files is never taken as your wish | Has | |
+| Files with keys and passwords stay shut | Has | |
+| One last check before he says "done" | Has | |
+| Never asks, or Overdrive | Missing | Simple to build, but risky without a sandbox |
+| Keys kept in the system's own safe | Has | |
+
+## Phone
+
+| On the Mac | Windows | What is missing, and how it could be done |
+| --- | --- | --- |
+| Commands from your phone over Tailscale, with a code to connect | Missing | Large. The page and the Android app exist and could stay nearly as they are |
+| Yes, No and Stop in the phone's notifications | Missing | Comes with it |
+
+## Looks and settings
+
+| On the Mac | Windows | What is missing, and how it could be done |
+| --- | --- | --- |
+| Panel with answers and steps, dark and light | Has | |
+| His face with the straw hat, moods, to drag anywhere | Missing | Medium; today a small icon beside the clock |
+| Results you can click: links, files, apps | Missing | Simple |
+| Switch the small steps off | Missing | Simple |
+| Change the shortcut, start when you sign in | Has | |
+| "What he did", a log to look into | Missing | Simple |
+| A first page that helps to set him up | Missing | Medium |
+| Quick switches in the icon's menu | Partly | Open, Settings and Quit only |

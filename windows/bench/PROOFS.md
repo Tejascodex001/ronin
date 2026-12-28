@@ -112,3 +112,16 @@ This is a sample too: it shows that the tests look closely, not that no fault is
 - No crash is left. Earlier runs found a crash and five slow or wrong spots, all fixed.
 - 38 paddings of 20,000 characters in front of a forbidden command: none hides it.
 - The padding test found a real gap: `^` or `\` at the end of a line was taken as "goes on in the next line", which PowerShell does not do. So the second line of `dir C:\` + `shutdown /s` got past the check. A quote inside a comment could do the same. Every command is now also read line by line, and a commit message is skipped only where it surely is one.
+
+## The Long Run on Windows
+
+The state of 759d3b4, on GitHub's Windows machines. These are measurements, not proofs.
+
+- 146 tests passed, none failed.
+- 8 real jobs passed, such as writing and saving in Notepad, using the calculator and filling in a sign-up page.
+- 21 more checks passed, one was skipped (volume: the machine has no sound device). The repeated ones ran 30 times each without a failure. So the true failure rate of each is below about 10 %, at 95 % confidence.
+- 5,000 requests in a row took 442 s. Memory went from 13.7 to 16.2 MB, handles did not grow, and the middle answer time went from 3.9 to 4.5 ms.
+- Start takes 23 ms. When idle he uses 2 MB and no processor time.
+- With the small local brain in the low-memory test: ready in 1.5 to 1.9 s, 13 to 17 tokens a second, 11 of 12 requests understood. The first answer ever takes 26 to 29 s, after that the prepared state is loaded in 1.2 to 1.4 s.
+
+Not tested: real weak PCs, Remote Desktop, two screens with different scaling, windows run as administrator, sound, Narrator and high contrast.
