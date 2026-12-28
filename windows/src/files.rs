@@ -194,7 +194,7 @@ pub fn write(p: &Path, text: &str, add: bool, kept: &mut HashSet<String>, shell:
         return format!("{} is a folder.", short(p));
     }
     if let Some(e) = fake(p) {
-        return format!("Nothing was saved: text alone is no real .{e} file. Save it as .txt, .md, .csv or .html, or make the file with a program through run_command.");
+        return format!("Nothing was saved: text alone is no real .{e} file. Save it as .txt, .md, .csv or .html, or make the file with {}.", match e { "xlsx" => "write_sheet", "docx" => "write_document", "pptx" => "write_slides", _ => "a program through run_command" });
     }
     let was = p.exists();
     let (old, kind) = match was.then(|| load(p)) {

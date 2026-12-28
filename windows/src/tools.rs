@@ -106,6 +106,9 @@ pub const ALL: &[Tool] = tools! {
     big "find_duplicates" "Find files that are in a folder more than once, compared by what is in them." ["path" "string" "The folder" true]
     big "notes_todo" "List the open to-dos in the user's Markdown or Obsidian notes, with numbers for notes_done, and the notes' own rules. One call is enough for what they have to do." ["folder" "string" "Full path of the notes. Leave out for the open Obsidian vault" false, "words" "string" "Only to-dos with all these words, such as a person or a project" false]
     big "notes_done" "Tick off to-dos and add lines in those notes, all in one call. It asks the user itself." ["done" "steps" "Each one {number, text, note}: its number from notes_todo, its first words copied from there, and how it was solved if somebody said so" false, "add" "steps" "Each one {file, under, text}: the note as notes_todo writes it, the heading or line it goes under or nothing for the end, and the line as it should stand there" false, "folder" "string" "Full path of the notes, if notes_todo was given one" false]
+    big "write_sheet" "Make an Excel file, or change one. Looks, formulas and other sheets stay as they are. Always use this for them, not clicks and no program. Totals as formulas, such as =SUM(B2:B6)." ["path" "string" "Ends in .xlsx" true, "rows" "string" "A table: one row per line, commas between the cells, the headings first" false, "at" "string" "Its first cell, normally A1. For a file that is there: end to add below the others, or a cell" false, "cells" "steps" "Single cells: {cell:C5, value:a number, a text or =formula}" false, "sheet" "string" "Name of the sheet, the first one if left out" false, "new_sheet" "boolean" "Add it as a new sheet to a file that is there" false, "chart" "object" "Only in a new file: {type:bar, line or pie, title, labels:A2:A6, values:B2:B6}" false]
+    big "write_document" "Make a Word file: a letter, an invoice, a report. Or replace words in one that is there; its looks stay. Always use this for them, not clicks and no program. Work out sums first. What the user must still fill in stands in [square brackets]." ["path" "string" "Ends in .docx" true, "text" "string" "The whole document. # Title, ## Heading, - point, 1. numbered, **bold**, --- a line across, >> at the right, such as a date, | Item | Amount | a table row, the first is the head, === a new page. An empty line makes a gap" false, "changes" "steps" "Each one {old, new}: words as they stand inside one line, and what stands there instead" false]
+    big "write_slides" "Make a PowerPoint file, the whole deck in one call. Gather the facts first, then little per slide: a title that says the point and at most five short lines." ["path" "string" "Ends in .pptx" true, "slides" "steps" "In their order, the first is the title slide. Each one {title, text:one point per line, notes} and what it needs of {picture:a file, or two to four words for a free one from the web, chart:name: number per line, table:rows with | between the cells, number:one big number, label, quote, author, left_title, left, right_title, right}" true, "look" "string" "dark or light" false, "colour" "string" "Such as #4FB3BF" false]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -205,7 +208,7 @@ impl Hands {
     pub fn seed(&self, job: &str, yours: bool) -> Seed {
         Seed { job: job.into(), yours, talk: self.talk.clone(), known: self.known.clone(), past: self.past.clone() }
     }
-    fn web(&mut self) -> &Web {
+    pub fn web(&mut self) -> &Web {
         let stop = &self.stop;
         self.web.get_or_insert_with(|| Web::new(stop))
     }
@@ -465,6 +468,15 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             front.step(&format!("Changing {}", short(&at("path"))));
             changed(h, &at("path"));
             files::edit(&at("path"), &a.body("old"), &a.body("new"), a.yes("all"), &mut h.kept, &*shell)
+        }
+        "write_sheet" | "write_document" | "write_slides" => {
+            front.step(&format!("Writing {}", short(&at("path"))));
+            changed(h, &at("path"));
+            match name {
+                "write_sheet" => crate::office::sheet(h, a),
+                "write_document" => crate::office::document(h, a),
+                _ => crate::office::slides(h, a),
+            }
         }
         "move_file" => {
             front.step(&format!("Moving {}", short(&at("from"))));

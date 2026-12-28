@@ -719,6 +719,11 @@ mod tests {
         l.orders.send(Order::Ask("stop the sleepy plan".into())).unwrap();
         until(&l, &mut seen, |e| matches!(e, Event::Side { state: State::Stopped, .. }));
         assert!(!seen.iter().any(|e| matches!(e, Event::Begun(_))));
+        // Its line in the talk goes a moment before the list knows.
+        let end = Instant::now() + Duration::from_secs(5);
+        while k.list()[0].state == "Running now" && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(k.list()[0].state.starts_with("Next: "), "{}", k.list()[0].state);
     }
     #[test]

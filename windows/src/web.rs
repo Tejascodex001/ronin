@@ -45,6 +45,28 @@ impl Resolver for Outer {
         Ok(l)
     }
 }
+fn last_mark(b: &[u8], mark: &[u8]) -> bool {
+    b[b.len().saturating_sub(64)..].windows(mark.len()).any(|w| w == mark)
+}
+/// Pictures that fit a slide, best first, each with its maker and licence.
+fn commons(t: &str) -> Vec<(Url, String)> {
+    let j: serde_json::Value = serde_json::from_str(t).unwrap_or_default();
+    let mut l: Vec<_> = j["query"]["pages"].as_object().into_iter().flat_map(|m| m.values()).collect();
+    l.sort_by_key(|p| p["index"].as_i64().unwrap_or(99));
+    l.into_iter()
+        .filter_map(|p| {
+            let i = &p["imageinfo"][0];
+            let (w, h) = (i["width"].as_f64()?, i["height"].as_f64()?);
+            if w < 900.0 || h < 600.0 || w / h >= 2.4 || !["image/jpeg", "image/png"].contains(&i["mime"].as_str()?) {
+                return None;
+            }
+            let u = Url::parse(i["thumburl"].as_str()?).ok().filter(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| h == "wikimedia.org" || h.ends_with(".wikimedia.org")))?;
+            let word = |k: &str| crate::text::first(&plain(i["extmetadata"][k]["value"].as_str().unwrap_or("")), 60).trim().to_string();
+            let by = Some(word("Artist")).filter(|a| !a.is_empty()).unwrap_or("Wikimedia Commons".into());
+            Some((u, [by, word("LicenseShortName")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")))
+        })
+        .collect()
+}
 pub struct Web {
     agent: ureq::Agent,
 }
@@ -62,11 +84,18 @@ impl Web {
         Web { agent: agent_with(stop, 5, Outer::default()) }
     }
     fn get(&self, u: &Url, limit: u64, seconds: u64) -> Result<Got, String> {
+        let (b, kind) = self.raw(u, limit, seconds)?;
+        if b.starts_with(b"%PDF-") {
+            return Err("This link is a PDF. Open it for the user with open_url.".into());
+        }
+        Ok(Got { text: String::from_utf8_lossy(&b).into_owned(), kind })
+    }
+    fn raw(&self, u: &Url, limit: u64, seconds: u64) -> Result<(Vec<u8>, String), String> {
         if !["http", "https"].contains(&u.scheme()) || !u.username().is_empty() || u.password().is_some() {
             return Err(LINK.into());
         }
         // The tests never go out to the net.
-        if crate::config::trial().is_some() {
+        if cfg!(test) || crate::config::trial().is_some() {
             return Err(INSIDE.into());
         }
         let r = self
@@ -91,10 +120,17 @@ impl Web {
         let mut b = vec![];
         // What came before the end of the time still counts.
         let _ = r.into_body().into_reader().take(limit).read_to_end(&mut b);
-        if b.starts_with(b"%PDF-") {
-            return Err("This link is a PDF. Open it for the user with open_url.".into());
-        }
-        Ok(Got { text: String::from_utf8_lossy(&b).into_owned(), kind })
+        Ok((b, kind))
+    }
+    /// A free picture from Wikimedia Commons, and who made it. Only the search words go out.
+    pub fn picture(&self, q: &str) -> Option<(Vec<u8>, String)> {
+        const API: &str = "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url%7Csize%7Cmime%7Cextmetadata&iiurlwidth=1280&iiextmetadatafilter=Artist%7CLicenseShortName";
+        let u = Url::parse_with_params(API, [("gsrsearch", format!("{q} filetype:bitmap"))]).ok()?;
+        commons(&self.get(&u, 2_000_000, 12).ok()?.text).into_iter().take(3).find_map(|(u, by)| {
+            let (b, _) = self.raw(&u, 12_000_000, 15).ok()?;
+            // Only a whole one: a JPEG or PNG says where it ends.
+            (b.starts_with(b"\xff\xd8") && last_mark(&b, b"\xff\xd9") || b.starts_with(b"\x89PNG") && last_mark(&b, b"IEND")).then_some((b, by))
+        })
     }
     fn duck(&self, q: &str) -> Vec<Hit> {
         let u = Url::parse_with_params("https://html.duckduckgo.com/html/", [("q", q)]).unwrap();
@@ -348,6 +384,21 @@ pub fn found(t: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_picture_for_a_slide_is_big_free_and_from_the_right_place() {
+        let one = |n: i64, w: i64, h: i64, kind: &str, link: &str| {
+            serde_json::json!({"index": n, "imageinfo": [{"width": w, "height": h, "mime": kind, "thumburl": link, "extmetadata": {"Artist": {"value": "<a href=\"//x\">Jo &amp; Co</a>"}, "LicenseShortName": {"value": "CC BY 4.0"}}}]})
+        };
+        let good = "https://upload.wikimedia.org/a.jpg";
+        let t = serde_json::json!({"query": {"pages": {
+            "1": one(3, 2000, 1500, "image/jpeg", good), "2": one(1, 2000, 1500, "image/png", "https://upload.wikimedia.org/b.png"),
+            "3": one(2, 400, 300, "image/jpeg", good), "4": one(4, 9000, 800, "image/jpeg", good), "5": one(5, 2000, 1500, "image/svg+xml", good),
+            "6": one(6, 2000, 1500, "image/jpeg", "https://evilwikimedia.org/a.jpg"), "7": one(7, 2000, 1500, "image/jpeg", "http://upload.wikimedia.org/a.jpg"), "8": {"index": 8}
+        }}});
+        let l: Vec<_> = commons(&t.to_string()).into_iter().map(|(u, by)| (u.to_string(), by)).collect();
+        assert_eq!(l, [("https://upload.wikimedia.org/b.png".to_string(), "Jo & Co, CC BY 4.0".to_string()), (good.to_string(), "Jo & Co, CC BY 4.0".to_string())]);
+        assert!(commons("no json").is_empty());
+    }
     #[test]
     fn inside() {
         for a in ["127.0.0.1", "10.1.2.3", "192.168.1.1", "169.254.169.254", "100.100.1.1", "0.0.0.0", "::1", "::ffff:10.0.0.1", "fe80::1", "fd00::1", "64:ff9b::7f00:1", "2002:7f00:1::"] {

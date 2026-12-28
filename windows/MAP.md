@@ -80,9 +80,9 @@ Read from the code of both apps on 28 December 2026.
 | Find files by words inside | Partly | Text files only; Windows' own search index could do the rest |
 | Find the same file twice in a folder | Has | Compared byte by byte |
 | Read PDF, Word, Excel, PowerPoint, and pictures | Missing | Text files only today |
-| Make and change Excel files | Missing | Medium |
-| Make letters and invoices as Word or PDF, change words in a Word file | Missing | Medium |
-| Make presentations, with free pictures | Missing | Large. Keynote files can't exist on Windows |
+| Make and change Excel files | Has | Tables, formulas, a chart, new sheets. Formulas are worked out when Excel opens the file. Not yet tried in Microsoft Office itself |
+| Make letters and invoices as Word or PDF, change words in a Word file | Partly | Word files work. PDF is missing |
+| Make presentations, with free pictures | Has | PowerPoint files. Keynote files can't exist on Windows |
 | Watch, cut and caption videos | Missing | Large. Other way: the Mac's video tools don't exist on Windows |
 
 ## Your day

@@ -285,7 +285,7 @@ fn outside_text() {
         "\u{e000}0\u{e001}",
     ];
     let tools = [
-        "read_file", "write_file", "edit_file", "trash_file", "move_file",
+        "read_file", "write_file", "write_sheet", "write_document", "write_slides", "edit_file", "trash_file", "move_file",
         "run_command", "open_url", "open_file", "read_page", "web_search",
         "look_at_screen", "add_event", "change_event", "add_reminder",
         "take_note", "notes_done", "draft_email", "set_brightness",

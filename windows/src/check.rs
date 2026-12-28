@@ -24,7 +24,7 @@ impl Did {
     }
 }
 /// Tools that change something, or work something out.
-const ACTS: [&str; 15] = ["notes_done", "run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
+const ACTS: [&str; 18] = ["write_sheet", "write_document", "write_slides", "notes_done", "run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
 /// Tools that only look. Anything else may have made the change he speaks of.
 const LOOKS: [&str; 13] = ["find_duplicates", "notes_todo", "read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
 
@@ -108,7 +108,7 @@ pub fn undone(did: &[Did]) -> Option<String> {
         }
     }
     let d = did.iter().rev().find(|d| acted(d))?;
-    let file = d.is(&["write_file", "edit_file", "move_file", "trash_file", "make_folder", "take_note", "notes_done"]);
+    let file = d.is(&["write_sheet", "write_document", "write_slides", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "take_note", "notes_done"]);
     let there = has(&d.result, r"\b(?:already|the same)\b") && !has(&d.result, r"^There is no |can't be read: ");
     (d.refused() || file && !made(d) && !there || !open(std::slice::from_ref(d)).is_empty()).then(|| first(d.result.lines().next().unwrap_or(""), 160).to_string())
 }
@@ -130,7 +130,7 @@ pub fn made(d: &Did) -> bool {
         return false;
     }
     // The file tools say so when it worked. Any other answer of theirs is a refusal or a failure.
-    if d.is(&["write_file", "edit_file", "move_file", "trash_file", "make_folder", "take_note", "notes_done"]) {
+    if d.is(&["write_sheet", "write_document", "write_slides", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "take_note", "notes_done"]) {
         return ["Saved ", "Added to ", "Changed ", "Moved to ", "It's in the Recycle Bin", "Made "].iter().any(|p| d.result.starts_with(p));
     }
     if d.name != "run_command" {
