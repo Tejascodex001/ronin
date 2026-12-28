@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 pub(super) const SAFE: &str =
     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n";
-const PAGE: &str = include_str!("../../../app/remote/phone.html");
+const PAGE: &str = include_str!("phone.html");
 const MANIFEST: &str = r##"{"name":"Ronin","short_name":"Ronin","display":"standalone","start_url":"/","background_color":"#140C0F","theme_color":"#140C0F","icons":[{"src":"/icon.png","sizes":"512x512","type":"image/png"}]}"##;
 const BAD: (u16, &str) = (400, "I didn't understand that.");
 const MISSING: (u16, &str) = (404, "Nothing here.");

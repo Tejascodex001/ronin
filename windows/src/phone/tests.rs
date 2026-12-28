@@ -367,3 +367,10 @@ fn fuzz_requests() {
     }
     assert!(t.get("/app.json").starts_with(b"HTTP/1.1 200"));
 }
+/// The page is the one of the Mac. Where only the Windows part is fetched there is nothing to compare with.
+#[test]
+fn both_apps_show_the_same_page() {
+    if let Ok(mac) = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../app/remote/phone.html")) {
+        assert_eq!(include_str!("phone.html").replace('\r', ""), mac.replace('\r', ""));
+    }
+}

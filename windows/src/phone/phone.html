@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Ronin</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#FAF6F4" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#140C0F" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Ronin"><link rel="apple-touch-icon" href="/icon.png"><link rel="icon" href="/icon.png"><link rel="manifest" href="/app.json">
+<style nonce="NONCE">
+:root{--back:#FAF6F4;--text:#241318;--soft:#75656A;--line:#E5DBD7;--card:#fff;--mine:#241318;--mineText:#FAF6F4;--red:#C8301F;--redText:#fff;--ok:#1F7A43;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--back:#140C0F;--text:#EFE8E0;--soft:#A5969A;--line:#35262B;--card:#20151A;--mine:#3A272E;--mineText:#F5EEE6;--red:#FF6A58;--redText:#1A0B0A;--ok:#6CCB8E}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--back);color:var(--text);font:16px/1.5 system-ui,sans-serif;height:100dvh;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;min-height:48px;border-radius:14px;padding:0 18px}button:disabled{opacity:.45}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+header{display:flex;align-items:center;gap:12px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;border-bottom:1px solid var(--line)}
+header svg{width:36px;height:36px;flex:none}.hat{fill:var(--text)}.eye{fill:var(--red)}header b{display:block;line-height:1.25}#state{font-size:14px;color:var(--soft);line-height:1.3}
+#say,main,#ask,#pick,#setup{width:100%;max-width:720px;margin-inline:auto}
+main{flex:1;overflow-y:auto;padding:16px;overscroll-behavior:contain}
+.you{margin:20px 0 10px auto;background:var(--mine);color:var(--mineText);padding:10px 14px;border-radius:18px 18px 4px 18px;width:fit-content;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere}
+.reply{overflow-wrap:anywhere}.reply p{margin:0 0 10px;white-space:pre-wrap}.reply pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;overflow-x:auto;font-size:14px;margin:0 0 10px}.reply code{font-family:ui-monospace,monospace;font-size:.92em}.reply a{color:inherit}
+.steps{color:var(--soft);font-size:14px;margin:0 0 10px;padding:0;list-style:none}.steps li:before{content:"·";padding-right:7px}.hits{margin:0 0 10px;padding-left:20px}
+.empty{color:var(--soft);margin:18vh auto 0;max-width:22em;text-align:center}.empty b{display:block;color:var(--text);font-size:20px;margin-bottom:6px}
+#ask,#pick{background:var(--card);border-top:1px solid var(--line);padding:14px 16px;max-height:55dvh;overflow-y:auto}#ask h2,#pick h2{font-size:17px;line-height:1.35;margin:0 0 6px}
+#ask pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.45 ui-monospace,monospace;color:var(--soft);margin:0 0 12px;max-height:26dvh;overflow-y:auto}.two{display:flex;gap:10px}.two button{flex:1}
+.main{background:var(--red);color:var(--redText);font-weight:600}.plain{border:1px solid var(--line)}
+#list button{display:block;width:100%;text-align:left;border-bottom:1px solid var(--line);border-radius:0;padding:9px 4px}#none{margin-top:12px}#setup .plain{color:inherit}#list small{display:block;color:var(--soft)}
+#note{margin:0;padding:8px 16px;font-size:14px;text-align:center;background:var(--card);border-top:1px solid var(--line)}
+#say{display:flex;gap:8px;align-items:flex-end;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+textarea,input{font:inherit;font-size:16px;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:11px 14px;width:100%;min-width:0}textarea{resize:none;max-height:32dvh;min-height:48px}textarea:focus-visible,input:focus-visible{outline:0;border-color:var(--red);box-shadow:0 0 0 1px var(--red)}::placeholder{color:var(--soft);opacity:1}
+.round{width:48px;padding:0;flex:none;border-radius:50%;display:grid;place-items:center}.round svg{width:22px;height:22px;fill:currentColor}
+#setup{flex:1;overflow-y:auto;padding:28px 20px}#setup h1{font-size:24px;line-height:1.25;margin:0 0 10px}#setup p{color:var(--soft);margin:0 0 18px}#setup label{display:block;margin-bottom:16px;font-weight:600}#setup label input{margin-top:6px;font-weight:400}#setup button,#setup .go{display:grid;place-items:center;width:100%;margin-bottom:12px;min-height:50px;border-radius:14px;text-decoration:none}#wrong{color:var(--red)!important}
+@media(prefers-reduced-motion:no-preference){.busy .eye{animation:look 1.6s ease-in-out infinite}@keyframes look{50%{opacity:.35}}}
+</style></head>
+<body>
+<header><svg viewBox="0 0 100 100" aria-hidden="true"><path class="hat" d="M8,55 C28,47 41,31 50,21 C59,31 72,47 92,55 C76,63 24,63 8,55 Z"/><path class="eye" d="M26,69 L45,74 C42,83 29,83 26,69 Z M74,69 L55,74 C58,83 71,83 74,69 Z"/></svg><div><b id="mac">Ronin</b><div id="state" role="status">Connecting…</div></div></header>
+<section id="setup" hidden><h1>Connect this phone</h1><p id="how">On the Mac, open Ronin's Settings, Phone, and press “Connect a phone”. Then type the code you see there.</p>
+<a class="go main" id="inapp" hidden>Open in the Ronin app</a><a class="go plain" id="getapp" href="/ronin.apk" hidden>Get the Android app first</a>
+<form id="pair"><label>Code<input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" required></label><label>Name of this phone<input id="name" autocomplete="off" maxlength="40" required></label><p id="wrong" role="alert" hidden></p><button class="main" id="go">Connect</button></form></section>
+<main id="talk" hidden aria-live="polite"></main>
+<section id="ask" hidden aria-label="Ronin asks"><h2 id="askTitle"></h2><pre id="askDetail"></pre><div class="two"><button class="plain" id="no">No</button><button class="main" id="yes">Yes</button></div></section>
+<section id="pick" hidden aria-label="Choose one"><h2 id="pickTitle"></h2><div id="list"></div><button class="plain" id="none">Cancel</button></section>
+<p id="note" role="alert" hidden></p>
+<form id="say" hidden><button type="button" class="round plain" id="mic" aria-label="Speak" hidden><svg viewBox="0 0 24 24"><path d="M12 15a4 4 0 0 0 4-4V6a4 4 0 0 0-8 0v5a4 4 0 0 0 4 4Zm7-4h-2a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.100A7 7 0 0 0 19 11Z"/></svg></button>
+<textarea id="text" rows="1" placeholder="Tell Ronin what to do" aria-label="Tell Ronin what to do" enterkeyhint="send" maxlength="8000"></textarea>
+<button type="button" class="round plain" id="stop" aria-label="Stop" hidden><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button><button class="round main" id="send" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M11 20V8.800l-4.600 4.600L5 12l7-7 7 7-1.400 1.400L13 8.800V20Z"/></svg></button></form>
+<script nonce="NONCE">
+'use strict'
+const $ = id => document.getElementById(id), app = window.RoninApp, hasApp = HAS_APP
+const random = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), x => x.toString(16).padStart(2, '0')).join('')
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e }
+const show = (id, on) => { $(id).hidden = !on }
+// In the app the key stays with the app; in a browser it is kept for this address only.
+let key = app ? app.key() : localStorage.getItem('ronin'), now = {}, turns = new Map(), line, wait = 1000, timer, beat = 0, up = false, asked = ''
+
+// ---- connecting
+function setup(why) {
+  up = false; line?.abort(); clearTimeout(timer)
+  for (const i of ['talk', 'say', 'ask', 'pick', 'note']) show(i, false)
+  if (app) return app.lost()
+  show('setup', true); $('state').textContent = 'Not connected yet'
+  const c = location.hash.slice(1).replace(/[^A-Za-z0-9-]/g, ''); if (c) history.replaceState(null, '', '/')
+  const droid = /Android/.test(navigator.userAgent), kind = droid ? 'Android phone' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : 'Browser'
+  $('name').value ||= kind
+  if (c) { $('code').value = c; $('how').textContent = 'The code is filled in. Press Connect.' }
+  if (droid && c) { $('inapp').href = 'ronin://pair?a=' + encodeURIComponent(location.host) + '&c=' + c; show('inapp', true); $('go').className = 'plain'; $('how').textContent = 'With the Ronin app you also get voice and notifications. Or press Connect to use this browser.' }
+  show('getapp', droid && hasApp); wrong(why)
+}
+const wrong = t => { $('wrong').textContent = t || ''; show('wrong', !!t) }
+$('pair').onsubmit = async e => {
+  e.preventDefault(); wrong(''); const b = e.submitter; if (b) b.disabled = true
+  try {
+    const r = await fetch('/pair', { method: 'POST', body: JSON.stringify({ code: $('code').value, name: $('name').value }) }), j = await r.json()
+    if (!r.ok) wrong(j.error); else { key = j.key; localStorage.setItem('ronin', key); show('setup', false); start() }
+  } catch { wrong("I can't reach the Mac. Is Tailscale on, here and there?") }
+  if (b) b.disabled = false
+}
+
+// ---- the line to the Mac
+function start() { show('talk', true); show('say', true); wait = 1000; listen() }
+async function listen() {
+  clearTimeout(timer); line?.abort(); const my = line = new AbortController(); beat = Date.now()
+  try {
+    const r = await fetch('/events', { headers: { Authorization: 'Bearer ' + key }, signal: my.signal })
+    if (r.status === 401) { key = null; if (!app) localStorage.removeItem('ronin'); return setup('This phone was removed on the Mac, or not used for 30 days. Connect it again.') }
+    if (!r.ok) throw 0
+    const read = r.body.getReader(), words = new TextDecoder(); let rest = ''
+    for (;;) {
+      const { value, done } = await read.read(); if (done) break
+      beat = Date.now(); if (!up) { up = true; wait = 1000; note('') }
+      rest += words.decode(value, { stream: true }); const l = rest.split('\n'); rest = l.pop()
+      for (const x of l) if (x.trim()) take(JSON.parse(x))
+    }
+  } catch {}
+  if (my !== line || !key) return
+  up = false; paint(); timer = setTimeout(listen, wait); wait = Math.min(wait * 1.7, 12000)
+}
+// The Mac gives a sign of life every 15 seconds. Phones also drop lines while they sleep.
+setInterval(() => { if (up && Date.now() - beat > 40000) listen() }, 5000)
+document.addEventListener('visibilitychange', () => { if (!document.hidden && key && (!up || Date.now() - beat > 20000)) { wait = 1000; listen() } })
+addEventListener('online', () => key && listen())
+async function act(o) {
+  const body = JSON.stringify({ key: random(), ...o })
+  // The same message may arrive twice; the Mac does it once.
+  for (let i = 0; ; i++) try {
+    const r = await fetch('/do', { method: 'POST', headers: { Authorization: 'Bearer ' + key }, body }); if (r.ok) { note(''); return true }
+    if (r.status === 401) { listen(); return false }
+    note((await r.json()).error); return false
+  } catch { if (i > 1) { note("That didn't reach the Mac. Is it awake, and is Tailscale on?"); return false } await new Promise(f => setTimeout(f, 700 * (i + 1))) }
+}
+const note = t => { $('note').textContent = t; show('note', !!t) }
+
+// ---- what he says
+function take(s) {
+  if (s.past) { turns = new Map(s.past.map(t => [t.n, t])); $('mac').textContent = s.mac }
+  now = s; if (s.now.n) turns.set(s.now.n, s.now); paint(!!s.past)
+}
+const words = { idle: 'Ready', listening: 'Listening at the Mac', thinking: 'Thinking…', working: 'Working…', speaking: 'Speaking', asking: 'Waiting for you' }
+function paint(whole) {
+  $('state').textContent = !up ? 'Not connected. Trying again…' : (words[now.mood] || 'Ready') + (now.locked ? ' · Mac is locked' : '') + (now.overdrive ? ' · Overdrive' : '')
+  document.body.classList.toggle('busy', up && !!now.busy); show('stop', !!now.busy); $('send').disabled = !up
+  const t = $('talk'), low = t.scrollHeight - t.scrollTop - t.clientHeight < 90
+  if (whole) t.replaceChildren()
+  if (!turns.size && !t.firstChild) { const e = el('div', 'empty'); e.append(el('b', '', 'What should I do?'), 'I do it on your Mac and show you here how it goes.' ); t.append(e) }
+  if (turns.size) t.querySelector('.empty')?.remove()
+  for (const [n, x] of turns) {
+    const id = 't' + n, print = JSON.stringify(x), old = document.getElementById(id); if (old?.print === print) continue
+    const d = el('article'); d.id = id; d.print = print; d.append(el('div', 'you', x.you))
+    if (x.steps.length) { const u = el('ul', 'steps'); x.steps.slice(-6).forEach(s => u.append(el('li', '', s))); d.append(u) }
+    if (x.reply) d.append(rich(x.reply)); if (x.hits.length) { const u = el('ul', 'hits'); x.hits.forEach(h => u.append(el('li', '', h))); d.append(u) }
+    old ? old.replaceWith(d) : t.append(d)
+  }
+  const a = up && now.ask, c = up && !a && now.choice; show('ask', !!a); show('pick', !!c)
+  if (a && asked !== a.id) { asked = a.id; $('askTitle').textContent = a.title; $('askDetail').textContent = a.detail; show('askDetail', !!a.detail); $('yes').disabled = $('no').disabled = false; navigator.vibrate?.(60) }
+  if (c && asked !== c.id) { asked = c.id; $('pickTitle').textContent = c.title; $('list').replaceChildren(...c.options.map(o => { const b = el('button', '', o.title); if (o.note) b.append(el('small', '', o.note)); b.onclick = () => act({ do: 'pick', id: o.id, about: c.id }); return b })) }
+  if (low || whole) t.scrollTop = t.scrollHeight
+}
+// Bold, code and links. Everything is put in as text, so an answer can't bring a script along.
+function rich(s) {
+  const d = el('div', 'reply')
+  s.split(/```[^\n]*\n?/).forEach((part, i) => { if (i % 2) return d.append(el('pre', '', part.trimEnd())); for (const p of part.split(/\n{2,}/)) if (p.trim()) { const e = el('p'); spans(e, p.trim().replace(/^#{1,4} /gm, '')); d.append(e) } })
+  return d
+}
+function spans(e, s) {
+  const r = /\*\*(.+?)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"')\]]+)/g; let at = 0, m
+  while ((m = r.exec(s))) {
+    e.append(s.slice(at, m.index)); at = r.lastIndex
+    if (m[1]) e.append(el('b', '', m[1])); else if (m[2]) e.append(el('code', '', m[2])); else { const a = el('a', '', m[3] || m[5]); a.href = m[4] || m[5]; a.target = '_blank'; a.rel = 'noopener noreferrer'; e.append(a) }
+  }
+  e.append(s.slice(at))
+}
+
+// ---- what you say
+const box = $('text'), grow = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 2 + 'px' }
+box.oninput = grow
+box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('say').requestSubmit() } }
+let sending = false
+async function say(t) {
+  if (!t || sending || !up) return; sending = true; $('send').disabled = true
+  const ok = await act({ do: 'say', text: t, about: now.ask?.id || now.choice?.id || '' }); sending = false; $('send').disabled = !up
+  if (ok) { if (box.value.trim() === t) { box.value = ''; grow() }; $('talk').scrollTop = 1e9; app?.sent() } else if (!box.value.trim()) { box.value = t; grow() }
+}
+$('say').onsubmit = e => { e.preventDefault(); say(box.value.trim()) }
+$('stop').onclick = () => act({ do: 'stop' })
+const answer = v => async () => { $('yes').disabled = $('no').disabled = true; if (!await act({ do: v, about: asked })) $('yes').disabled = $('no').disabled = false }
+$('yes').onclick = answer('yes'); $('no').onclick = answer('no'); $('none').onclick = () => act({ do: 'pick', id: null, about: asked })
+if (app?.canHear()) { show('mic', true); $('mic').onclick = () => app.hear() }
+window.roninHeard = t => { box.value = t; grow(); say(t.trim()) }
+
+key ? start() : setup()
+</script></body></html>
