@@ -144,8 +144,8 @@ Read from the code of both apps on 28 December 2026.
 
 | On the Mac | Windows | What is missing, and how it could be done |
 | --- | --- | --- |
-| Commands from your phone over Tailscale, with a code to connect | Missing | Large. The page and the Android app exist and could stay nearly as they are |
-| Yes, No and Stop in the phone's notifications | Missing | Comes with it |
+| Commands from your phone over Tailscale, with a code to connect | Has | In the menu of his icon, Phone. The Android app is offered when ronin.apk lies beside Ronin |
+| Yes, No and Stop in the phone's notifications | Has | Through the same Android app |
 
 ## Looks and settings
 

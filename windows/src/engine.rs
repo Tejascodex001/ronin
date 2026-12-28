@@ -56,7 +56,7 @@ pub enum Event {
     Answer { text: String, by: String, ok: bool },
     /// Must be shown whole and answered by you. `serious`: No is the button that Enter presses.
     Question { id: u64, title: String, detail: String, serious: bool },
-    /// The question is over without an answer (stopped).
+    /// The question is over: answered, here or on the phone, or stopped.
     Over(u64),
     /// A file he worked with. Its name in an answer can be clicked.
     Thing(std::path::PathBuf),
@@ -164,9 +164,8 @@ impl Front for Stage {
             }
         };
         *self.asks.slot.lock().unwrap() = None;
-        if yes.is_none() {
-            self.send(Event::Over(id));
-        }
+        // Also when it was answered: that may have been on the phone.
+        self.send(Event::Over(id));
         trail::add(&format!("  asked: {title} -> {}", match yes { Some(true) => "yes", Some(false) => "no", None => "stopped" }));
         yes.unwrap_or(false)
     }
@@ -638,6 +637,7 @@ mod tests {
         let j = std::thread::spawn(move || (t.confirm("a", "b", true), t.confirm("c", "d", false)));
         assert!(matches!(rx.recv().unwrap(), Event::Question { id: 1, .. }));
         s.asks.slot.lock().unwrap().as_ref().unwrap().1.send(true).unwrap();
+        assert_eq!(rx.recv().unwrap(), Event::Over(1));
         assert!(matches!(rx.recv().unwrap(), Event::Question { id: 2, .. }));
         s.stop.store(true, SeqCst);
         assert_eq!(j.join().unwrap(), (true, false));

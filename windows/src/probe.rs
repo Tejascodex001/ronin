@@ -834,7 +834,7 @@ fn panel(d: &mut WinDesk) -> Res<()> {
     }
     let m = popup(d, id)?;
     let l = d.look(m)?;
-    for x in ["Show small steps", "What he did", "What he remembers", "Schedule"] {
+    for x in ["Phone", "Show small steps", "What he did", "What he remembers", "Schedule"] {
         item(&l, |i| i.name == x).map_err(|_| format!("The menu at the icon lacks: {x}"))?;
     }
     pause(1300);
@@ -845,6 +845,8 @@ fn panel(d: &mut WinDesk) -> Res<()> {
     d.press(id, item(&l, |i| i.name == "Stop")?, Press::Once)?;
     wait("stopped")?;
     ensure(item(&d.look(id)?, |i| i.name == "Stop").is_err(), "Stop stayed with nothing to stop.")?;
+    phone(d, id)?;
+    wait("Ronin demo.txt is ready")?;
     // A file he had in hand is clicked by its name, and opens.
     let l = d.look(id)?;
     d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "something to click", true)?;
@@ -914,6 +916,41 @@ fn panel(d: &mut WinDesk) -> Res<()> {
         pause(60)
     }
     Err("Second start did not show the first panel.".into())
+}
+/// Lets a phone in as you would, and says something from there.
+fn phone(d: &mut WinDesk, id: u64) -> Res<()> {
+    unsafe {
+        let _ = PostMessageW(Some(HWND(id as _)), WM_APP + 2, WPARAM(0), LPARAM(WM_CONTEXTMENU as _));
+    }
+    popup(d, id)?;
+    // Into the menu under "Phone", and round to its last line.
+    for k in ["p", "up", "enter"] {
+        pause(250);
+        d.system(k)?;
+    }
+    let w = find(d, "Connect a phone")?;
+    pause(300);
+    let l = d.look(w)?;
+    let t = l.items.iter().map(|i| format!("{} {}", i.name, i.value)).collect::<Vec<_>>().join(" ");
+    std::fs::write("panel-phone.png", d.picture(w, 1400)?).map_err(|_| "Cannot save the picture of the code.")?;
+    let g = crate::text::groups(&t, r"open (127\.0\.0\.1:\d+) in[\s\S]*?\b((?:[2-9A-Z]{4}-){2}[2-9A-Z]{4})\b").ok_or(format!("No code to type: {t}"))?;
+    let ask = |path: &str, key: &str, j: serde_json::Value| -> Res<serde_json::Value> {
+        use std::io::{Read, Write};
+        let mut c = std::net::TcpStream::connect(&g[1]).map_err(|e| e.to_string())?;
+        let b = j.to_string();
+        write!(c, "POST {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {key}\r\nContent-Length: {}\r\n\r\n{b}", g[1], b.len()).map_err(|e| e.to_string())?;
+        let mut r = String::new();
+        c.read_to_string(&mut r).map_err(|e| e.to_string())?;
+        ensure(r.starts_with("HTTP/1.1 200"), &r)?;
+        serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap_or("")).map_err(|e| e.to_string())
+    };
+    let r = ask("/pair", "", serde_json::json!({"code": g[2], "name": "Test phone"}))?;
+    pause(900);
+    let l = d.look(w)?;
+    ensure(l.items.iter().any(|i| format!("{} {}", i.name, i.value).contains("Test phone is connected")), "The window doesn't say that the phone is connected.")?;
+    d.close(w)?;
+    ask("/do", r["key"].as_str().unwrap_or(""), serde_json::json!({"key": "0123456789abcdef", "do": "say", "text": "something to click", "about": ""}))?;
+    Ok(())
 }
 /// The menu that a program has open.
 fn popup(d: &mut WinDesk, id: u64) -> Res<u64> {

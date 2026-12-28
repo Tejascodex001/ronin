@@ -3,6 +3,7 @@ use crate::{
     config::{Config, Mind},
     desk::{Res, Shell},
     engine::{Event, Keeper, Link, Order, State},
+    phone::Mirror,
     win::{self, WinShell},
 };
 use std::{
@@ -33,6 +34,7 @@ use windows::{
         },
     },
 };
+mod connect;
 mod geometry;
 mod menus;
 mod settings;
@@ -46,6 +48,8 @@ const OPEN: u32 = WM_APP + 5;
 const LAYOUT: u32 = WM_APP + 6;
 const THEME: u32 = WM_APP + 7;
 const MENU: u32 = WM_APP + 8;
+/// Only shown to the tests.
+static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const AGAIN: usize = 1;
 const ICON: usize = 2;
 const ASK: i32 = 10;
@@ -398,6 +402,7 @@ struct Panel {
     config: Config,
     step: String,
     plans: Option<std::sync::Arc<Keeper>>,
+    phones: std::sync::Arc<Mirror>,
     /// The files he had in hand, the newest first, by the names an answer calls them.
     things: Vec<(String, std::path::PathBuf)>,
     /// What can be clicked in the text that is shown now.
@@ -895,6 +900,7 @@ impl Panel {
             _ if self.settings.is_some() => self.change(id)?,
             NEW if !self.working => {
                 self.send(Order::New);
+                self.phones.clear();
                 self.answer.clear();
                 self.things.clear();
                 self.sides.retain(Beside::on);
@@ -913,8 +919,10 @@ impl Panel {
         Ok(true)
     }
 }
-fn forward(link: Link, h: HWND) -> (Sender<Order>, mpsc::Receiver<Event>) {
+fn forward(link: Link, h: HWND) -> (Sender<Order>, mpsc::Receiver<Event>, std::sync::Arc<Mirror>) {
     let (tx, rx) = mpsc::channel();
+    let phones = Mirror::new(link.orders.clone(), win::shut);
+    let mirror = phones.clone();
     let id = h.0 as usize;
     thread::spawn(move || {
         let mut last = None::<Instant>;
@@ -935,13 +943,14 @@ fn forward(link: Link, h: HWND) -> (Sender<Order>, mpsc::Receiver<Event>) {
                 }
                 last = Some(Instant::now());
             }
+            mirror.hear(&event);
             if tx.send(event).is_err() {
                 break;
             }
             post(HWND(id as _), WAKE, 0)
         }
     });
-    (link.orders, rx)
+    (link.orders, rx, phones)
 }
 pub fn run(link: Link) -> Res<()> {
     unsafe {
@@ -995,7 +1004,8 @@ pub fn run(link: Link) -> Res<()> {
         if GetWindowRect(h, &mut initial).is_ok() {
             fit_window(h, initial);
         }
-        let config = Config::load();
+        let mut config = Config::load();
+        config.phone |= DEMO.load(Ordering::Relaxed);
         let key = shortcut(h, &config.hotkey);
         let mut tray = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as _,
@@ -1018,7 +1028,7 @@ pub fn run(link: Link) -> Res<()> {
         }
         let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
         let plans = link.plans.clone();
-        let (orders, events) = forward(link, h);
+        let (orders, events, phones) = forward(link, h);
         let hidden = std::env::args().any(|a| a == "--hidden") && key.is_ok();
         let mut panel = Panel {
             sides: vec![],
@@ -1038,9 +1048,11 @@ pub fn run(link: Link) -> Res<()> {
             fetch_note: String::new(),
             escape: None,
             plans,
+            phones,
             things: vec![],
             spots: Default::default(),
         };
+        panel.phone();
         let mut ready = false;
         let mut init = |p: &mut Panel| -> Res<()> {
             if ready {
@@ -1158,6 +1170,15 @@ pub fn run(link: Link) -> Res<()> {
                     }
                     _ => {}
                 }
+            }
+            if connect::owns(msg.hwnd) {
+                if m == WM_KEYDOWN && msg.wParam.0 == 27 {
+                    connect::close();
+                } else {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                continue;
             }
             if m == WM_KEYDOWN || m == WM_SYSKEYDOWN {
                 let key = msg.wParam.0;
@@ -1318,7 +1339,9 @@ pub fn demo() -> Res<()> {
     let _ = std::fs::remove_file(&file);
     let plans = crate::engine::keeper(std::sync::Arc::new(WinShell::new()), file.clone())?;
     plans.add("water the plants", plans.rule("09:00", "every day", None, false)?, None, None)?;
+    DEMO.store(true, Ordering::Relaxed);
     let r = run(Link { orders, events, plans: Some(plans) });
     let _ = std::fs::remove_file(file);
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("ronin-demo-{}", std::process::id())));
     r
 }

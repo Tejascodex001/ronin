@@ -493,6 +493,8 @@ impl Panel {
                     steps: self.config.steps,
                     pointer: self.config.pointer,
                     strong: self.config.strong.clone(),
+                    phone: self.config.phone,
+                    awake: self.config.awake,
                 };
                 let shell = WinShell::new();
                 for (j, m) in config.minds.iter().enumerate() {

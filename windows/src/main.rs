@@ -28,6 +28,8 @@ mod outside;
 mod papers;
 mod paths;
 mod pc;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod phone;
 mod plan;
 #[cfg(windows)]
 mod probe;

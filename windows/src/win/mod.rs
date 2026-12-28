@@ -530,3 +530,17 @@ fn a_hung_window_can_be_left() {
     assert_eq!(d.call(ACT, |_| Ok(7)), Ok(7));
     assert!(!LATE.load(SeqCst));
 }
+
+/// Somebody locked the PC, or Windows asks for a password right now.
+pub fn shut() -> bool {
+    use windows::Win32::System::StationsAndDesktops::*;
+    unsafe {
+        match OpenInputDesktop(Default::default(), false, DESKTOP_SWITCHDESKTOP) {
+            Ok(d) => {
+                let _ = CloseDesktop(d);
+                false
+            }
+            Err(_) => true,
+        }
+    }
+}

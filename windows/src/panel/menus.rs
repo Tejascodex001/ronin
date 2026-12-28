@@ -1,5 +1,6 @@
 //! The menus: what is scheduled, what he remembers, and the quick switches at his icon. They cost nothing until they are opened, and a screen reader knows menus.
 use super::*;
+use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
 use crate::plan::Line;
 use crate::{near::Found, tools, trail};
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,6 +35,11 @@ pub(super) enum Do {
     Steps,
     Pointer,
     Log,
+    Phone,
+    Awake,
+    Connect,
+    /// This phone may give commands no longer.
+    Part(String, String),
     Forget(String),
     /// The text file with all he remembers.
     Known,
@@ -109,7 +115,46 @@ fn memories(m: &Menu) {
     m.line();
     m.add("Open the whole list", Do::Known);
 }
+fn phone(m: &Menu, p: &Panel) {
+    m.tick("Commands from my phone", p.config.phone, Do::Phone);
+    let Some(on) = p.phones.phone() else { return };
+    match connect::seen(&on) {
+        Some(at) => {
+            m.say(&format!("Straight over Tailscale, at {at}"));
+            m.tick("Keep this PC awake for it", p.config.awake, Do::Awake);
+            m.add("Connect a phone…", Do::Connect);
+        }
+        None => m.say("No phone can reach this PC yet. It needs Tailscale, here and on the phone."),
+    }
+    let l = on.devices();
+    if !l.is_empty() {
+        m.line();
+    }
+    for d in l {
+        let days = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs().saturating_sub(d.seen) / 86_400);
+        m.under(&d.name, |s| {
+            s.say(&match days {
+                0 => "Used today".to_string(),
+                1 => "Used yesterday".into(),
+                n => format!("Used {n} days ago"),
+            });
+            s.add("Remove…", Do::Part(d.id.clone(), d.name.clone()));
+        });
+    }
+}
 impl Panel {
+    /// The phone's line, as the settings say. While it is on and you want so, the PC doesn't go to sleep by itself.
+    pub(super) fn phone(&mut self) {
+        if let Err(e) = self.phones.turn(self.config.phone, &if DEMO.load(Ordering::Relaxed) { std::env::temp_dir().join(format!("ronin-demo-{}", std::process::id())) } else { crate::config::dir() }) {
+            self.step = format!("I can't listen for your phone: {e}");
+        }
+        unsafe {
+            SetThreadExecutionState(if self.config.phone && self.config.awake { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
+        }
+    }
+    fn tell(&self, s: &str) {
+        let _ = unsafe { MessageBoxW(Some(self.h), &HSTRING::from(s), w!("Ronin"), MB_OK | MB_ICONINFORMATION) };
+    }
     fn pop(&mut self, at: Option<HWND>, fill: impl FnOnce(&Panel, &Menu)) {
         let l = RefCell::new(vec![]);
         let Some(menu) = Menu::new(&l) else { return };
@@ -169,6 +214,7 @@ impl Panel {
             }
             m.under("Schedule", |s| plans(s, p.plans.as_ref()));
             m.under("What he remembers", memories);
+            m.under("Phone", |s| phone(s, p));
             m.add("What he did", Do::Log);
             m.line();
             m.add("Quit", Do::Panel(QUIT));
@@ -224,6 +270,27 @@ impl Panel {
             }
             Do::Steps => self.switch(|c| c.steps ^= true),
             Do::Pointer => self.switch(|c| c.pointer ^= true),
+            Do::Phone => {
+                self.switch(|c| c.phone ^= true);
+                self.phone();
+                self.draw();
+            }
+            Do::Awake => {
+                self.switch(|c| c.awake ^= true);
+                self.phone();
+            }
+            Do::Connect => {
+                if let Some(Err(e)) = self.phones.phone().map(connect::show) {
+                    self.tell(&e)
+                }
+            }
+            Do::Part(id, name) => {
+                if self.ask(&format!("Remove {name}? It can give no more commands until you connect it again.")) {
+                    if let Some(Err(e)) = self.phones.phone().map(|p| p.forget(&id)) {
+                        self.tell(&e)
+                    }
+                }
+            }
             Do::Log => {
                 if !trail::file().exists() {
                     trail::add("The log begins here.");

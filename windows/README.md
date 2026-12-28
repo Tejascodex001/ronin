@@ -25,6 +25,14 @@ this", or "use Opus for hard jobs".
 Ronin tries brains in order. If you want requests to stay on your PC,
 keep only the private brain in the list. Web searches still go online.
 
+## Commands from your phone
+
+Install Tailscale on the PC and the phone and sign in to the same account.
+Right-click Ronin's icon beside the clock, open **Phone** and switch on
+**Commands from my phone**. Then click **Connect a phone** and scan the
+picture. Whoever is connected can give commands to this PC. Remove a lost
+phone in the same menu.
+
 ## What to expect
 
 Ronin can work with files, look up pages, use the clipboard and operate
