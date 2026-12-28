@@ -1,0 +1,27 @@
+<!doctype html><meta charset=utf-8><title>Numbers practice</title>
+<!-- A page for "show numbers": things a name can't tell apart. Every press is kept in `log` by its data-k. -->
+<style>body{font:14px system-ui;margin:0;padding:16px}button,select,input{font:inherit}.row{display:flex;align-items:center;gap:8px;border:1px solid #ccc;padding:8px;width:520px;cursor:pointer}.row span{flex:1}
+#box{height:120px;width:300px;overflow:auto;border:1px solid #999}#box button{display:block;width:260px;height:34px;margin:6px}
+#side{position:absolute;left:620px;top:20px;width:380px}#under{position:relative;height:110px;margin-top:12px}#under button{position:absolute}#lid{position:absolute;left:0;top:44px;width:200px;height:66px;background:#fee;border:1px solid #c66}
+#shade{display:none;position:fixed;inset:0;background:#0007;z-index:9}#shade div{position:absolute;left:300px;top:250px;background:#fff;padding:30px}#long{height:60px;overflow:hidden;width:520px;color:#777}</style>
+<div id=main>
+<div><button data-k=menu><svg width=16 height=16><path d="M1 3h14M1 8h14M1 13h14" stroke=#000></svg></button> <button data-k=edit1>Edit</button> <button data-k=edit2>Edit</button> <button data-k=edit3>Edit</button> <a href="#x" data-k=link>Help page</a></div>
+<div id=long></div>
+<div class=row role=button tabindex=0 data-k=row1 aria-label="Mail from Asha"><span>Mail from Asha</span><button data-k=star1 aria-label=Star>☆</button><button data-k=bin1 aria-label=Delete>✕</button></div>
+<div class=row role=button tabindex=0 data-k=row2 aria-label="Mail from Ravi"><span>Mail from Ravi</span><button data-k=star2 aria-label=Star>☆</button><button data-k=bin2 aria-label=Delete>✕</button></div>
+<p><label><input type=checkbox data-k=check> Remember</label> <input data-k=field placeholder="Search here"> <input type=password placeholder=Password data-k=secret></p>
+<p><select data-k=drop aria-label=Colour><option>Red<option>Green<option>Blue</select></p>
+<div id=box></div>
+<p><button data-k=buy>Buy now</button> <button data-k=later-move>Move later</button> <button data-k=later-cover>Cover later</button> <button data-k=later-gone>Remove later</button></p>
+</div>
+<div id=side><div><button data-k=s1>1</button><button data-k=s2>2</button><button data-k=s3>3</button><button data-k=s4>4</button></div>
+<div id=under><button data-k=half style="left:20px;top:20px;width:340px;height:60px">Half covered</button><button data-k=hidden style="left:20px;top:84px">Fully covered</button><div id=lid>a box on top</div></div>
+<button data-k=victim>Victim</button> <button disabled data-k=off>Switched off</button></div>
+<div id=shade><div>Really? <button data-k=dyes>Yes</button> <button data-k=dno>No</button></div></div>
+<script>
+const log=[];long.textContent="Long words before the buttons. ".repeat(500)
+for(let i=1;i<=9;i++){const b=document.createElement("button");b.dataset.k="scroll"+i;b.textContent="Line "+i;box.append(b)};box.scrollTop=20
+for(const t of ["click","dblclick","contextmenu","focusin","change"])document.addEventListener(t,e=>{const k=e.target.closest?.("[data-k]")?.dataset.k||"(nothing)";if(t=="focusin"&&!["field","secret"].includes(k))return;if(t=="contextmenu")e.preventDefault();log.push((t=="click"?"":t+":")+k)
+ if(t=="click"){if(k=="later-move")setTimeout(()=>main.style.paddingTop=side.style.paddingTop="70px",4000);if(k=="later-cover")setTimeout(()=>shade.style.display="block",4000);if(k=="later-gone")setTimeout(()=>document.querySelector("[data-k=victim]").remove(),4000)}},true)
+window.state=()=>JSON.stringify({log,drop:document.querySelector("select").value})
+</script>

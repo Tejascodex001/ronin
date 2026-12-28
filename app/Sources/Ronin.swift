@@ -180,8 +180,10 @@ import SwiftUI
     /// One whole sentence, as heard while the microphone stays on.
     func spoken(_ t: String) {
         heard = ""; let his = aloudNow.map(\.text).joined(separator: " "), mixed = !his.isEmpty && (voice.busy || Date().timeIntervalSince(voice.ended) < 12) && Sound.strange(t, his) < t.split(separator: " ").count - 3 ? Sound.after(t, his) : nil
-        if mixed == nil, echo(t) { if headless { print("  own voice:", t) }; return }; let t = clear(Words.fix(mixed ?? t))
+        if mixed == nil, echo(t) { if headless { print("  own voice:", t) }; return }; let plain = mixed ?? t, t = clear(Words.fix(mixed ?? t))
         if headless { print("  heard:", t) }
+        // While numbers show, "7" alone is a whole request, and "to" is number 2.
+        if draft.trimmed.isEmpty, job == nil, Numbers.shared.up || Numbers.shared.late, let w = Numbers.meant(plain, up: true) { heard = ""; if headless { print("  a number: \(w)") }; return handle(plain) }
         guard draft.trimmed.isEmpty, t.contains(where: \.isLetter) else { return }   // you are typing, or it was only noise
         if t.groups("^(?:(?:h+m+|u[hm]+|a+h+|o+h+|e+r+m*)[,.!? ]*)+$") != nil { return }
         // A side job has asked something: yes, no or one of the list goes there. Anything else is for the job at hand.
@@ -235,7 +237,7 @@ import SwiftUI
     private var aloud: Bool { !far && talk == nil && (headless ? voice.silent && ProcessInfo.processInfo.environment["RONIN_ALOUD"] != nil : cfg.speak) }
     func startTyping() { show(true); typing = true }
     /// Ends what he is doing. `all`: the side jobs too.
-    func stop(all: Bool = true) { if all { sides.forEach(halt) }; Lend.shared.halt(true); cut(); middle = nil; job = nil; if hearing { cancelListening() }; set(live ? .listening : .idle); if !live { settle() } }
+    func stop(all: Bool = true) { Numbers.shared.hide(); if all { sides.forEach(halt) }; Lend.shared.halt(true); cut(); middle = nil; job = nil; if hearing { cancelListening() }; set(live ? .listening : .idle); if !live { settle() } }
     /// The panel goes; side jobs go on, and it comes back with what they found.
     func close() { endLive(); stop(all: false); typing = false; draft = ""; show(false) }
 
@@ -303,6 +305,7 @@ import SwiftUI
         }
         if text.groups("^(?:no|wrong|undo|not that|that.?s (?:not|wrong)|that is (?:not|wrong))\\b") != nil { Learn.wrong(); Brains.wrong() }
         if Date().timeIntervalSince(guessed) < 20, text.groups("^(?:no|not|wrong|undo|i (?:said|did ?n.?t|meant?)|that.?s not|why did)\\b") != nil { Trail.add("  the small model may have guessed wrong: \(text.prefix(100))"); guessed = .distantPast }
+        if Numbers.meant(text, up: true) == nil { Numbers.shared.hide() }   // you went on to something else
         let old = latest; cut(); if let m = middle, Date().timeIntervalSince(m.at) < 60 { brain.doubt += m.note }; middle = nil; log = []; asked = Date(); self.far = far; show(true); you = text; by = ""; set(.thinking)
         job = Task {
             await old?.value; await Lend.shared.settled()   // it leaves at once when cut off, and first writes down how far it got
@@ -319,6 +322,7 @@ import SwiftUI
     /// Does the whole job; also used by the headless test mode.
     func work(_ text: String) async {
         smile?.cancel(); glad = false; defer { brain.doubt = "" }
+        if !far, let done = await numbered(text) { if Task.isCancelled { return }; Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); if Numbers.meant(text, up: true) != .show, !done.isEmpty { brain.beside(text, done) }; tell(done); return }
         var text = text; let (said, job) = await brain.turn(text, cfg); if Task.isCancelled { return }; if let said { Trail.add("ASKED \(text)"); Trail.add("  \(said)"); brain.beside(text, said); tell(said); return }; text = job
         if let s = Knowhow.teach(text) ?? Learn.told(text) { tell(s); return }
         if Config.only == nil, let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); brain.beside(text, done); tell(done); return }

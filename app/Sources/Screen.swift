@@ -245,13 +245,13 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     }
     /// How far two things on the screen are apart; 0 when they touch.
     nonisolated private static func between(_ a: CGRect, _ b: CGRect) -> CGFloat { let x = max(0, a.minX - b.maxX, b.minX - a.maxX), y = max(0, a.minY - b.maxY, b.minY - a.maxY); return hypot(x, y) }
-    nonisolated private static func walk(_ pid: pid_t, _ id: String, _ name: String, _ win: Win?, _ every: [Win]) -> Seen {
-        let app = AXUIElementCreateApplication(pid); AXUIElementSetMessagingTimeout(app, 0.8); var s = Seen(pid: pid, id: id, app: name), lines: [String] = [], at: [Int: Int] = [:], words: [(String, CGRect)] = [], size = 0, nodes = 0; let end = Date() + 3
+    nonisolated private static func walk(_ pid: pid_t, _ id: String, _ name: String, _ win: Win?, _ every: [Win], wide: Bool = false) -> Seen {
+        let app = AXUIElementCreateApplication(pid); AXUIElementSetMessagingTimeout(app, 0.8); var s = Seen(pid: pid, id: id, app: name), lines: [String] = [], at: [Int: Int] = [:], words: [(String, CGRect)] = [], size = 0, nodes = 0; let end = Date() + (wide ? 5 : 3)   // `wide`: for the numbers every button counts, and nobody reads the words
         let top = win.flatMap { read($0.el) }; s.win = win; s.all = every; s.focus = focusWindow(pid, every)
         s.title = top?.item.label ?? ""; s.sheet = win.flatMap { over($0.el, pid) }; s.frame = s.sheet?.frame ?? top?.item.frame ?? .zero; let focus = el(get(app, "AXFocusedUIElement")), all = CGDisplayBounds(CGMainDisplayID()).union(s.frame)
         func add(_ l: String) { if lines.last != l { lines.append(l); size += l.count } }
         func go(_ e: AXUIElement, _ clip: CGRect, _ depth: Int, _ inRow: Bool, _ check: Bool = false, _ boxed: Bool = false) {
-            nodes += 1; guard nodes < 5000, depth < 60, s.items.count < 170, size < 9000, Date() < end else { s.cut = true; return }; guard let r = read(e) else { return }
+            nodes += 1; guard nodes < (wide ? 15_000 : 5000), depth < 60, s.items.count < (wide ? 600 : 170), wide || size < 9000, Date() < end else { s.cut = true; return }; guard let r = read(e) else { return }
             var i = r.item, clip = clip, row = inRow; if i.role == "AXMenu" { clip = all }; let page = i.role == "AXWebArea" && !s.web; if page { s.web = true; if let u = get(e, "AXURL") as? URL, u.scheme?.hasPrefix("http") == true { s.host = (u.host() ?? "").lowercased().replacing(regex: "^www\\.", with: "") } }
             let real = i.frame.width > 1 && i.frame.height > 1, seen = i.frame.intersection(clip)
             if real, seen.isNull || seen.width < 2 || seen.height < 2 { return }
@@ -324,7 +324,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         } }
         s.text = lines.joined(separator: "\n"); return s
     }
-    nonisolated private static func off<T: Sendable>(_ f: @escaping @Sendable () -> T) async -> T { await withCheckedContinuation { c in DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: f()) } } }
+    nonisolated private static func off<T: Sendable>(_ f: @escaping @Sendable () -> T) async -> T { await withCheckedContinuation { c in let t = Thread { c.resume(returning: f()) }; t.stackSize = 16 << 20; t.qualityOfService = .userInitiated; t.start() } }   // room for a window nested very deep: the usual half megabyte ran out in one
 
     /// Looks for words in the whole window, also in what is scrolled out of sight. What can be clicked gets a number after those of the last list.
     nonisolated private static func hunt(_ s: Seen, _ find: String) -> (items: [Item], lines: [String], full: Bool) {
@@ -429,6 +429,106 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
     /// Whether the window still says the very same as before the act.
     static func unmoved() async -> Bool {
         guard let h = held else { return false }; for ms in [350, 500, 700] { try? await Task.sleep(for: .milliseconds(ms)); glimpse = nil; await glance(newer: 0); guard let g = glimpse?.s, g.pid == h.pid, g.text == h.text, g.title == h.title else { return false } }; return true
+    }
+    // MARK: numbers on everything that can be pressed, see Numbers
+    /// Set while a number is pressed: that very thing, as it was when it got its number.
+    private static var strict: Numbers.Tag?
+    /// An entry of a menu the Mac itself has open, over an app or over a page. An entry a page draws itself is an ordinary thing of the page.
+    nonisolated private static func hangs(_ i: Item) -> Bool { i.role == "AXMenuItem" && actions(i.el).contains("AXPick") }
+    /// Everything in the window in front that can be pressed and really shows, in the order one reads. Or why there is nothing.
+    static func numbers(_ b: Brain) async -> (Seen?, [Numbers.Tag], String) {
+        if trusted(b) != nil { return (nil, [], "I need permission first: allow Ronin in System Settings, Privacy & Security, Accessibility.") }
+        guard let a = frontApp() else { let n = NSWorkspace.shared.frontmostApplication; return (nil, [], n.map { $0.bundleIdentifier != Bundle.main.bundleIdentifier && refuses($0.bundleIdentifier ?? "", called($0)) } == true ? "\(called(n!)) holds passwords or sign-ins, so I don't touch it." : "There is no window in front that I can number.") }
+        let pid = a.processIdentifier, id = a.bundleIdentifier ?? "", n = called(a); if onlyLooks(id, n) { return (nil, [], "I may only look at \(n), not press anything in it.") }
+        func look() async -> Seen { await off { let w = windows(pid); return walk(pid, id, n, focusWindow(pid, w), w, wide: true) } }
+        var s = await look()
+        // A page that names nothing until somebody reads it.
+        if s.win != nil, webby(a) { let app = AXUIElementCreateApplication(pid); for k in ["AXManualAccessibility", "AXEnhancedUserInterface"] where s.items.filter({ $0.role != "AXMenuBarItem" }).count < 6 || isBrowser(id) && !s.web { if AXUIElementSetAttributeValue(app, k as CFString, kCFBooleanTrue) == .success { try? await Task.sleep(for: .milliseconds(900)); s = await look() } } }
+        guard s.win != nil else { return (nil, [], "\(n) shows no window.") }
+        let all = s, l = await off { showing(all) }; s.scale = 0; return (s, l, "I see nothing in \(n) that I can put a number on.")
+    }
+    nonisolated private static func showing(_ s: Seen) -> [Numbers.Tag] {
+        let bar = s.items.firstIndex { $0.role == "AXMenuBarItem" } ?? s.items.count
+        // An open menu lies over the rest, so only its entries count.
+        let menu = s.items.indices.filter { s.items[$0].frame.height > 4 && !s.items[$0].label.isEmpty && (s.items[$0].role == "AXMenuItem" && $0 > bar || hangs(s.items[$0])) }
+        // The chosen entry of a page's drop-down that is shut is the drop-down itself.
+        let shut = menu.isEmpty && s.web ? s.items[..<bar].filter { $0.role == "AXPopUpButton" }.map { $0.frame.insetBy(dx: -2, dy: -2) } : []
+        var out: [Numbers.Tag] = [], last: [Numbers.Tag] = []; let over = menu.isEmpty ? layers() : [], end = Date() + 2.5
+        for i in menu.isEmpty ? Array(0..<bar) : menu {
+            let x = s.items[i]; guard !x.secure, !x.human, !["AXSlider", "word"].contains(x.role), x.role != "AXIncrementor" || s.web, !["AXIncrementPage", "AXDecrementPage", "AXIncrementArrow", "AXDecrementArrow"].contains(x.sub), x.frame.width >= 5, x.frame.height >= 5, let raw = read(x.el)?.item.frame, raw.width > 1, raw.height > 1 else { continue }
+            if x.role == "AXMenuItem", shut.contains(where: { $0.contains(x.frame) }) { continue }
+            // It scrolled on while he looked.
+            guard raw.insetBy(dx: -3, dy: -3).contains(x.frame) else { continue }
+            var t = Numbers.Tag(item: i, at: x.frame, raw: raw, spot: CGPoint(x: x.frame.midX, y: x.frame.midY))
+            if menu.isEmpty {
+                guard let p = open(x.el, x.frame, s, over, quick: Date() > end) else { continue }
+                if p != t.spot { t.spot = p; t.at = CGRect(x: p.x - 12, y: p.y - 9, width: 24, height: 18).intersection(x.frame) }   // half of it is covered: the number goes where it shows
+            }
+            // Closing or shrinking the window is what nobody wants by mishearing, so those come last.
+            if corner[x.sub] != nil { last.append(t); continue }
+            // A link around a button of the same size is one thing to the eye. The inner one stays.
+            if let k = out.lastIndex(where: { abs($0.at.minX - t.at.minX) < 4 && abs($0.at.maxX - t.at.maxX) < 4 && abs($0.at.minY - t.at.minY) < 4 && abs($0.at.maxY - t.at.maxY) < 4 }) { out[k] = t; continue }
+            out.append(t)
+        }
+        // Line by line: things whose middles are nearly level belong to one line.
+        func lines(_ l: [Numbers.Tag]) -> [Numbers.Tag] {
+            var rows: [[Numbers.Tag]] = []
+            for t in l.sorted(by: { $0.at.midY < $1.at.midY }) { if let f = rows.last?.first, abs(f.at.midY - t.at.midY) < 8 { rows[rows.count - 1].append(t) } else { rows.append([t]) } }
+            return rows.flatMap { $0.sorted { $0.at.minX < $1.at.minX } }
+        }
+        return lines(out) + lines(last)
+    }
+    /// The windows on the screen, the front one first, without his own.
+    nonisolated private static func layers() -> [(pid: pid_t, frame: CGRect)] {
+        let whole = CGDisplayBounds(CGMainDisplayID())
+        return (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).compactMap { w in
+            guard let q = w[kCGWindowOwnerPID as String] as? pid_t, q != getpid(), (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.05, let d = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: d) else { return nil }
+            if (w[kCGWindowLayer as String] as? Int ?? 0) > 0, r.width >= whole.width, r.height >= whole.height * 0.9 { return nil }; return (q, r)
+        }
+    }
+    /// A place in a thing that nothing covers, neither another window nor a box on the page. Nil when all of it is covered.
+    nonisolated private static func open(_ e: AXUIElement, _ f: CGRect, _ s: Seen, _ over: [(pid: pid_t, frame: CGRect)], quick: Bool = false) -> CGPoint? {
+        let app = AXUIElementCreateApplication(s.pid); AXUIElementSetMessagingTimeout(app, 0.5)
+        func up(_ e: AXUIElement, _ n: Int) -> [AXUIElement] { var l = [e]; while l.count < n, let p = el(get(l.last!, "AXParent")) { l.append(p) }; return l }
+        var mine: [AXUIElement]?
+        for (x, y) in [(0.5, 0.5), (0.12, 0.5), (0.88, 0.5), (0.5, 0.15), (0.5, 0.85)] {
+            let p = CGPoint(x: f.minX + f.width * x, y: f.minY + f.height * y); if let t = over.first(where: { $0.frame.contains(p) }), t.pid != s.pid { continue }
+            if quick { return p }; var h: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(app, Float(p.x), Float(p.y), &h) == .success, let h else { return p }   // the app can't tell
+            let hit = up(h, 14); if hit.contains(where: { CFEqual($0, e) }) { return p }
+            if mine == nil { mine = up(e, 40) }; if mine!.contains(where: { CFEqual($0, h) }) { return p }   // only the ground it stands on is named there
+            // Words or a picture laid on a button, beside it in the page: small, and in the same box.
+            if let r = read(h)?.item, f.insetBy(dx: -3, dy: -3).contains(r.frame), hit.prefix(3).dropFirst().contains(where: { a in mine!.prefix(4).dropFirst().contains { CFEqual($0, a) } }) { return p }
+        }
+        return nil
+    }
+    /// Whether the window and what the numbers stand on are where they were. Three things are asked, not all of them.
+    static func stands(_ s: Seen, _ l: [Numbers.Tag]) async -> Bool {
+        guard let a = frontApp(), a.processIdentifier == s.pid, !l.isEmpty else { return false }; let some = Set([0, l.count / 2, l.count - 1]).map { l[$0] }
+        return await off {
+            if let w = s.win { guard let f = read(w.el)?.item.frame, gap(f, w.frame) < 4 else { return false }
+                if let f = el(get(AXUIElementCreateApplication(s.pid), "AXFocusedWindow")), let o = s.focus, !CFEqual(f, o.el), !CFEqual(f, w.el), s.sheet.map({ CFEqual($0.el, f) }) != true { return false } }
+            return some.allSatisfy { t in read(s.items[t.item].el).map { gap($0.item.frame, t.raw) < 4 } == true }
+        }
+    }
+    /// Asked just before a number is pressed. Nil when that very thing still stands there, open to see; else what is wrong.
+    static func gone(_ s: Seen, _ t: Numbers.Tag) async -> String? {
+        guard let a = frontApp(), a.processIdentifier == s.pid else { return "Another app is in front now." }
+        let i = s.items[t.item]; guard same(i, s), let r = read(i.el), r.enabled else { return "That one isn't there any more." }
+        guard gap(r.item.frame, t.raw) < 4 else { return "The window has moved since." }
+        if i.role == "AXMenuItem", !s.web || hangs(i) { return nil }
+        // Chrome answers what lies there from memory and looks only then, so the first answer may be an old one. The second counts.
+        let web = webby(s)
+        return await off { let f = CGRect(x: t.spot.x - 1, y: t.spot.y - 1, width: 2, height: 2); if web { _ = open(i.el, f, s, []); usleep(130_000) }; return open(i.el, f, s, layers()) } == nil ? "Something lies over that one now." : nil
+    }
+    /// The press itself goes the way of every click, with all its questions, on the look the numbers were made from.
+    static func press(_ b: Brain, _ s: Seen, _ t: Numbers.Tag, double: Bool, right: Bool) async -> String {
+        var s = s; s.items[t.item].frame = CGRect(x: t.spot.x - 1, y: t.spot.y - 1, width: 2, height: 2); seen = s; strict = t; defer { strict = nil }
+        let r = await swift { await Tools.call("click", "{\"number\": \(t.item + 1), \"double\": \(double), \"right\": \(right)}", b) }; b.picture = nil; return r
+    }
+    /// Whether nothing at all has changed since that look, a moment after the press.
+    static func idle(after s: Seen) async -> Bool {
+        for ms in [350, 500, 700] { try? await Task.sleep(for: .milliseconds(ms)); let n = await off { let w = windows(s.pid); return walk(s.pid, s.id, s.app, focusWindow(s.pid, w), w, wide: true) }; guard n.text == s.text, n.title == s.title else { return false } }; return true
     }
     /// Whether a request could be about what is on the screen. "Open Blender" and "the weather in Pune" are not.
     static func about(_ t: String, _ a: NSRunningApplication) -> Bool {
@@ -844,7 +944,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if let w = item, w.role == "word" { at = CGPoint(x: w.frame.midX, y: w.frame.midY) }
         if item?.secure == true, !Overdrive.on { return "That is a password box. The user must fill it in: call wait_for_user." }
         if item?.human == true || s.human.map({ h in (at ?? item.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }).map(h.contains) == true }) == true { return forUser }
-        if let i = item, i.role == "AXPopUpButton", !i.value.isEmpty, webby(s), !right, !front { return "Nothing was clicked: this is a drop-down, now set to \"\(i.value)\". Set it with {\"do\":\"choose\",\"name\":\"\(i.label)\",\"text\":\"the option\"} in do_steps, or type_text with its number; a wrong name answers with the options." }
+        if let i = item, i.role == "AXPopUpButton", !i.value.isEmpty, webby(s), !right, !front, strict == nil { return "Nothing was clicked: this is a drop-down, now set to \"\(i.value)\". Set it with {\"do\":\"choose\",\"name\":\"\(i.label)\",\"text\":\"the option\"} in do_steps, or type_text with its number; a wrong name answers with the options." }
         let own = item?.label ?? "", l = own.isEmpty ? thing : own, what = l.isEmpty ? (item?.text == true ? "the text box" : "") : "\"\(l)\"" + (item.map { $0.of.isEmpty ? "" : " of \($0.of)" } ?? ""); let kind = item.flatMap { useful[$0.role] }, code = s.id.groups(coder) != nil
         // "Open the chat called Replace logos with…": a title the user named themselves, not a button that replaces something.
         func bag(_ x: String) -> Set<String> { Set(x.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count > 3 }) }
@@ -852,7 +952,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         expected = title ? own : nil
         let must = guarded(s, item) || code && serious(l) || grants(b, s, l + " " + own), hello = item.map { i in greeting(s).map { CFEqual($0.el, i.el) } ?? false } ?? false, risky = must || !hello && !(toy(s) && item?.role == "AXButton") && (!title && serious(l) || what.isEmpty || own.isEmpty && !thing.isEmpty || serious(thing) || (at != nil && kind == nil && item?.role != "word") || code || (double && s.id == "com.apple.finder"))
         // Found outside what shows: it is brought into view first, or the click would land beside the window.
-        if at == nil, let i = item, i.role != "AXMenuItem", i.role != "AXMenuBarItem", !s.frame.contains(CGPoint(x: i.frame.midX, y: i.frame.midY)) || !s.area.isEmpty && seenOutside(i, s) { AXUIElementPerformAction(i.el, "AXScrollToVisible" as CFString); try? await Task.sleep(for: .milliseconds(150)); if let f = read(i.el)?.item.frame { item!.frame = f } }
+        if at == nil, strict == nil, let i = item, i.role != "AXMenuItem", i.role != "AXMenuBarItem", !s.frame.contains(CGPoint(x: i.frame.midX, y: i.frame.midY)) || !s.area.isEmpty && seenOutside(i, s) { AXUIElementPerformAction(i.el, "AXScrollToVisible" as CFString); try? await Task.sleep(for: .milliseconds(150)); if let f = read(i.el)?.item.frame { item!.frame = f } }
         // A row of a sheet is taken by its number on the left. Its middle would only pick one cell.
         if at == nil, let i = item, i.role == "AXRow", webby(s), let g = i.label.groups("^(\\d{1,5}) "), let c = read(i.el)?.kids.first, let k = read(c), inner(c) == g[1] || k.item.label == g[1] { at = CGPoint(x: k.item.frame.midX, y: k.item.frame.midY) }
         let p = at ?? CGPoint(x: item!.frame.midX, y: item!.frame.midY)
@@ -861,6 +961,7 @@ private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
         if risky, !(item?.role == "AXMenuBarItem") { if near { Ring.shared.show(p) }; defer { Ring.shared.hide() }; guard await ask(b, "Click \(what.isEmpty ? "here" : what) in \(s.app)?", own.isEmpty ? "I can't read what this button is called\(thing.isEmpty ? "" : ", I found it by its looks").\(near ? " The blue ring shows it." : "")" : s.title, always: must) else { return Tools.no } }
         if !front { await show(b, p, s, "\(right ? "Right-click" : double ? "Double-click" : "Click")\(l.isEmpty ? "" : " \(l)")", item?.frame) }
         if let item, !same(item, s) { return await changed(s) }
+        if let t = strict { if risky, await gone(s, t) != nil { return moved }; if let i = item, let r = read(i.el), gap(r.item.frame, t.raw) > 4 { return moved } }   // a question may have stood in between
         if Task.isCancelled { return "Stopped by the user." }
         b.ronin.step("Clicking \(what.isEmpty ? "the screen" : what)", quiet: true); Hand.shared.tap(); watch(b.ronin); let done = "Clicked \(what.isEmpty ? "there" : what)."
         if !front, let item, at == nil {

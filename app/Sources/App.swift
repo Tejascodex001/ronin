@@ -29,7 +29,7 @@ import SwiftUI
         Hand.busy = { [weak ronin] in ronin?.working == true || Lend.shared.busy }
         Marks.busy = { [weak ronin] in ronin?.busy == true || ronin?.voice.busy == true }
         #if RONIN_TEST
-        if args.contains(where: { ["--learn", "--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--hears", "--mends", "--tool", "--guard", "--link", "--terminal-rule", "--apart", "--compose", "--heard", "--plain", "--instant", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--clicks", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--pretend", "--connections", "--rights", "--day-test", "--letter"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--learn", "--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--hears", "--mends", "--tool", "--guard", "--link", "--terminal-rule", "--apart", "--compose", "--heard", "--plain", "--instant", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--clicks", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--pretend", "--connections", "--rights", "--day-test", "--numbers", "--letter"].contains($0) }) { Task { await headless() }; return }
         #endif
         #if RONIN_TEST
         let shown = args.contains("--demo") || args.contains("--film")
@@ -97,8 +97,8 @@ import SwiftUI
     func toggle() { if ronin.busy || ronin.voice.busy { ronin.stop() } else if ronin.open { ronin.close() } else { type(); if ronin.cfg.listen { ronin.beginLive() } } }
     @objc func type() { icon.orderFrontRegardless(); ronin.startTyping(); placeCard(); card.makeKeyAndOrderFront(nil) }
     /// Esc in the panel: stop first, then close.
-    func escape() { if ronin.busy || ronin.voice.busy { ronin.stop() } else { ronin.close() } }
-    func farEscape() { let now = Date(); if now.timeIntervalSince(escaped) < 0.6, ronin.open { ronin.close() }; escaped = now }
+    func escape() { if Numbers.shared.up, !ronin.busy { return Numbers.shared.hide() }; if ronin.busy || ronin.voice.busy { ronin.stop() } else { ronin.close() } }
+    func farEscape() { let now = Date(); Numbers.shared.hide(); if now.timeIntervalSince(escaped) < 0.6, ronin.open { ronin.close() }; escaped = now }
 
     // MARK: menus
     func menus() {
@@ -235,6 +235,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         for (i, x) in args.enumerated() where x == "--pretend" && i + 1 < args.count { print("pretend ->", Knowhow.pretend(args[i + 1])) }
         for (i, x) in args.enumerated() where x == "--tool" && i + 2 < args.count { print("\(args[i + 1]) ->", (await Tools.call(args[i + 1], args[i + 2], ronin.brain)).prefix(Int(value("--cut") ?? "") ?? 400)) }
         if args.contains("--job") { Knowhow.end() }
+        if args.contains("--numbers") { Numbers.check(); exit(0) }
         if let f = value("--learn"), let t = try? String(contentsOfFile: f, encoding: .utf8) { Learn.rehearse(t); exit(0) }
         // The remote control for the phone, on this Mac alone: "--remote PORT --remote-folder DIR". Lines on stdin steer it, see Remote.say.
         if let p = value("--remote").flatMap({ UInt16($0) }), let d = value("--remote-folder") {
@@ -257,7 +258,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
             let t0 = Date(); func at() -> String { String(format: "%.1fs", Date().timeIntervalSince(t0)) }
             for x in t.components(separatedBy: "|") {
                 if let s = Double(x) { try? await Task.sleep(for: .seconds(s)); print(at(), "so far (\(ronin.mood.rawValue)):", ronin.reply.prefix(160).replacingOccurrences(of: "\n", with: " ")) }
-                else if x == "stop" { ronin.stop(); print(at(), "STOP") } else if x == "end" { await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(400)) } else if x.hasPrefix("~") { print(at(), "YOU (in between):", x.dropFirst()); ronin.spoken(String(x.dropFirst())) }   // as in hands-free talk
+                else if x == "stop" { ronin.stop(); print(at(), "STOP") } else if x == "end" { await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(400)) } else if x.hasPrefix("png ") { Numbers.shared.test(String(x.dropFirst(4))) } else if x.hasPrefix("~") { print(at(), "YOU (in between):", x.dropFirst()); ronin.spoken(String(x.dropFirst())) }   // as in hands-free talk
                 else { print(at(), "YOU:", x); ronin.handle(x) }
             }
             await ronin.finished(); print(at(), "RONIN (\(ronin.by)):", ronin.reply.prefix(600))
