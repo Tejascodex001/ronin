@@ -126,6 +126,15 @@ pub fn read(p: &Path, from: usize, to: Option<usize>) -> String {
     load(p).map_or_else(|e| e, |(t, _)| lines(&t, from, to))
 }
 
+/// The lines of one text file that have these words.
+pub fn within(p: &Path, find: &str) -> String {
+    let want = find.to_lowercase();
+    load(p).map_or_else(|e| e, |(t, _)| {
+        let l: Vec<String> = t.lines().enumerate().filter(|(_, x)| x.to_lowercase().contains(&want)).take(200).map(|(i, x)| format!("{}\t{}", i + 1, first(x, 2000))).collect();
+        if l.is_empty() { "Nothing in that file has those words.".into() } else { l.join("\n") }
+    })
+}
+
 /// A new file beside `p` that nobody had before: what stands there already is never touched.
 fn beside(p: &Path, name: &dyn Fn(u32) -> String) -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
     for n in 1..1000 {

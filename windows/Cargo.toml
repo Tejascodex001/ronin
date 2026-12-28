@@ -14,6 +14,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 fancy-regex = "0.22"
 flate2 = "1"
 crc32fast = "1"
+xmlparser = "0.13"
 url = "2"
 # TLS comes from the system (Schannel), so there is none of our own to load or carry.
 ureq = { version = "3.6", default-features = false, features = ["native-tls"] }

@@ -26,7 +26,7 @@ impl Did {
 /// Tools that change something, or work something out.
 const ACTS: [&str; 18] = ["write_sheet", "write_document", "write_slides", "notes_done", "run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
 /// Tools that only look. Anything else may have made the change he speaks of.
-const LOOKS: [&str; 13] = ["find_duplicates", "notes_todo", "read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
+const LOOKS: [&str; 14] = ["read_document", "find_duplicates", "notes_todo", "read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
 
 pub fn acted(d: &Did) -> bool {
     d.is(&ACTS)

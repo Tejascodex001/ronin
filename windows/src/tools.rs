@@ -109,6 +109,7 @@ pub const ALL: &[Tool] = tools! {
     big "write_sheet" "Make an Excel file, or change one. Looks, formulas and other sheets stay as they are. Always use this for them, not clicks and no program. Totals as formulas, such as =SUM(B2:B6)." ["path" "string" "Ends in .xlsx" true, "rows" "string" "A table: one row per line, commas between the cells, the headings first" false, "at" "string" "Its first cell, normally A1. For a file that is there: end to add below the others, or a cell" false, "cells" "steps" "Single cells: {cell:C5, value:a number, a text or =formula}" false, "sheet" "string" "Name of the sheet, the first one if left out" false, "new_sheet" "boolean" "Add it as a new sheet to a file that is there" false, "chart" "object" "Only in a new file: {type:bar, line or pie, title, labels:A2:A6, values:B2:B6}" false]
     big "write_document" "Make a Word file: a letter, an invoice, a report. Or replace words in one that is there; its looks stay. Always use this for them, not clicks and no program. Work out sums first. What the user must still fill in stands in [square brackets]." ["path" "string" "Ends in .docx" true, "text" "string" "The whole document. # Title, ## Heading, - point, 1. numbered, **bold**, --- a line across, >> at the right, such as a date, | Item | Amount | a table row, the first is the head, === a new page. An empty line makes a gap" false, "changes" "steps" "Each one {old, new}: words as they stand inside one line, and what stands there instead" false]
     big "write_slides" "Make a PowerPoint file, the whole deck in one call. Gather the facts first, then little per slide: a title that says the point and at most five short lines." ["path" "string" "Ends in .pptx" true, "slides" "steps" "In their order, the first is the title slide. Each one {title, text:one point per line, notes} and what it needs of {picture:a file, or two to four words for a free one from the web, chart:name: number per line, table:rows with | between the cells, number:one big number, label, quote, author, left_title, left, right_title, right}" true, "look" "string" "dark or light" false, "colour" "string" "Such as #4FB3BF" false]
+    big "read_document" "Read a PDF, Word, Excel, PowerPoint, OpenDocument or RTF file, or find words in it. Excel comes with the cell before each value." ["path" "string" "The file" true, "find" "string" "Only the pages, slides, rows or lines with these words" false, "from" "integer" "Page, slide, row or line to begin at" false, "sheet" "string" "Only this sheet" false]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -263,7 +264,7 @@ fn link(a: &Args) -> Result<Url, String> {
     Url::parse(&t).ok().filter(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| h.contains('.') || h == "localhost" || h.starts_with('['))).ok_or("That is no link to a web page.".into())
 }
 /// These read something of yours, or a stranger's words on your screen.
-const YOURS: &[&str] = &["read_file", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
+const YOURS: &[&str] = &["read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
 const WINDOWS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
 /// These need the mouse, the keyboard or the window in front, so only one job at a time does them.
 const HANDS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "quit_app", "arrange_window"];
@@ -288,7 +289,7 @@ pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
         asked = true;
     }
     let room = match name {
-        "read_file" => h.room * 2,
+        "read_file" | "read_document" => h.room * 2,
         "search_files" => h.room * 11 / 6,
         "run_command" => h.room * 7 / 6,
         "notes_todo" => h.room * 3 + 2000,
@@ -455,8 +456,21 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             front.step(&format!("Searching for {}", first(&a.text("text"), 40)));
             files::search(&a.body("text"), &home("folder"), &a.text("kind"))
         }
-        "read_file" => {
-            front.step(&format!("Reading {}", short(&at("path"))));
+        "read_file" | "read_document" => {
+            let p = at("path");
+            let find = Some(a.text("find")).filter(|s| !s.is_empty());
+            front.step(&match &find {
+                Some(f) => format!("Looking for {} in {}", first(f, 40), short(&p)),
+                None => format!("Reading {}", short(&p)),
+            });
+            // The rules on where he may look come before the first letter is read.
+            if !files::closed(&p) && p.is_file() && crate::papers::kind(&p).is_some() {
+                let part = crate::papers::Part { from: count("from").unwrap_or(1), find, sheet: Some(a.text("sheet")).filter(|s| !s.is_empty()), room: h.room * 2 - 900 };
+                return crate::papers::read(&p, &part, &h.stop).unwrap_or_else(failed);
+            }
+            if let Some(f) = find {
+                return files::within(&p, &f);
+            }
             files::read(&at("path"), count("from").unwrap_or(1), count("to"))
         }
         "write_file" => {

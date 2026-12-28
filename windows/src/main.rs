@@ -19,6 +19,7 @@ mod making;
 mod notes;
 mod office;
 mod outside;
+mod papers;
 mod paths;
 mod pc;
 mod plan;
@@ -40,6 +41,9 @@ mod win;
 mod wire;
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--read-paper") {
+        std::process::exit(papers::child(&[]));
+    }
     #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("--bench") {
         std::process::exit(match probe::bench() {

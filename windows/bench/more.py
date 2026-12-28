@@ -1044,6 +1044,40 @@ def build_jobs(exe, box, tmp, server):
             return 'BAD', dt, 'file did not land in real home folder with expected content', out
         return 'OK', dt, 'nonexistent user folder redirected to real home folder', out
 
+    # Documents: made by him, read back through the separate reader, with a find, a page that isn't there and a broken one.
+    @add('documents_read_back', cheap=True)
+    def _(run_idx):
+        nonce = uuid.uuid4().hex[:6]
+        doc, book, pdf, bad = (box / f'Miete Größe {nonce}{e}' for e in ('.docx', '.xlsx', '.pdf', ' broken.docx'))
+        text = f'BT /F1 12 Tf 72 700 Td (Invoice {nonce}) Tj 0 -20 Td (Total 1234) Tj ET'
+        pdf.write_bytes(('%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n'
+            '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n'
+            '3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> endobj\n'
+            f'4 0 obj << /Length {len(text)} >> stream\n{text}\nendstream endobj\ntrailer << /Root 1 0 R >>\n%%EOF').encode())
+        bad.write_bytes(b'PK\x03\x04 no word/document.xml file')
+        jid = f'papers-{nonce}'
+
+        def script(ms, got):
+            r = {}
+            yield 'write_document', {'path': fwd(doc), 'text': f'# Rent {nonce}\nPay by 12 March'}
+            yield 'write_sheet', {'path': fwd(book), 'rows': f'Item,Cost\nTea {nonce},3'}
+            r['doc'] = yield 'read_file', {'path': fwd(doc)}
+            r['book'] = yield 'read_document', {'path': fwd(book), 'find': nonce}
+            r['pdf'] = yield 'read_file', {'path': fwd(pdf)}
+            r['far'] = yield 'read_document', {'path': fwd(pdf), 'from': 9}
+            r['bad'] = yield 'read_file', {'path': fwd(bad)}
+            yield json.dumps(r, ensure_ascii=False)
+
+        server.register(jid, step_script(script))
+        rc, out, dt, timed_out = run_ronin(exe, tmp, server, jid, f'make and read documents in {B}', yes=True, timeout=30)
+        if timed_out:
+            return 'BAD', dt, 'timed out', out
+        reply = ronin_reply(out)
+        for want in (f'Rent {nonce}', 'Pay by 12 March', f'A2: Tea {nonce}', f'Invoice {nonce}', 'Total 1234', 'has only 1 page', 'may be damaged'):
+            if want not in reply:
+                return 'BAD', dt, f'missing: {want}', out
+        return 'OK', dt, 'Word, Excel and PDF read by the separate reader; page and damage errors are clear', out
+
     return jobs
 
 

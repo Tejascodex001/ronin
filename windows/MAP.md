@@ -79,7 +79,7 @@ Read from the code of both apps on 28 December 2026.
 | Find files by name | Has | |
 | Find files by words inside | Partly | Text files only; Windows' own search index could do the rest |
 | Find the same file twice in a folder | Has | Compared byte by byte |
-| Read PDF, Word, Excel, PowerPoint, and pictures | Missing | Text files only today |
+| Read PDF, Word, Excel, PowerPoint, and pictures | Partly | All but pictures and scanned pages. OpenDocument and RTF too. Files with a password and the old .doc, .xls and .ppt are named as such, not read |
 | Make and change Excel files | Has | Tables, formulas, a chart, new sheets. Formulas are worked out when Excel opens the file. Not yet tried in Microsoft Office itself |
 | Make letters and invoices as Word or PDF, change words in a Word file | Partly | Word files work. PDF is missing |
 | Make presentations, with free pictures | Has | PowerPoint files. Keynote files can't exist on Windows |

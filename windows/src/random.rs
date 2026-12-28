@@ -285,14 +285,14 @@ fn outside_text() {
         "\u{e000}0\u{e001}",
     ];
     let tools = [
-        "read_file", "write_file", "write_sheet", "write_document", "write_slides", "edit_file", "trash_file", "move_file",
+        "read_file", "read_document", "write_file", "write_sheet", "write_document", "write_slides", "edit_file", "trash_file", "move_file",
         "run_command", "open_url", "open_file", "read_page", "web_search",
         "look_at_screen", "add_event", "change_event", "add_reminder",
         "take_note", "notes_done", "draft_email", "set_brightness",
         "open_settings", "arrange_window", "unknown_tool",
     ];
     let sources = [
-        "read_file", "search_files", "list_folder", "find_files",
+        "read_file", "read_document", "search_files", "list_folder", "find_files",
         "run_command", "read_page", "web_search", "read_clipboard", "test_page", "notes_todo", "find_duplicates"];
     let n = 1500;
     let mut talk = Talk::default();
