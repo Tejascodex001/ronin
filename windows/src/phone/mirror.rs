@@ -42,13 +42,20 @@ impl Mirror {
         let mut v = lock(&self.view);
         match e {
             Event::Begun(t) => {
-                *v = Snapshot { turn: v.turn + 1, you: t.clone(), busy: true, ask: v.ask.take(), ..Default::default() };
+                *v = Snapshot { turn: v.turn + 1, you: t.clone(), busy: true, ask: v.ask.take(), choice: v.choice.take(), ..Default::default() };
             }
             Event::Step(t) => v.steps.push(t.clone()),
             Event::Words(t) => v.reply = t.clone(),
             Event::Answer { text, by, .. } => (v.reply, v.by) = (text.clone(), by.clone()),
             Event::Question { id, title, detail, .. } => v.ask = Some((*id, title.clone(), detail.clone())),
+            Event::Choice { id, title, detail, options } => {
+                let options = options.iter().enumerate().map(|(i, o)| ((i + 1).to_string(), o.0.clone(), o.1.clone())).collect();
+                v.choice = Some(Choice { id: *id, title: title.clone(), detail: detail.clone(), options });
+            }
             Event::Over(id) => {
+                if v.choice.as_ref().is_some_and(|a| a.id == *id) {
+                    v.choice = None
+                }
                 if v.ask.as_ref().is_some_and(|a| a.0 == *id) {
                     v.ask = None
                 }
@@ -86,7 +93,7 @@ impl Host for Mirror {
     fn snapshot(&self) -> Snapshot {
         let mut v = lock(&self.view).clone();
         v.mood = match () {
-            _ if v.ask.is_some() => "asking",
+            _ if v.ask.is_some() || v.choice.is_some() => "asking",
             _ if v.busy && v.steps.is_empty() => "thinking",
             _ if v.busy => "working",
             _ => "idle",
@@ -97,6 +104,9 @@ impl Host for Mirror {
     }
     fn send(&self, order: Order) {
         let _ = lock(&self.orders).send(order);
+    }
+    fn pick(&self, id: u64, option: Option<String>) {
+        self.send(Order::Pick { id, n: option.and_then(|n| n.parse().ok()).unwrap_or(0) });
     }
 }
 /// What the picture says. The code stands behind the #, so no browser sends it anywhere by itself.
@@ -133,6 +143,13 @@ fn follows_the_panel() {
     m.hear(&Event::Side { id: 1, title: "News".into(), state: Side::Done, text: "Nothing new.".into() });
     let v = m.snapshot();
     assert_eq!((v.mood.as_str(), v.reply.as_str(), v.by.as_str()), ("idle", "Done.\n\nNews: Nothing new.", "Claude"));
+    m.hear(&Event::Choice { id: 5, title: "Which one?".into(), detail: String::new(), options: vec![("A".into(), String::new()), ("B".into(), "the other".into())] });
+    assert_eq!((m.snapshot().mood.as_str(), m.snapshot().choice.unwrap().options[1].clone()), ("asking", ("2".into(), "B".into(), "the other".into())));
+    m.pick(5, Some("2".into()));
+    m.pick(5, None);
+    assert!(matches!((rx.recv(), rx.recv()), (Ok(Order::Pick { id: 5, n: 2 }), Ok(Order::Pick { id: 5, n: 0 }))));
+    m.hear(&Event::Over(5));
+    assert!(m.snapshot().choice.is_none());
     m.clear();
     assert_eq!((m.snapshot().turn, m.snapshot().reply), (1, String::new()));
     m.send(Order::Stop);

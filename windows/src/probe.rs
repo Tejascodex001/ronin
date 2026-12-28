@@ -930,6 +930,20 @@ fn panel(d: &mut WinDesk) -> Res<()> {
     d.keys(id, "enter")?;
     pause(220);
     ensure(answer(id)?.trim() == "No", "Enter did not say No.")?;
+    // A list to pick from.
+    let l = d.look(id)?;
+    d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "which one", true)?;
+    d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
+    pause(900);
+    std::fs::write("panel-list.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
+    let l = d.look(id)?;
+    d.press(id, item(&l, |i| i.name.contains("Visual Studio Code"))?, Press::Once)?;
+    pause(200);
+    if let Ok(b) = item(&d.look(id)?, |i| i.name == "Choose") {
+        d.press(id, b, Press::Once)?;
+        pause(200);
+    }
+    ensure(answer(id)?.trim() == "Number 2 it is.", &format!("The list gave: {}", answer(id)?))?;
     about(d, id)?;
     // Two jobs at once: he can still be told things, and Stop stays for as long as one of them runs.
     let wait = |has: &str| -> Res<()> {

@@ -1,6 +1,6 @@
 //! What a sentence you said aloud is for: a request, an answer to a question, a word to be quiet, or nothing at all.
 use crate::{everyday, sound, terms};
-use crate::text::has;
+use crate::text::{has, swap};
 
 /// What goes on while you talk.
 #[derive(Clone, Debug, Default)]
@@ -12,6 +12,8 @@ pub struct Scene {
     pub working: bool,
     /// He waits for a Yes or No; `true`: about something serious.
     pub question: Option<bool>,
+    /// What he lets you pick from.
+    pub options: Vec<String>,
     /// The microphone stays on, so others may be heard too.
     pub open: bool,
     /// A browser is in front, so "new time" is a new tab.
@@ -26,6 +28,8 @@ pub enum Do {
     Nothing,
     Stop,
     Reply(bool),
+    /// The one with this number out of his list, from 1. 0: none of them.
+    Pick(usize),
     /// Only to be shown.
     Tell(&'static str),
     Ask(String),
@@ -52,6 +56,36 @@ fn yes(t: &str) -> Option<bool> {
         return Some(true);
     }
     has(t, r"^(?:(?:no|nope|don'?t|do not|cancel|stop|please|ronin|do it|send it)[,. ]*)+[!.]*$").then_some(false)
+}
+/// Which of these you said: by its name, a part of it, its number, or what sounds nearly like it.
+pub fn pick(said: &str, all: &[String]) -> Option<usize> {
+    let t = swap(said.trim(), r"[.!?]+$", "");
+    if has(&t, r"^(?:(?:no|nope|none|neither|nothing|cancel|never ?mind|don'?t|of|them|these|please|thanks|thank you)[,. ]*)+$") {
+        return Some(0);
+    }
+    let t = swap(&t, r"^(?:(?:please|use|pick|choose|open|take|i mean|the|option|number)[, ]+)+|(?: (?:one|please))+$", "");
+    let (k, names) = (sound::key(&t), all.iter().map(|n| sound::key(n)).collect::<Vec<_>>());
+    if let Some(i) = names.iter().position(|n| *n == k) {
+        return Some(i + 1);
+    }
+    const NUMBERS: [&[&str]; 10] = [&["one", "first"], &["two", "to", "too", "second"], &["three", "third"], &["four", "for", "fourth"], &["five", "fifth"], &["six", "sixth"], &["seven", "seventh"], &["eight", "eighth"], &["nine", "ninth"], &["ten", "tenth"]];
+    let n = k.parse().ok().or_else(|| NUMBERS.iter().position(|w| w.contains(&&k[..])).map(|i| i + 1)).or_else(|| (k == "last").then_some(all.len()));
+    if let Some(n) = n.filter(|n| (1..=all.len()).contains(n)) {
+        return Some(n);
+    }
+    if k.chars().count() < 3 {
+        return None;
+    }
+    // A part of a name counts only when it fits a single one.
+    let part = |f: &dyn Fn(&String) -> bool| { let l: Vec<usize> = (0..names.len()).filter(|i| f(&names[*i])).collect(); (l.len() == 1).then(|| l[0] + 1) };
+    if names.iter().filter(|n| n.contains(&k)).count() > 1 && names.iter().filter(|n| n.starts_with(&k)).count() != 1 {
+        return None;
+    }
+    part(&|n| n.starts_with(&k)).or_else(|| part(&|n| n.contains(&k))).or_else(|| part(&|n| n.len() > 3 && k.contains(n.as_str()))).or_else(|| {
+        let mut l: Vec<(f64, usize)> = all.iter().enumerate().map(|(i, n)| (sound::gap(n, &t), i + 1)).collect();
+        l.sort_by(|a, b| a.0.total_cmp(&b.0));
+        (l[0].0 < 0.25 && l.get(1).is_none_or(|x| x.0 > l[0].0 + 0.1)).then(|| l[0].1)
+    })
 }
 /// His own voice out of the speakers. The end of what he said may come a while after it, as one long sentence.
 fn echo(t: &str, s: &Scene) -> bool {
@@ -92,7 +126,14 @@ pub fn meant(raw: &str, s: &Scene) -> Do {
             return Do::Nothing;
         }
     }
-    if let Some(serious) = s.question {
+    if !s.options.is_empty() {
+        match pick(&t, &s.options) {
+            Some(n) => return Do::Pick(n),
+            None if halts(&t) => return Do::Stop,
+            None if t.split_whitespace().count() < 6 => return Do::Tell("I don't see that one in the list."),
+            None => {}
+        }
+    } else if let Some(serious) = s.question {
         match yes(&t) {
             // Somebody else in the room, or the TV, could have said it.
             Some(true) if serious && s.open => return Do::Tell("This one is serious. Click Yes, or hold the key and say yes."),
@@ -122,6 +163,15 @@ mod tests {
     use super::*;
     fn ask(s: &str) -> Do {
         Do::Ask(s.into())
+    }
+    #[test]
+    fn one_of_a_list() {
+        let l: Vec<String> = ["Visual Studio 2022", "Visual Studio Code", "Obsidian"].map(String::from).into();
+        for (t, want) in [("Visual Studio Code.", Some(2)), ("the second one", Some(2)), ("To.", Some(2)), ("Number three", Some(3)), ("code", Some(2)), ("visual studio", None), ("Obsidian please", Some(3)), ("obsidien", Some(3)), ("None of them.", Some(0)), ("the last one", Some(3)), ("seven", None), ("make it blue", None)] {
+            assert_eq!(pick(t, &l), want, "{t}");
+        }
+        let s = Scene { open: true, working: true, question: Some(false), options: l, ..Default::default() };
+        assert_eq!((meant("The first one.", &s), meant("stop", &s), meant("Zebra.", &s)), (Do::Pick(1), Do::Stop, Do::Tell("I don't see that one in the list.")));
     }
     #[test]
     fn what_you_said_is_for() {

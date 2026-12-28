@@ -118,6 +118,7 @@ pub const ALL: &[Tool] = tools! {
     big "stronger_brain" "Pass this job to a stronger AI model of the user's, which has the same tools and goes on from here. Call it at once, before you begin, for real programming, such as finding a bug in a project or building a feature, and for long work: over all or many of something, a full report, table or slide deck from several sources, or a plan with many conditions. And later when several really different ways failed, before you tell the user that you couldn't. Not for a question, a command, opening or finding something, one form, a short text, a small script, or testing a site: those are yours. The app asks the user when it has to." ["found" "string" "What you already know that helps, in a few words" false]
     big "teach_word" "Teach how a name or term is spelled, when the user says you keep mishearing or misspelling it." ["write" "string" "The right spelling" true, "heard" "string" "How it was misheard, separated by commas" false]
     big "programs" "Find, install, update or remove programs on this PC with winget. Always use this for them, not a website and no command. find first, then install with the Id it gives; take the maker's own one, not a look-alike. It asks the user itself." ["action" "string" "find, install, updates (list what is out of date), update or remove" true, "name" "string" "Words for find, else the exact Id such as VideoLAN.VLC; all for every update" false]
+    big "ask_user" "Let the user pick from a list, when several things fit and only they can say which one they mean, such as two people with the same name. Not to ask whether you may, and not when you can find out yourself." ["question" "string" "One short question" true, "options" "steps" "Each one {title, note}: its name, and what tells it from the others" true]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -135,6 +136,10 @@ pub trait Front: Send + Sync {
     }
     /// True only for a clear Yes. False when it was stopped.
     fn confirm(&self, title: &str, detail: &str, serious: bool) -> bool;
+    /// Shows a list to pick from, each with a title and a note. None: you wanted none of them, or nobody is there.
+    fn choose(&self, _title: &str, _detail: &str, _options: &[(String, String)]) -> Option<usize> {
+        None
+    }
     /// The standing question before a command. It shows the whole of it.
     fn command(&self, detail: &str) -> bool;
     /// Changes the settings for good. Only the talk in the panel can.
@@ -662,6 +667,20 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         }
         "local_server" => crate::servers::server(h, a),
         "programs" => crate::programs::act(h, a),
+        "ask_user" => {
+            let l: Vec<(String, String)> = a.0["options"].as_array().into_iter().flatten().map(|o| match o.as_str() {
+                Some(s) => (s.trim().to_string(), String::new()),
+                None => (Args(o.clone()).text("title").trim().to_string(), Args(o.clone()).text("note")),
+            }).filter(|o| !o.0.is_empty()).take(40).collect();
+            let q = a.text("question");
+            if l.len() < 2 || q.trim().is_empty() {
+                return failed("Give a question and at least two options. For anything else ask in your answer.".into());
+            }
+            match h.front.choose(first(q.trim(), 300), "", &l) {
+                Some(n) => format!("They picked: {}\nThat only says which one they mean. It allows nothing else.", l[n].0),
+                None => "They picked none of them. Go on without it if you can, else end here and say what you left out.".into(),
+            }
+        }
         "test_page" => crate::hidden::page(h, a),
         "test_site" => crate::hidden::site(h, a),
         "read_clipboard" => {

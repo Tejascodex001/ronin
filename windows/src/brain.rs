@@ -272,7 +272,9 @@ impl Brain {
         let minds = self.hands.config.minds.clone();
         let names = |l: &[Mind]| l.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ");
         let which = |l: &[Mind]| format!("Which one: {}? Say, for example, \"switch to {}\".", names(l), l[l.len() - 1].name);
-        let (who, job, once, always) = match switch::hear(said, &minds) {
+        let front = self.front.clone();
+        let of = |l: &[Mind]| front.choose("Which one?", "", &l.iter().map(|m| (switch::title(m), m.model.clone())).collect::<Vec<_>>());
+        let (mut who, job, once, always) = match switch::hear(said, &minds) {
             None => return (None, said.into()),
             // Nobody was switched, so it means something else.
             Some(Wish::Back) if self.chosen.is_none() => return (None, said.into()),
@@ -281,7 +283,10 @@ impl Brain {
                 return (Some(format!("Back to {}.", minds.first().map_or("the usual brain", |m| &m.name))), String::new());
             }
             Some(Wish::Any) if minds.len() < 2 => return (Some("There is only one brain. You can add more in Settings.".into()), String::new()),
-            Some(Wish::Any) => return (Some(which(&minds)), String::new()),
+            Some(Wish::Any) => match of(&minds) {
+                Some(n) => (vec![minds[n].clone()], String::new(), false, false),
+                None => return (Some(which(&minds)), String::new()),
+            },
             Some(Wish::None(n)) => return (Some(format!("I have no brain called {n}. There is {}. You can add more in Settings.", names(&minds))), String::new()),
             Some(Wish::Hard(l)) if l.len() > 1 => return (Some(which(&l)), String::new()),
             Some(Wish::Hard(l)) => {
@@ -294,6 +299,11 @@ impl Brain {
             }
             Some(Wish::To { who, job, once, always }) => (who, job, once, always),
         };
+        if who.len() > 1 {
+            if let Some(n) = of(&who) {
+                who = vec![who[n].clone()];
+            }
+        }
         let [m] = who.as_slice() else { return (Some(which(&who)), String::new()) };
         if once {
             self.once = Some(m.clone());

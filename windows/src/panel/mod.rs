@@ -64,6 +64,7 @@ const STEP: i32 = 17;
 const ANSWER: i32 = 18;
 const QUIT: i32 = 19;
 const SHOW: i32 = 20;
+const PICKS: i32 = 21;
 /// The mark on a message that carries a file's path from "Ask Ronin".
 const ABOUT: usize = 0x726f_6e69;
 thread_local! {
@@ -253,7 +254,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     let _ = InvalidateRect(Some(h), Some(&r), true);
                 }
             }
-            if w.0 >> 16 == 0 || w.0 >> 16 == CBN_SELCHANGE as usize {
+            // Going through the list with the arrows picks nothing yet.
+            if w.0 >> 16 == 0 || w.0 as u16 != PICKS as u16 && w.0 >> 16 == CBN_SELCHANGE as usize {
                 post(h, ACTION, w.0 & 65535)
             }
         }
@@ -375,6 +377,8 @@ struct Question {
     id: u64,
     body: String,
     serious: bool,
+    /// A list to pick from. Empty: it is about Yes or No.
+    options: Vec<(String, String)>,
     since: Instant,
 }
 struct Beside {
@@ -596,7 +600,9 @@ impl Panel {
         }
         focus(ctrl(
             self.h,
-            if self.question.is_some() {
+            if self.picks() {
+                PICKS
+            } else if self.question.is_some() {
                 NO
             } else if self.settings.is_some() {
                 settings::LIST
@@ -705,6 +711,10 @@ impl Panel {
             self.layout();
         }
     }
+    /// Whether he lets you pick from a list right now.
+    fn picks(&self) -> bool {
+        self.question.as_ref().is_some_and(|q| !q.options.is_empty())
+    }
     fn layout(&self) {
         let h = self.h;
         let mut r = RECT::default();
@@ -731,13 +741,24 @@ impl Panel {
         for &id in hidden {
             show(ctrl(h, id), false);
         }
+        let list = asking && self.picks();
+        if !list {
+            show(ctrl(h, PICKS), false);
+        }
         place(h, STEP, 20, 18, w - 248, 28);
         if !asking {
             place(h, NEW, w - 210, 10, 78, 32);
             place(h, SETTINGS, w - 124, 10, 104, 32);
         }
-        place(h, ANSWER, 20, 58, w - 40, b - 138);
+        // A list needs its room more than the question over it.
+        let top = if !list { b - 138 } else if self.question.as_ref().is_some_and(|q| q.body.trim().contains('\n')) { (b - 138) / 3 } else { 34 };
+        place(h, ANSWER, 20, 58, w - 40, top);
+        if list {
+            place(h, PICKS, 20, 66 + top, w - 40, b - 146 - top);
+        }
         if asking {
+            set(ctrl(h, YES), if list { "&Choose" } else { "&Yes" });
+            set(ctrl(h, NO), if list { "&None" } else { "&No" });
             place(h, YES, w - 224, b - 58, 98, 38);
             place(h, NO, w - 116, b - 58, 96, 38);
             place(h, STOP, 20, b - 58, 90, 38);
@@ -790,13 +811,21 @@ impl Panel {
         );
     }
     fn reply(&mut self, yes: bool) {
+        let n = if !yes { 0 } else if self.picks() { (send(ctrl(self.h, PICKS), LB_GETCURSEL, 0, 0) + 1).max(0) as usize } else { 1 };
+        if yes && n == 0 {
+            return focus(ctrl(self.h, PICKS));
+        }
+        self.pick(n)
+    }
+    /// 0 is No or none of them, 1 is Yes or the first.
+    fn pick(&mut self, n: usize) {
         if self
             .question
             .as_ref()
             .is_some_and(|q| q.since.elapsed() >= Duration::from_millis(600))
         {
             if let Some(q) = self.question.take() {
-                self.send(Order::Reply { id: q.id, yes });
+                self.send(if q.options.is_empty() { Order::Reply { id: q.id, yes: n > 0 } } else { Order::Pick { id: q.id, n } });
                 self.step = if self.working { "Working" } else { "Ronin" }.into();
                 self.layout();
                 self.draw();
@@ -881,13 +910,24 @@ impl Panel {
                     self.step = "Ronin".into()
                 }
             }
-            Event::Question {
-                id,
-                title,
-                detail,
-                serious,
-            } => {
+            e @ (Event::Question { .. } | Event::Choice { .. }) => {
+                let (id, title, detail, serious, options) = match e {
+                    Event::Question { id, title, detail, serious } => (id, title, detail, serious, vec![]),
+                    Event::Choice { id, title, detail, options } => (id, title, detail, false, options),
+                    _ => return,
+                };
                 self.leave_settings();
+                let list = ctrl(self.h, PICKS);
+                send(list, LB_RESETCONTENT, 0, 0);
+                for (i, (t, note)) in options.iter().enumerate() {
+                    let line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let s = HSTRING::from(format!("{}   {}{}{}", i + 1, line(t), if note.trim().is_empty() { "" } else { "  ·  " }, line(note)));
+                    send(list, LB_ADDSTRING, 0, s.as_ptr() as _);
+                }
+                send(list, LB_SETCURSEL, 0, 0);
+                if self.config.speak {
+                    win::voice::say(&[vec![title.clone()], options.iter().take(6).map(|o| o.0.clone()).collect()].concat().join(". "))
+                }
                 accessible(
                     ctrl(self.h, NO),
                     PROPID_ACC_DESCRIPTION,
@@ -895,8 +935,9 @@ impl Panel {
                 );
                 self.question = Some(Question {
                     id,
-                    body: format!("{title}\n\n{detail}"),
+                    body: if detail.trim().is_empty() { title } else { format!("{title}\n\n{detail}") },
                     serious,
+                    options,
                     since: Instant::now(),
                 });
             }
@@ -1151,6 +1192,7 @@ pub fn run(link: Link) -> Res<()> {
             send(ctrl(h, ANSWER), EM_SETLIMITTEXT, 0x7ffffffe, 0);
             let ask = child(h, ASK, w!("EDIT"), "", WS_TABSTOP.0 | ES_AUTOHSCROLL as u32)?;
             label(ask, "Ask Ronin");
+            label(child(h, PICKS, w!("LISTBOX"), "", WS_TABSTOP.0 | WS_VSCROLL.0 | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32)?, "List");
             send(
                 ask,
                 windows::Win32::UI::Controls::EM_SETCUEBANNER,
@@ -1307,6 +1349,10 @@ pub fn run(link: Link) -> Res<()> {
                     {
                         continue;
                     }
+                    if key == 13 && panel.picks() && matches!(id, PICKS | YES | NO) {
+                        panel.reply(id != NO);
+                        continue;
+                    }
                     if key == 13 {
                         // Enter on Stop or on the text must never authorize a step.
                         // Serious Yes still requires an explicit click or Space.
@@ -1334,6 +1380,13 @@ pub fn run(link: Link) -> Res<()> {
             if !IsDialogMessageW(h, &msg).as_bool() {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+            }
+            if m == WM_LBUTTONUP && !msg.hwnd.is_invalid() && msg.hwnd == ctrl(h, PICKS) && panel.picks() {
+                // One click on a line is enough. The other half says whether it was below the last one.
+                let at = send(msg.hwnd, LB_ITEMFROMPOINT, 0, msg.lParam.0);
+                if at >> 16 == 0 {
+                    panel.pick(at as usize + 1)
+                }
             }
             if !msg.hwnd.is_invalid() && msg.hwnd == ctrl(h, ANSWER) {
                 panel.mouse(m, msg.lParam)
@@ -1379,6 +1432,14 @@ pub fn demo() -> Res<()> {
                     let _ = tx.send(Event::Begun(s));
                     let _ = tx.send(Event::Thing(f));
                     let _ = tx.send(Event::Answer { text: "Ronin demo.txt is **ready**. More is on [their page](https://example.com/a), and in ~\\ too.".into(), by: "Ronin".into(), ok: true });
+                    let _ = tx.send(Event::Idle);
+                }
+                Order::Ask(s) if s == "which one" => {
+                    let _ = tx.send(Event::Begun(s));
+                    let _ = tx.send(Event::Choice { id: 2, title: "Which one?".into(), detail: String::new(), options: vec![("Visual Studio 2022".into(), String::new()), ("Visual Studio Code".into(), "the small one".into()), ("Visual Studio Installer".into(), String::new())] });
+                }
+                Order::Pick { n, .. } => {
+                    let _ = tx.send(Event::Answer { text: format!("Number {n} it is."), by: "Ronin".into(), ok: true });
                     let _ = tx.send(Event::Idle);
                 }
                 Order::Near => {

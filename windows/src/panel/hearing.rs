@@ -235,6 +235,7 @@ impl Panel {
             ended,
             working: self.busy(),
             question: self.question.as_ref().map(|q| q.serious),
+            options: self.question.as_ref().map_or(vec![], |q| q.options.iter().map(|o| o.0.clone()).collect()),
             open: self.ears.live,
             browser: n.browser,
             there: n.there.clone(),
@@ -305,6 +306,7 @@ impl Panel {
                 self.say("Stopped")
             }
             Do::Reply(yes) => self.reply(yes),
+            Do::Pick(n) => self.pick(n),
             Do::Tell(s) => {
                 self.peek();
                 self.say(s)

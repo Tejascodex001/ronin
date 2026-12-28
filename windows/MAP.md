@@ -21,7 +21,7 @@ Read from the code of both apps on 28 December 2026.
 | Correct him while he works | Has | |
 | Side jobs that run beside the main one | Has | Each with its own stop; up to two at once, one with a server of your own; none with the brain on this PC, which does one thing at a time |
 | Stop, and Esc twice | Has | |
-| Answers a question by voice, or picks from a list | Partly | Yes and no by voice; with the microphone left on, a serious question still wants a click or the key. No list to choose from |
+| Answers a question by voice, or picks from a list | Has | By name, by number, by a click or on the phone. With the microphone left on, a serious question still wants a click or the key |
 
 ## Things done at once, without a brain
 
@@ -29,7 +29,7 @@ Read from the code of both apps on 28 December 2026.
 | --- | --- | --- |
 | Open an app, a site or a folder by name | Has | |
 | "Open WhatsApp and Notes", two or three quick things in one sentence | Has | |
-| Asks which app when several fit | Partly | The brain asks; there is no list to click |
+| Asks which app when several fit | Has | A list to click. The brain can also ask with one, such as which of two people |
 | Volume, mute, louder, play, pause, next | Has | |
 | Timer, time, date, battery, sums, notes | Has | |
 | Screen brightness | Has, not tried on a real PC | The test machine has no screen of its own |

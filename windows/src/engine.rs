@@ -21,6 +21,8 @@ pub enum Order {
     Ask(String),
     /// Your answer to the question with this number.
     Reply { id: u64, yes: bool },
+    /// An answer to `Event::Choice`: the number of the one you want, from 1. 0: none of them.
+    Pick { id: u64, n: usize },
     Stop,
     /// The panel was opened, so a request is likely to follow.
     Wake,
@@ -56,6 +58,8 @@ pub enum Event {
     Answer { text: String, by: String, ok: bool },
     /// Must be shown whole and answered by you. `serious`: No is the button that Enter presses.
     Question { id: u64, title: String, detail: String, serious: bool },
+    /// Must be answered by you too: one of these, each with a title and a note, or none.
+    Choice { id: u64, title: String, detail: String, options: Vec<(String, String)> },
     /// The question is over: answered, here or on the phone, or stopped.
     Over(u64),
     /// A file he worked with. Its name in an answer can be clicked.
@@ -101,7 +105,8 @@ struct Shared {
 #[derive(Default)]
 struct Asks {
     open: Mutex<()>,
-    slot: Mutex<Option<(u64, Sender<bool>)>>,
+    /// The answer is a number: 0 for No or none of them, 1 for Yes or the first.
+    slot: Mutex<Option<(u64, Sender<usize>)>>,
     count: AtomicU64,
 }
 /// Held while the brain for this computer is fetched or taken away.
@@ -123,6 +128,40 @@ impl Stage {
     fn send(&self, e: Event) {
         let _ = self.events.lock().unwrap_or_else(|e| e.into_inner()).send(e);
     }
+    /// Asks you and waits. None when it was stopped, or nobody is there.
+    fn put(&self, title: &str, event: impl FnOnce(u64, String) -> Event) -> Option<usize> {
+        if self.alone {
+            return None;
+        }
+        let _mine = loop {
+            match self.asks.open.try_lock() {
+                Ok(g) => break g,
+                Err(std::sync::TryLockError::Poisoned(g)) => break g.into_inner(),
+                Err(_) if self.stop.load(SeqCst) => return None,
+                Err(_) => std::thread::sleep(Duration::from_millis(30)),
+            }
+        };
+        let id = self.asks.count.fetch_add(1, SeqCst) + 1;
+        let (tx, rx) = channel();
+        *self.asks.slot.lock().unwrap() = Some((id, tx));
+        let title = self.side.as_ref().map_or(title.to_string(), |s| format!("{}: {title}", s.1));
+        self.send(event(id, title.clone()));
+        let n = loop {
+            if self.stop.load(SeqCst) {
+                break None;
+            }
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(n) => break Some(n),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(_) => break None,
+            }
+        };
+        *self.asks.slot.lock().unwrap() = None;
+        // Also when it was answered: that may have been on the phone.
+        self.send(Event::Over(id));
+        trail::add(&format!("  asked: {title} -> {}", match n { Some(0) => "no".into(), Some(1) => "yes, or the first".into(), Some(n) => format!("number {n}"), None => "stopped".to_string() }));
+        n
+    }
 }
 impl Front for Stage {
     fn step(&self, t: &str) {
@@ -137,37 +176,10 @@ impl Front for Stage {
         }
     }
     fn confirm(&self, title: &str, detail: &str, serious: bool) -> bool {
-        if self.alone {
-            return false;
-        }
-        let _mine = loop {
-            match self.asks.open.try_lock() {
-                Ok(g) => break g,
-                Err(std::sync::TryLockError::Poisoned(g)) => break g.into_inner(),
-                Err(_) if self.stop.load(SeqCst) => return false,
-                Err(_) => std::thread::sleep(Duration::from_millis(30)),
-            }
-        };
-        let id = self.asks.count.fetch_add(1, SeqCst) + 1;
-        let (tx, rx) = channel();
-        *self.asks.slot.lock().unwrap() = Some((id, tx));
-        let title = self.side.as_ref().map_or(title.to_string(), |s| format!("{}: {title}", s.1));
-        self.send(Event::Question { id, title: title.clone(), detail: detail.into(), serious });
-        let yes = loop {
-            if self.stop.load(SeqCst) {
-                break None;
-            }
-            match rx.recv_timeout(Duration::from_millis(50)) {
-                Ok(y) => break Some(y),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(_) => break None,
-            }
-        };
-        *self.asks.slot.lock().unwrap() = None;
-        // Also when it was answered: that may have been on the phone.
-        self.send(Event::Over(id));
-        trail::add(&format!("  asked: {title} -> {}", match yes { Some(true) => "yes", Some(false) => "no", None => "stopped" }));
-        yes.unwrap_or(false)
+        self.put(title, |id, title| Event::Question { id, title, detail: detail.into(), serious }) == Some(1)
+    }
+    fn choose(&self, title: &str, detail: &str, options: &[(String, String)]) -> Option<usize> {
+        self.put(title, |id, title| Event::Choice { id, title, detail: detail.into(), options: options.to_vec() })?.checked_sub(1).filter(|n| *n < options.len())
     }
     fn thing(&self, p: &std::path::Path) {
         self.send(Event::Thing(p.into()));
@@ -442,10 +454,11 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                             let _ = jobs.send(Job::Ask(t));
                         }
                     }
-                    Order::Reply { id, yes } => {
+                    Order::Reply { .. } | Order::Pick { .. } => {
+                        let (id, which) = match o { Order::Reply { id, yes } => (id, yes as usize), Order::Pick { id, n } => (id, n), _ => continue };
                         if let Some((n, tx)) = &*asks.slot.lock().unwrap() {
                             if *n == id {
-                                let _ = tx.send(yes);
+                                let _ = tx.send(which);
                             }
                         }
                     }
@@ -636,7 +649,7 @@ mod tests {
         let t = s.clone();
         let j = std::thread::spawn(move || (t.confirm("a", "b", true), t.confirm("c", "d", false)));
         assert!(matches!(rx.recv().unwrap(), Event::Question { id: 1, .. }));
-        s.asks.slot.lock().unwrap().as_ref().unwrap().1.send(true).unwrap();
+        s.asks.slot.lock().unwrap().as_ref().unwrap().1.send(1).unwrap();
         assert_eq!(rx.recv().unwrap(), Event::Over(1));
         assert!(matches!(rx.recv().unwrap(), Event::Question { id: 2, .. }));
         s.stop.store(true, SeqCst);

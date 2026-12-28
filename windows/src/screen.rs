@@ -739,6 +739,17 @@ pub fn act(h: &mut Hands, name: &str, a: &Args) -> String {
     }
     r
 }
+/// The programs a name can stand for, when none is called just so: each of its words begins a word of theirs.
+pub(crate) fn fits(apps: &[String], name: &str) -> Vec<String> {
+    let n = words(&plain_name(name));
+    if n.is_empty() || n.iter().all(|w| w.len() < 2) {
+        return vec![];
+    }
+    let gone = |a: &str| has(a, r"^(?:un|de)install|\buninstall(?:er)?\b") && !n.iter().any(|w| w.contains("install"));
+    let mut l: Vec<String> = apps.iter().filter(|a| !gone(a) && { let a = words(a); n.iter().all(|w| a.iter().any(|x| x.starts_with(w.as_str()))) }).cloned().collect();
+    l.dedup();
+    l
+}
 pub fn open_app(h: &mut Hands, name: &str) -> String {
     let room = h.room;
     // The name as it was given comes first: there are programs called "... app".
@@ -747,8 +758,19 @@ pub fn open_app(h: &mut Hands, name: &str) -> String {
     let w = match r {
         Ok(w) => w,
         Err(e) => {
+            let apps = h.desk().and_then(|d| d.apps()).unwrap_or_default();
+            let mut l = fits(&apps, name);
+            // One that is there under this very name has only failed to open.
+            l.retain(|a| !a.eq_ignore_ascii_case(name.trim()) && !a.eq_ignore_ascii_case(&short));
+            if (1..=9).contains(&l.len()) {
+                let n = if l.len() == 1 { Some(0) } else { h.front.clone().choose("Which one?", "", &l.iter().map(|a| (a.clone(), String::new())).collect::<Vec<_>>()) };
+                return match n {
+                    Some(n) => open_app(h, &l[n]),
+                    None => format!("They picked none of these, so nothing was opened: {}", l.join(", ")),
+                };
+            }
             let n = name.to_lowercase();
-            let near: Vec<String> = h.desk().and_then(|d| d.apps()).unwrap_or_default().into_iter().filter(|a| { let a = a.to_lowercase(); n.split_whitespace().any(|w| w.len() > 2 && a.contains(w)) }).take(8).collect();
+            let near: Vec<String> = apps.into_iter().filter(|a| { let a = a.to_lowercase(); n.split_whitespace().any(|w| w.len() > 2 && a.contains(w)) }).take(8).collect();
             return format!("{e}{}", if near.is_empty() { String::new() } else { format!(" There are: {}", near.join(", ")) });
         }
     };
@@ -909,6 +931,14 @@ mod tests {
         let w = |e: &str| Win { exe: e.into(), ..Default::default() };
         assert!(closed(&w("cmd.exe")).is_some() && closed(&w("notepad.exe")).is_none());
         assert!(command_like(&w("explorer.exe"), "cmd /c whoami") && !command_like(&w("notepad.exe"), "cmd /c whoami"));
+    }
+    #[test]
+    fn programs_a_name_can_mean() {
+        let l: Vec<String> = ["Visual Studio 2022", "Visual Studio Code", "Uninstall Visual Studio", "Notepad", "Zoom Workplace"].map(String::from).into();
+        assert_eq!(fits(&l, "visual studio"), l[..2]);
+        assert_eq!(fits(&l, "zoom"), l[4..]);
+        assert_eq!(fits(&l, "uninstall visual studio"), l[2..3]);
+        assert!(fits(&l, "studio two").is_empty() && fits(&l, "").is_empty());
     }
     #[test]
     fn confirms_risky_grave_keys_password_and_quit() {

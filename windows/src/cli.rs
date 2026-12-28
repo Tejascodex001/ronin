@@ -25,6 +25,10 @@ impl Front for Lines {
         println!("  asks: {title} | {} -> {}", detail.replace('\n', " "), if self.yes { "yes" } else { "refused in test mode" });
         self.yes
     }
+    fn choose(&self, title: &str, _: &str, options: &[(String, String)]) -> Option<usize> {
+        println!("  asks: {title} | {} -> {}", options.iter().map(|o| format!("{} {}", o.0, o.1)).collect::<Vec<_>>().join(" | "), if self.yes { "the first" } else { "none in test mode" });
+        self.yes.then_some(0)
+    }
     fn command(&self, detail: &str) -> bool {
         // In a trial nothing can go wrong with it: it runs in a folder made for that.
         let ok = self.yes || config::trial().is_some();
