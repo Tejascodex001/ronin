@@ -35,6 +35,7 @@ use windows::{
     },
 };
 mod connect;
+mod first;
 mod geometry;
 mod hearing;
 mod menus;
@@ -434,6 +435,8 @@ struct Panel {
     settings: Option<settings::Editor>,
     fetching: bool,
     fetch_note: String,
+    /// The brain picked on the first page, while it is still coming.
+    first: Option<crate::config::Mind>,
     config: Config,
     step: String,
     plans: Option<std::sync::Arc<Keeper>>,
@@ -758,10 +761,15 @@ impl Panel {
         }
         if asking {
             set(ctrl(h, YES), if list { "&Choose" } else { "&Yes" });
-            set(ctrl(h, NO), if list { "&None" } else { "&No" });
+            let own = self.question.as_ref().is_some_and(Question::own);
+            set(ctrl(h, NO), if own { "&Later" } else if list { "&None" } else { "&No" });
             place(h, YES, w - 224, b - 58, 98, 38);
             place(h, NO, w - 116, b - 58, 96, 38);
-            place(h, STOP, 20, b - 58, 90, 38);
+            if own && !self.busy() {
+                show(ctrl(h, STOP), false);
+            } else {
+                place(h, STOP, 20, b - 58, 90, 38);
+            }
         } else {
             // While he works you can still tell him more, or ask for something else.
             let stop = if self.busy() { 108 } else { 0 };
@@ -781,7 +789,7 @@ impl Panel {
     }
     fn draw_step(&self) {
         let s = if self.question.is_some() {
-            "Ronin needs your answer"
+            if self.question.as_ref().is_some_and(Question::own) { "A brain for Ronin" } else { "Ronin needs your answer" }
         } else if self.working && !self.config.steps {
             "Working"
         } else {
@@ -817,6 +825,17 @@ impl Panel {
         }
         self.pick(n)
     }
+    /// Fills the list to pick from.
+    fn offer(&self, options: &[(String, String)]) {
+        let list = ctrl(self.h, PICKS);
+        send(list, LB_RESETCONTENT, 0, 0);
+        for (i, (t, note)) in options.iter().enumerate() {
+            let line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+            let s = HSTRING::from(format!("{}   {}{}{}", i + 1, line(t), if note.trim().is_empty() { "" } else { "  ·  " }, line(note)));
+            send(list, LB_ADDSTRING, 0, s.as_ptr() as _);
+        }
+        send(list, LB_SETCURSEL, 0, 0);
+    }
     /// 0 is No or none of them, 1 is Yes or the first.
     fn pick(&mut self, n: usize) {
         if self
@@ -825,6 +844,18 @@ impl Panel {
             .is_some_and(|q| q.since.elapsed() >= Duration::from_millis(600))
         {
             if let Some(q) = self.question.take() {
+                if q.own() {
+                    self.step = "Ronin".into();
+                    self.layout();
+                    if let Err(e) = self.picked(q.id, n) {
+                        self.step = e;
+                    }
+                    self.draw();
+                    if self.settings.is_none() {
+                        self.open();
+                    }
+                    return;
+                }
                 self.send(if q.options.is_empty() { Order::Reply { id: q.id, yes: n > 0 } } else { Order::Pick { id: q.id, n } });
                 self.step = if self.working { "Working" } else { "Ronin" }.into();
                 self.layout();
@@ -898,6 +929,11 @@ impl Panel {
                 self.step = by;
                 layout = false;
                 announce = true;
+                if self.lacks(&self.answer.clone()) {
+                    self.answer.clear();
+                    layout = true;
+                    step_changed = true;
+                }
             }
             Event::Idle => {
                 // A question that is still open belongs to a job beside this one.
@@ -917,14 +953,7 @@ impl Panel {
                     _ => return,
                 };
                 self.leave_settings();
-                let list = ctrl(self.h, PICKS);
-                send(list, LB_RESETCONTENT, 0, 0);
-                for (i, (t, note)) in options.iter().enumerate() {
-                    let line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-                    let s = HSTRING::from(format!("{}   {}{}{}", i + 1, line(t), if note.trim().is_empty() { "" } else { "  ·  " }, line(note)));
-                    send(list, LB_ADDSTRING, 0, s.as_ptr() as _);
-                }
-                send(list, LB_SETCURSEL, 0, 0);
+                self.offer(&options);
                 if self.config.speak {
                     win::voice::say(&[vec![title.clone()], options.iter().take(6).map(|o| o.0.clone()).collect()].concat().join(". "))
                 }
@@ -948,8 +977,13 @@ impl Panel {
                     return;
                 }
             }
-            Event::Fetched { text, done, .. } => {
+            Event::Fetched { text, done, ok } => {
                 self.fetched(text, done);
+                if done && ok {
+                    if let Err(e) = self.arrived() {
+                        set(ctrl(self.h, settings::NOTE), &e)
+                    }
+                }
                 return;
             }
             Event::Tried { brain, text, .. } => {
@@ -1164,6 +1198,7 @@ pub fn run(link: Link) -> Res<()> {
             settings: None,
             fetching: false,
             fetch_note: String::new(),
+            first: None,
             escape: None,
             plans,
             phones,
@@ -1222,6 +1257,7 @@ pub fn run(link: Link) -> Res<()> {
         if !hidden {
             init(&mut panel)?;
             panel.given();
+            panel.greet();
             panel.open()
         }
         let mut msg = MSG::default();
@@ -1262,6 +1298,7 @@ pub fn run(link: Link) -> Res<()> {
                             show(h, false)
                         } else {
                             panel.given();
+                            panel.greet();
                             panel.open()
                         }
                         continue;
@@ -1437,6 +1474,14 @@ pub fn demo() -> Res<()> {
                 Order::Ask(s) if s == "which one" => {
                     let _ = tx.send(Event::Begun(s));
                     let _ = tx.send(Event::Choice { id: 2, title: "Which one?".into(), detail: String::new(), options: vec![("Visual Studio 2022".into(), String::new()), ("Visual Studio Code".into(), "the small one".into()), ("Visual Studio Installer".into(), String::new())] });
+                }
+                Order::Ask(s) if s == "without a brain" => {
+                    let _ = tx.send(Event::Begun(s));
+                    let _ = tx.send(Event::Answer { text: crate::brain::NONE.into(), by: "Ronin".into(), ok: false });
+                    let _ = tx.send(Event::Idle);
+                }
+                Order::SignIn(m) => {
+                    let _ = tx.send(Event::Fetched { text: format!("{}: only a demo.", m.name), done: true, ok: false });
                 }
                 Order::Pick { id, n } => {
                     let _ = tx.send(Event::Over(id));

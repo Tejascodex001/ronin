@@ -1,6 +1,6 @@
 use super::*;
 use crate::{local, login};
-const PRESETS: [(&str, &str, &str); 13] = [
+pub(super) const PRESETS: [(&str, &str, &str); 13] = [
     ("On this PC (private)", "", ""),
     ("Claude (your login)", login::AT, "claude"),
     ("ChatGPT (your login)", login::AT, "chatgpt"),
@@ -39,6 +39,8 @@ const PRESETS: [(&str, &str, &str); 13] = [
     ),
     ("Ollama", "http://localhost:11434/v1", "qwen3:4b"),
 ];
+/// Those of `PRESETS` that want a key.
+pub(super) const COMPANIES: std::ops::Range<usize> = 3..12;
 pub(super) const LIST: i32 = 30;
 const UP: i32 = 31;
 const DOWN: i32 = 32;
@@ -156,6 +158,25 @@ impl Editor {
                 self.keys[self.index] = k
             }
         }
+    }
+    /// One more brain, after the example with this number.
+    fn add(&mut self, n: usize) {
+        let (name, url, model) = PRESETS[n.min(PRESETS.len() - 1)];
+        self.index = self.minds.len();
+        self.minds.push(if url.is_empty() {
+            local::mind()
+        } else if url == login::AT {
+            if model == "claude" { login::Who::Claude } else { login::Who::ChatGpt }.mind(&self.minds)
+        } else {
+            Mind {
+                name: name.into(),
+                url: url.into(),
+                model: model.into(),
+                kind: if name == "Anthropic" { "anthropic" } else { "openai" }.into(),
+                ..Default::default()
+            }
+        });
+        self.keys.push(String::new());
     }
     fn refresh(&self, h: HWND) {
         send(ctrl(h, LIST), CB_RESETCONTENT, 0, 0);
@@ -370,6 +391,43 @@ impl Panel {
         self.draw();
         focus(ctrl(self.h, if self.working { STOP } else { ASK }))
     }
+    /// Adds the brain picked on the first page and presses its button. The answer is that brain when something is coming now.
+    pub(super) fn start(&mut self, n: usize) -> Res<Option<Mind>> {
+        self.added(n);
+        let m = self.settings.as_ref().and_then(|e| e.minds.last().cloned());
+        self.first = m.clone();
+        if n == 0 && local::installed() {
+            return self.arrived().map(|_| None);
+        }
+        if !self.fetching {
+            self.change(FETCH)?;
+        }
+        focus(ctrl(self.h, FETCH));
+        Ok(m)
+    }
+    /// The same for a company: all that is left to do is to paste the key.
+    pub(super) fn key_for(&mut self, n: usize) -> Res<()> {
+        self.added(n);
+        set(ctrl(self.h, NOTE), "Paste your key under New key, then press Save + try. The key stays in Windows' own safe for passwords.");
+        focus(ctrl(self.h, KEY));
+        Ok(())
+    }
+    pub(super) fn look(&mut self) -> Res<()> {
+        self.change(NEAR)
+    }
+    pub(super) fn keep(&mut self) -> Res<()> {
+        self.change(SAVE)
+    }
+    fn added(&mut self, n: usize) {
+        let h = self.h;
+        if let Some(e) = &mut self.settings {
+            select(h, PRESET, n);
+            e.add(n);
+            e.refresh(h);
+            e.status(h, self.fetching, &self.fetch_note);
+        }
+        self.layout();
+    }
     /// A model found near you becomes one of your brains, once you save.
     pub(super) fn take(&mut self, f: crate::near::Found, model: &str) {
         let h = self.h;
@@ -385,6 +443,7 @@ impl Panel {
     pub(super) fn change(&mut self, id: i32) -> Res<()> {
         let h = self.h;
         if id == BACK {
+            self.first = None;
             self.leave_settings();
             return Ok(());
         }
@@ -444,29 +503,7 @@ impl Panel {
         let i = e.index;
         match id {
             LIST => e.index = current(h, LIST),
-            ADD => {
-                let (name, url, model) = PRESETS[current(h, PRESET).min(PRESETS.len() - 1)];
-                e.index = e.minds.len();
-                e.minds.push(if url.is_empty() {
-                    local::mind()
-                } else if url == login::AT {
-                    if model == "claude" { login::Who::Claude } else { login::Who::ChatGpt }.mind(&e.minds)
-                } else {
-                    Mind {
-                        name: name.into(),
-                        url: url.into(),
-                        model: model.into(),
-                        kind: if name == "Anthropic" {
-                            "anthropic"
-                        } else {
-                            "openai"
-                        }
-                        .into(),
-                        ..Default::default()
-                    }
-                });
-                e.keys.push(String::new());
-            }
+            ADD => e.add(current(h, PRESET)),
             REMOVE if i < e.minds.len() => {
                 e.minds.remove(i);
                 e.keys.remove(i);

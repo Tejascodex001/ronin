@@ -13,13 +13,14 @@ the C++ build tools and the Windows SDK. In this folder, run
 Try “volume 30”, “open Downloads” or “set a timer for five minutes”.
 These work without a brain. Keep Ronin running for timers.
 
-For longer requests, open **Settings**, choose **On this PC (private)** and
-click **Add**. Click **Get it** to download the files, then **Save**.
-You can stop the download and resume it later. Alternatively, choose an
-online brain and enter its key. **Save + try** tests the selected brain.
-If you already pay for Claude or ChatGPT, add **Claude (your login)** or
-**ChatGPT (your login)** and press **Sign in**. This needs Claude Code or
-OpenAI's Codex on the PC. Add it again for a second account.
+For longer requests Ronin needs a brain. The first time it opens, it asks
+which one: your Claude or ChatGPT plan, a free one on this PC, a key from an
+AI company, or a model you run yourself. Pick one and it takes you there. With
+**Later** you go on without. It asks again when a request needs one.
+The logins need Claude Code or OpenAI's Codex on the PC, and Ronin never sees
+your password. The free one can stop halfway and go on later.
+In **Settings** you can add more, or a second account of the same company.
+**Save + try** tests the selected brain.
 With several brains you can say "switch to Claude 2", "use DeepSeek for
 this", or "use Opus for hard jobs".
 Ronin tries brains in order. If you want requests to stay on your PC,

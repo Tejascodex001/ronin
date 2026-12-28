@@ -963,6 +963,48 @@ fn shown(d: &mut WinDesk) -> Res<(Program, u64)> {
     pause(400);
     Ok((app, id))
 }
+/// What a new user sees: no brain yet, so the panel asks for one and leads there.
+fn first(d: &mut WinDesk, id: u64) -> Res<()> {
+    let ask = |d: &mut WinDesk| -> Res<()> {
+        let l = d.look(id)?;
+        d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "without a brain", true)?;
+        d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
+        pause(900);
+        ensure(answer(id)?.contains("Who should do the thinking"), "Nothing asks for a brain.")
+    };
+    let pick = |d: &mut WinDesk, has: &str| -> Res<()> {
+        let l = d.look(id)?;
+        d.press(id, item(&l, |i| i.name.contains(has))?, Press::Once)?;
+        pause(200);
+        if let Ok(b) = item(&d.look(id)?, |i| i.name == "Choose") {
+            d.press(id, b, Press::Once)?;
+            pause(300);
+        }
+        Ok(())
+    };
+    ask(d)?;
+    std::fs::write("panel-first.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
+    pick(d, "A key from")?;
+    pause(700);
+    pick(d, "DeepSeek")?;
+    let l = d.look(id)?;
+    ensure(l.items.iter().any(|i| i.value == "https://api.deepseek.com/v1"), "The company was not filled in.")?;
+    ensure(l.items.iter().any(|i| i.password && i.focused), "The field for the key is not ready to paste in.")?;
+    std::fs::write("panel-key.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
+    d.press(id, item(&l, |i| i.name == "Cancel")?, Press::Once)?;
+    pause(200);
+    ask(d)?;
+    pick(d, "My Claude plan")?;
+    let l = d.look(id)?;
+    ensure(l.items.iter().any(|i| i.value.contains("only a demo")) && l.items.iter().any(|i| i.name == "Sign in"), "The login did not start.")?;
+    d.press(id, item(&l, |i| i.name == "Cancel")?, Press::Once)?;
+    pause(200);
+    ask(d)?;
+    let l = d.look(id)?;
+    d.press(id, item(&l, |i| i.name == "Later")?, Press::Once)?;
+    pause(200);
+    ensure(answer(id)?.contains("volume 30"), "Later did not lead back.")
+}
 fn panel(d: &mut WinDesk) -> Res<()> {
     let (_app, id) = shown(d)?;
     let l = look(d, id, "panel")?;
@@ -1013,6 +1055,7 @@ fn panel(d: &mut WinDesk) -> Res<()> {
         pause(200);
     }
     ensure(answer(id)?.trim() == "Number 2 it is.", &format!("The list gave: {}", answer(id)?))?;
+    first(d, id)?;
     about(d, id)?;
     // Two jobs at once: he can still be told things, and Stop stays for as long as one of them runs.
     let wait = |has: &str| -> Res<()> {

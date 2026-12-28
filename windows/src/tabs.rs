@@ -170,7 +170,8 @@ pub fn behind(h: &mut Hands, open: &dyn Fn() -> Result<(), String>) -> Result<&'
             let now = tabs(h, &w);
             if now.len() > own.len() && now.get(n).is_some_and(|t| !t.front) {
                 // A new one beside it moves nothing before it.
-                kept = h.desk()?.tab(w.id, n, &own[n].name, false).is_ok();
+                // Its name may be another one now: some browsers say in it that a tab sleeps, or how big it is.
+                kept = h.desk()?.tab(w.id, n, &now[n].name, false).is_ok();
                 settled = Some(Instant::now());
             }
         }

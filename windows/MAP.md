@@ -157,7 +157,7 @@ Read from the code of both apps on 28 December 2026.
 | Switch the small steps off | Has | In the menu of his icon |
 | Change the shortcut, start when you sign in | Has | |
 | "What he did", a log to look into | Has | In the menu of his icon |
-| A first page that helps to set him up | Missing | Medium |
+| A first page that helps to set him up | Has | The first time he opens, and when something needs a brain and there is none: your Claude or ChatGPT plan, a free one on this PC, a key, or a model you run yourself |
 | Quick switches in the icon's menu | Has | Asking, reading aloud, small steps; schedule, memory and the log |
 
 ## What Windows has of its own
