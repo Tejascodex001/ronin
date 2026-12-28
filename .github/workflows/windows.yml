@@ -1,0 +1,29 @@
+name: windows
+on:
+  push:
+    branches: [windows]
+permissions:
+  contents: read
+concurrency:
+  group: windows
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            windows/target
+          key: win-${{ hashFiles('windows/Cargo.lock') }}
+          restore-keys: win-
+      - run: cargo build --release
+      - run: cargo test --release
+      - name: Work real windows
+        run: ./target/release/ronin.exe --probe
