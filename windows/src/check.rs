@@ -94,7 +94,7 @@ pub fn undone(did: &[Did]) -> Option<String> {
             "quit_app" => !r.ends_with(" is closed."),
             "set_timer" => !r.starts_with("The timer runs "),
             "remember" => !r.starts_with("Added to ") && !r.starts_with("That is known "),
-            "set_volume" | "media" => d.refused(),
+            "set_volume" | "media" | "set_brightness" | "open_settings" | "arrange_window" => d.refused(),
             _ => false,
         }
     };

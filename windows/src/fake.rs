@@ -9,6 +9,7 @@ use std::sync::Mutex;
 pub struct TestShell {
     clip: Mutex<String>,
     sound: Mutex<(u32, bool)>,
+    light: Mutex<u32>,
     pub keys: Mutex<HashMap<String, String>>,
 }
 impl Shell for TestShell {
@@ -40,6 +41,16 @@ impl Shell for TestShell {
     fn set_volume(&self, percent: Option<u32>, mute: Option<bool>) -> Res<()> {
         let mut s = self.sound.lock().unwrap();
         *s = (percent.unwrap_or(s.0), mute.unwrap_or(s.1));
+        Ok(())
+    }
+    fn light(&self) -> Res<u32> {
+        Ok(*self.light.lock().unwrap())
+    }
+    fn set_light(&self, percent: u32) -> Res<()> {
+        *self.light.lock().unwrap() = percent;
+        Ok(())
+    }
+    fn lock(&self) -> Res<()> {
         Ok(())
     }
     fn media(&self, _: &str) -> Res<()> {
@@ -128,6 +139,15 @@ impl Desk for TestDesk {
         Ok(())
     }
     fn scroll(&mut self, _: u64, _: Option<u32>, _: Way, _: u32) -> Res<()> {
+        Ok(())
+    }
+    fn wheel(&mut self, _: u64, _: Way, _: Far) -> Res<()> {
+        Ok(())
+    }
+    fn place(&mut self, _: u64, spot: Spot) -> Res<()> {
+        if spot == Spot::Other { Err("There is only one screen.".into()) } else { Ok(()) }
+    }
+    fn system(&mut self, _: &str) -> Res<()> {
         Ok(())
     }
     fn drag(&mut self, _: u64, _: (i32, i32), _: (i32, i32)) -> Res<()> {

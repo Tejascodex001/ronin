@@ -166,10 +166,12 @@ pub(super) fn keys(h: Option<HWND>, s: &str) -> Res<()> {
     if let Some(h) = h {
         foreground(h)?
     }
+    // Without this mark an arrow counts as one of the number pad, and Shift with it is lost while Num Lock is on.
+    let far = |v: u16| if matches!(v, 33..=40 | 45 | 46 | 91) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
     let events: Vec<_> = keys
         .iter()
-        .map(|&v| key(v, 0, KEYBD_EVENT_FLAGS(0)))
-        .chain(keys.iter().rev().map(|&v| key(v, 0, KEYEVENTF_KEYUP)))
+        .map(|&v| key(v, 0, far(v)))
+        .chain(keys.iter().rev().map(|&v| key(v, 0, far(v) | KEYEVENTF_KEYUP)))
         .collect();
     send(h, &events)
 }
@@ -203,6 +205,47 @@ fn point(h: HWND, x: i32, y: i32) -> Res<()> {
         }
     }
     Ok(())
+}
+/// Turns the wheel over a window that need not be in front. The pointer goes back to where you left it.
+pub(super) fn wheel(h: HWND, r: RECT, delta: i32, flat: bool, times: u32) -> Res<()> {
+    go()?;
+    let over = |x: i32, y: i32| unsafe {
+        let hit = WindowFromPoint(POINT { x, y });
+        !hit.0.is_null() && (GetAncestor(hit, GA_ROOT) == h || GetAncestor(hit, GA_ROOTOWNER) == h)
+    };
+    let mut was = POINT::default();
+    unsafe { GetCursorPos(&mut was) }.map_err(err)?;
+    let (w, t) = (r.right - r.left, r.bottom - r.top);
+    // Ronin's own panel may lie over the middle.
+    let spots = [(50, 55), (50, 80), (25, 55), (75, 55), (25, 80), (75, 80), (50, 30)].map(|(a, b)| (r.left + w * a / 100, r.top + t * b / 100));
+    let (x, y) = std::iter::once((was.x, was.y)).chain(spots).find(|&(x, y)| over(x, y)).ok_or("Another window covers that one.")?;
+    let moved = (x, y) != (was.x, was.y);
+    if moved {
+        unsafe { SetCursorPos(x, y) }.map_err(err)?;
+    }
+    let mut turn = mouse(if flat { MOUSEEVENTF_HWHEEL } else { MOUSEEVENTF_WHEEL });
+    turn.Anonymous.mi.mouseData = delta as u32;
+    let done = (0..times).try_for_each(|i| {
+        if i > 0 {
+            wait(8)
+        }
+        go()?;
+        if !over(x, y) {
+            return Err("Another window came over that one.".to_string());
+        }
+        send(None, &[turn])
+    });
+    if moved {
+        // Windows hands the wheel to what is under the pointer when it gets to it.
+        wait(40);
+        let mut now = POINT::default();
+        unsafe {
+            if GetCursorPos(&mut now).is_ok() && (now.x, now.y) == (x, y) {
+                let _ = SetCursorPos(was.x, was.y);
+            }
+        }
+    }
+    done
 }
 pub(super) fn click(id: u64, x: i32, y: i32, how: Press) -> Res<bool> {
     let h = check(id)?;

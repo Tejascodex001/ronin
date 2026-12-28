@@ -894,6 +894,40 @@ def build_jobs(exe, box, tmp, server):
             return 'BAD', dt, 'quick time did not return clock time', out
         return 'OK', dt, 'quick time returned clock time without a brain', out
 
+    # 8b2. Two orders in one sentence, without a brain: both really happen.
+    @add('quick_two', cheap=True)
+    def _(run_idx):
+        if os.name != 'nt':
+            return 'SKIP', 0.0, 'opening programs is checked on Windows only', ''
+        pids = lambda: set(re.findall(r'"notepad\.exe","(\d+)"', subprocess.run(['tasklist', '/fo', 'csv', '/nh', '/fi', 'imagename eq notepad.exe'], capture_output=True, text=True).stdout, re.I))
+        before = pids()
+        try:
+            rc, out, dt, timed_out = run_ronin(exe, tmp, server, 'qtwo', '', quick=['open notepad and open display settings'], timeout=20)
+            if timed_out:
+                return 'BAD', dt, 'timed out', out
+            for _ in range(50):
+                if pids() - before:
+                    break
+                time.sleep(0.1)
+            if not pids() - before:
+                return 'BAD', dt, 'Notepad did not open', out
+            if not re.search(r'settings', out, re.I) or re.search(r'did not work', out, re.I):
+                return 'BAD', dt, 'the settings page did not open', out
+            return 'OK', dt, 'both opened without a brain', out
+        finally:
+            for pid in pids() - before:
+                subprocess.run(['taskkill', '/f', '/pid', pid], capture_output=True)
+
+    # 8b3. A window put in its place by the tool says so only when there is one.
+    @add('quick_no_window', cheap=True)
+    def _(run_idx):
+        rc, out, dt, timed_out = run_ronin(exe, tmp, server, 'qwin', '', tool_call=('arrange_window', {'name': 'no such window 4711', 'where': 'left'}), timeout=15)
+        if timed_out:
+            return 'BAD', dt, 'timed out', out
+        if 'Nothing was done' not in out:
+            return 'BAD', dt, 'claimed to move a window that is not there', out
+        return 'OK', dt, 'no window, no claim', out
+
     # 8c. Quick volume without a brain (skip cleanly if no audio device).
     @add('quick_volume', cheap=True)
     def _(run_idx):

@@ -10,7 +10,7 @@ use crate::talk::Talk;
 use crate::text::{first, has, letters, Args};
 use crate::web::{self, Web};
 use crate::wire::Stop;
-use crate::{check, commands, files, paths};
+use crate::{check, commands, everyday, files, paths};
 use std::collections::HashSet;
 use std::io::Write;
 use std::sync::Arc;
@@ -97,6 +97,9 @@ pub const ALL: &[Tool] = tools! {
     small "take_note" "Add a line to the user's notes file." ["text" "string" "The note" true]
     big "remember" "Remember a lasting fact about the user that they told you." ["fact" "string" "One short sentence" true]
     big "pc_status" "Battery, free disk space and memory." []
+    big "set_brightness" "How bright the screen is. Without a number it tells." ["percent" "integer" "0 to 100" false]
+    big "open_settings" "Open a page of the Windows settings, for the user to see." ["page" "string" "Such as wifi, bluetooth, display, sound, default apps, windows update" true]
+    big "arrange_window" "Move a window on the screen." ["name" "string" "Its program or title, empty for the one in front" false, "where" "string" "left, right, top, bottom, maximise, minimise, restore or next_screen" true]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -455,6 +458,15 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             append(&config::dir().join("memory.md"), &f)
         }
         "pc_status" => crate::pc::status(),
+        "set_brightness" => match a.int("percent").map(|p| p.clamp(0, 100) as u32) {
+            None => shell.light().map_or_else(failed, |v| format!("The brightness is {v}%.")),
+            Some(p) => done(shell.set_light(p), format!("The brightness is {p}%.")),
+        },
+        "open_settings" => match everyday::page(&a.text("page")) {
+            Some(u) => done(shell.open_url(&u), "That page of the settings is open.".into()),
+            None => "Nothing was done: I know no such page of the Windows settings.".into(),
+        },
+        "arrange_window" => screen::arrange(h, a),
         _ => format!("There is no tool \"{name}\"."),
     }
 }

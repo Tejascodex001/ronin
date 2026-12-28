@@ -69,6 +69,31 @@ pub enum Way {
     Bottom,
 }
 
+/// How far one word of yours scrolls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Far {
+    Bit,
+    Page,
+    Lot,
+    End,
+}
+/// Where a window can be put.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spot {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    /// Over the whole screen.
+    Whole,
+    /// Down into the taskbar.
+    Hidden,
+    /// As it was before.
+    Before,
+    /// Onto the next screen.
+    Other,
+}
+
 /// Why something didn't work, in words the brain can use, such as "That control is gone. Look again."
 pub type Res<T> = Result<T, String>;
 
@@ -90,6 +115,17 @@ pub trait Desk {
     /// Such as "ctrl+s", "enter", "alt+f4", "win+d", "shift+tab".
     fn keys(&mut self, win: u64, keys: &str) -> Res<()>;
     fn scroll(&mut self, win: u64, item: Option<u32>, way: Way, pages: u32) -> Res<()>;
+    /// Turns the wheel over the window, without bringing it forward: where the pointer is, if that is in it, else in its middle.
+    fn wheel(&mut self, _win: u64, _way: Way, _far: Far) -> Res<()> {
+        Err("There is no wheel here.".into())
+    }
+    fn place(&mut self, _win: u64, _spot: Spot) -> Res<()> {
+        Err("Windows can't be moved here.".into())
+    }
+    /// Keys for Windows itself, not for a program, such as "win+m".
+    fn system(&mut self, _keys: &str) -> Res<()> {
+        Err("There are no such keys here.".into())
+    }
     fn drag(&mut self, win: u64, from: (i32, i32), to: (i32, i32)) -> Res<()>;
     fn front(&mut self, win: u64) -> Res<()>;
     /// Asks the window to close, like the X does. The program may still ask whether to save.
@@ -113,6 +149,16 @@ pub trait Shell: Send + Sync {
     /// 0 to 100, and whether it is muted.
     fn volume(&self) -> Res<(u32, bool)>;
     fn set_volume(&self, percent: Option<u32>, mute: Option<bool>) -> Res<()>;
+    /// How bright the screen is, 0 to 100.
+    fn light(&self) -> Res<u32> {
+        Err("This screen doesn't tell how bright it is.".into())
+    }
+    fn set_light(&self, _percent: u32) -> Res<()> {
+        Err("This screen doesn't let programs change its brightness.".into())
+    }
+    fn lock(&self) -> Res<()> {
+        Err("The screen can't be locked here.".into())
+    }
     /// playpause, next, previous, stop
     fn media(&self, key: &str) -> Res<()>;
     /// A note of Windows in the corner of the screen.

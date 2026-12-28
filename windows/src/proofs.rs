@@ -1308,7 +1308,7 @@ mod tests {
             "possibly ", "probably ", "not sure, ", "i think ", "i guess ",
         ];
         let bad_suffixes = [
-            "?", "？", " and mute", " or pause", " then open Downloads", ", also mute",
+            "?", "？", " and mute it if idle", " or pause", " then maybe open Downloads", ", also mute",
             "; mute", "\nmute", " if idle", " unless busy", " when done", " after lunch",
             " before sleep", " but not loud", ", not Chrome", ", call mom",
         ];
@@ -1325,6 +1325,19 @@ mod tests {
                     let s = format!("{p}{a}{bs}");
                     checked += 1;
                     assert_eq!(quick::act(&mut h, &s), None, "quick::act executed bad suffix: {s:?}");
+                }
+            }
+        }
+        // Two orders in one sentence are done only when both are clear and about different things.
+        for a in actions {
+            for (b, same) in [("mute", ["mute", "unmute", "louder", "quieter", "volume 50%"].contains(&a)), ("open Downloads", a == "open Downloads")] {
+                for link in [" and ", " then ", ", and then "] {
+                    let s = format!("{a}{link}{b}");
+                    checked += 1;
+                    assert_eq!(quick::act(&mut h, &s).is_none(), same, "{s:?}");
+                    for bad in [format!("don't {s}"), format!("{s} if idle"), format!("{s}?"), format!("{a}{link}never {b}"), format!("{a}{link}don't {b}"), format!("{s} for the baby")] {
+                        assert_eq!(quick::act(&mut h, &bad), None, "{bad:?}");
+                    }
                 }
             }
         }

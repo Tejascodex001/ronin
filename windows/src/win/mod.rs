@@ -17,6 +17,7 @@ use windows::{
 
 mod input;
 mod picture;
+pub(crate) mod place;
 mod shell;
 mod tree;
 pub mod voice;
@@ -130,6 +131,11 @@ fn process(p: u32) -> (String, bool) {
         let _ = CloseHandle(h);
         (name, locked)
     }
+}
+pub(crate) fn title_of(h: u64) -> String {
+    let mut b = [0; 1024];
+    let n = unsafe { GetWindowTextW(HWND(h as _), &mut b) };
+    String::from_utf16_lossy(&b[..n as usize])
 }
 fn describe(h: HWND) -> Win {
     unsafe {
@@ -385,6 +391,20 @@ impl Desk for WinDesk {
     }
     fn scroll(&mut self, id: u64, item: Option<u32>, way: Way, pages: u32) -> Res<()> {
         self.call(ACT, move |a| a.move_page(id, item, way, pages))
+    }
+    fn wheel(&mut self, id: u64, way: Way, far: Far) -> Res<()> {
+        input::heed(&self.stop);
+        place::wheel(check(id)?, way, far)
+    }
+    fn place(&mut self, id: u64, spot: Spot) -> Res<()> {
+        input::heed(&self.stop);
+        input::go()?;
+        place::place(check(id)?, spot)
+    }
+    fn system(&mut self, keys: &str) -> Res<()> {
+        input::heed(&self.stop);
+        input::go()?;
+        input::keys(None, keys)
     }
     fn drag(&mut self, id: u64, from: (i32, i32), to: (i32, i32)) -> Res<()> {
         input::heed(&self.stop);

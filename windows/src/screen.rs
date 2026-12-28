@@ -1,8 +1,9 @@
 //! Looking at windows and working in them. What the brain sees is a short list with numbers; a number stays with its control from look to look.
 //! After every act it is told only what is different now, so it needn't read the whole window again.
 use crate::desk::{Item, Look, Press, Way, Win};
+use crate::everyday;
 use crate::text::{first, has, letters, words, Args};
-use crate::tools::{Hands, NO};
+use crate::tools::{failed, Hands, NO};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -156,6 +157,8 @@ pub struct Screen {
     now: Option<u64>,
     /// Said yes to already in this answer.
     yes: std::collections::HashSet<String>,
+    /// Which way he scrolled last, and when: for "a bit more".
+    pub rolled: Option<(Way, std::time::Instant)>,
 }
 impl Screen {
     pub fn fresh(&mut self) {
@@ -199,6 +202,23 @@ fn pick(l: &[Win], want: &str) -> Option<Win> {
     }
     let exact = |x: &&Win| x.app.to_lowercase() == w || x.exe.trim_end_matches(".exe") == w;
     l.iter().find(exact).or_else(|| l.iter().find(|x| x.app.to_lowercase().contains(&w) || x.title.to_lowercase().contains(&w))).cloned()
+}
+/// The window you were in before you called him, if he may touch it.
+pub fn ahead(h: &mut Hands) -> Option<Win> {
+    pick(&windows(h).ok()?, "").filter(|w| closed(w).is_none())
+}
+/// Puts a window somewhere else on the screen.
+pub fn arrange(h: &mut Hands, a: &Args) -> String {
+    let Some((spot, said)) = everyday::spot(&a.text("where")) else { return "Nothing was done: say left, right, top, bottom, maximise, minimise, restore or next_screen.".into() };
+    let l = match windows(h) {
+        Ok(l) => l,
+        Err(e) => return failed(e),
+    };
+    let Some(w) = pick(&l, &a.text("name")) else { return "Nothing was done: no such window is open.".into() };
+    if let Some(no) = closed(&w) {
+        return failed(no.into());
+    }
+    h.desk().and_then(|d| d.place(w.id, spot)).map_or_else(failed, |_| format!("{} is {said}.", w.app))
 }
 /// Fresh eyes on a window; answers with the old look.
 fn again(h: &mut Hands, id: u64) -> Result<Option<Seen>, String> {
@@ -350,7 +370,7 @@ fn item(h: &Hands, id: u64, n: i64) -> Result<Item, String> {
     numbered(&h.screen.seen[&id], n).ok_or(format!("There is no number {n} in this window now. Look again."))
 }
 /// The user works at the computer too: keys go in only when their hands are off it.
-fn calm(h: &mut Hands) -> Result<(), String> {
+pub fn calm(h: &mut Hands) -> Result<(), String> {
     for i in 0..40 {
         if stopped(h) {
             return Err("Stopped.".into());

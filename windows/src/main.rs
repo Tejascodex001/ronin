@@ -9,6 +9,7 @@ mod commands;
 mod config;
 mod desk;
 mod engine;
+mod everyday;
 mod fake;
 mod fetch;
 mod files;

@@ -28,15 +28,15 @@ Read from the code of both apps on 28 December 2026.
 | On the Mac | Windows | What is missing, and how it could be done |
 | --- | --- | --- |
 | Open an app, a site or a folder by name | Has | |
-| "Open WhatsApp and Notes", two quick things in one sentence | Partly | Goes to the brain, so it is slower |
+| "Open WhatsApp and Notes", two or three quick things in one sentence | Has | |
 | Asks which app when several fit | Partly | The brain asks; there is no list to click |
 | Volume, mute, louder, play, pause, next | Has | |
 | Timer, time, date, battery, sums, notes | Has | |
-| Screen brightness | Missing | Simple on laptops; other screens only when they allow it |
-| Scroll, "a bit more", to the top, zoom | Missing | The scrolling is there; the sentences are not |
-| New tab, previous tab, go back | Missing | Simple, by shortcut |
+| Screen brightness | Has, not tried on a real PC | The test machine has no screen of its own |
+| Scroll, "a bit more", to the top, zoom | Has | |
+| New tab, previous tab, go back | Has | |
 | Show numbers, then say or type one | Missing | The list of buttons is there; the numbers on the screen are not |
-| Open a page of the system settings by name | Missing | Simple: Windows has an address for each page |
+| Open a page of the system settings by name | Has | |
 | Skip to a time in a video | Missing | Needs the browser link, see below |
 | Everyday words through the small Ronin Quick model | Missing | The helper that runs models is there already |
 
@@ -159,3 +159,19 @@ Read from the code of both apps on 28 December 2026.
 | "What he did", a log to look into | Missing | Simple |
 | A first page that helps to set him up | Missing | Medium |
 | Quick switches in the icon's menu | Partly | Open, Settings and Quit only |
+
+## What Windows has of its own
+
+Things the Mac app doesn't do, because they belong to Windows.
+
+| On Windows | State |
+| --- | --- |
+| Put a window on the left, right, top or bottom half, make it big, take it down, bring it back | Has |
+| Move a window to the other screen | Has, not tried on a real PC |
+| A new desktop, the next and the previous one, show the desktop, all windows at a glance | Has |
+| Lock the screen when you ask | Has, not tried on a real PC |
+| Look for files in Windows' own search index | Missing |
+| Read text in pictures with Windows' own reader | Missing |
+| Notifications with buttons | Missing |
+| "Ask Ronin" in the right-click menu of files | Missing |
+| Install programs with winget | Missing |

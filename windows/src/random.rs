@@ -288,7 +288,8 @@ fn outside_text() {
         "read_file", "write_file", "edit_file", "trash_file", "move_file",
         "run_command", "open_url", "open_file", "read_page", "web_search",
         "look_at_screen", "add_event", "change_event", "add_reminder",
-        "take_note", "notes_done", "draft_email", "unknown_tool",
+        "take_note", "notes_done", "draft_email", "set_brightness",
+        "open_settings", "arrange_window", "unknown_tool",
     ];
     let sources = [
         "read_file", "search_files", "list_folder", "find_files",

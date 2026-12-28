@@ -253,6 +253,24 @@ fn controls(d: &mut WinDesk, test: &str) -> Res<()> {
             pause(160);
             item(&d.look(h)?, |i| i.name == "Choice 59")?;
         }
+        "wheel" => {
+            // Another window in front of it: the wheel must reach this one all the same.
+            let has = |d: &mut WinDesk, n: &str| Ok::<_, String>(d.look(h)?.items.iter().any(|i| i.name == n && i.at.3 > 0));
+            ensure(has(d, "Choice 0")?, "The list is not at its top.")?;
+            let (mut a, mut b) = (POINT::default(), POINT::default());
+            unsafe { GetCursorPos(&mut a).map_err(|_| "No pointer.")? }
+            d.wheel(h, Way::Down, Far::Bit)?;
+            pause(200);
+            ensure(!has(d, "Choice 0")?, "The wheel did nothing.")?;
+            unsafe { GetCursorPos(&mut b).map_err(|_| "No pointer.")? }
+            ensure(a == b, "The pointer did not go back.")?;
+            d.wheel(h, Way::Down, Far::End)?;
+            pause(300);
+            ensure(has(d, "Choice 59")?, "Not at the end.")?;
+            d.wheel(h, Way::Up, Far::End)?;
+            pause(300);
+            ensure(has(d, "Choice 0")?, "Not at the top again.")?;
+        }
         "menu" | "dialog" => {
             d.keys(h, "alt+f")?;
             pause(240);
@@ -370,6 +388,32 @@ fn edge(d: &mut WinDesk) -> Res<()> {
     pause(900);
     let l = look(d, h, "Edge")?;
     item(&l, |i| i.kind == "button" && i.name == "Read this page")?;
+    // The keys behind "new tab", "next tab" and the others, told by the title of the window.
+    let shows = |on: bool, what: &str| -> Res<()> {
+        for _ in 0..40 {
+            if win::title_of(h).contains("Probe page") == on {
+                return Ok(());
+            }
+            pause(100)
+        }
+        Err(format!("{what}: the window is called \"{}\".", win::title_of(h)))
+    };
+    let mut press = |said: &str| -> Res<()> {
+        let (keys, _) = crate::everyday::browser_key(said).ok_or(said)?;
+        d.keys(h, keys).map_err(|e| format!("{said}: {e}"))
+    };
+    press("new tab")?;
+    shows(false, "new tab")?;
+    press("next tab")?;
+    shows(true, "next tab")?;
+    press("previous tab")?;
+    shows(false, "previous tab")?;
+    press("go to the next tab")?;
+    shows(true, "next tab again")?;
+    for said in ["zoom in", "zoom out", "reset zoom", "refresh"] {
+        press(said)?;
+    }
+    shows(true, "refresh")?;
     d.close(h)?;
     let _ = std::fs::remove_file(path);
     Ok(())
@@ -420,6 +464,22 @@ pub fn run() -> Res<()> {
     ] {
         test(name, &mut || controls(&mut d, name))
     }
+    test("wheel", &mut || controls(&mut d, "wheel"));
+    test("windows put in place", &mut || places(&mut d));
+    test("desktops", &mut || {
+        // There and back: a new desktop is empty, on the old one the window is there again.
+        let _app = launch("notepad.exe", &[])?;
+        let id = find(&mut d, "Notepad")?;
+        d.system("win+ctrl+d")?;
+        pause(900);
+        let gone = !d.windows()?.iter().any(|w| w.id == id);
+        d.system("win+ctrl+f4")?;
+        pause(900);
+        let back = d.windows()?.iter().any(|w| w.id == id);
+        let _ = d.close(id);
+        ensure(gone && back, &format!("New desktop empty: {gone}, back again: {back}."))
+    });
+    println!("brightness  {:?}", s.light());
     test("recycle and restore", &mut || recycle(&s));
     test("clipboard", &mut || {
         s.set_clipboard("Ronin 🍃")?;
@@ -437,6 +497,43 @@ pub fn run() -> Res<()> {
     test("Edge", &mut || edge(&mut d));
     test("panel demo", &mut || panel(&mut d));
     ensure(failed == 0, &format!("{failed} checks failed."))
+}
+
+/// Every place a window can be put, checked against what Windows says of it afterwards.
+fn places(d: &mut WinDesk) -> Res<()> {
+    use windows::Win32::Graphics::Gdi::*;
+    let _app = launch("notepad.exe", &[])?;
+    let id = find(d, "Notepad")?;
+    let h = HWND(id as _);
+    let f = win::place::free(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) })?;
+    let (mx, my) = ((f.left + f.right) / 2, (f.top + f.bottom) / 2);
+    let r = (|| {
+        for (spot, want) in [
+            (Spot::Left, RECT { right: mx, ..f }), (Spot::Right, RECT { left: mx, ..f }), (Spot::Top, RECT { bottom: my, ..f }), (Spot::Bottom, RECT { top: my, ..f }),
+            // The same from a window that fills the screen and from one in the taskbar.
+            (Spot::Whole, f), (Spot::Left, RECT { right: mx, ..f }), (Spot::Hidden, f), (Spot::Right, RECT { left: mx, ..f }),
+        ] {
+            let start = Instant::now();
+            d.place(id, spot).map_err(|e| format!("{spot:?}: {e}"))?;
+            let r = win::place::seen(h)?;
+            println!("  {spot:?}  {:.0?}  {r:?}", start.elapsed());
+            match spot {
+                Spot::Whole => ensure(unsafe { IsZoomed(h).as_bool() }, "Not maximised.")?,
+                Spot::Hidden => ensure(unsafe { IsIconic(h).as_bool() }, "Not minimised.")?,
+                _ => ensure([r.left - want.left, r.top - want.top, r.right - want.right, r.bottom - want.bottom].iter().all(|x| x.abs() <= 3), &format!("{spot:?} is at {r:?}, not at {want:?}."))?,
+            }
+        }
+        d.place(id, Spot::Whole)?;
+        d.place(id, Spot::Before)?;
+        ensure(unsafe { !IsZoomed(h).as_bool() }, "Not restored.")?;
+        // The runner has one screen: that must be said, not claimed done.
+        if unsafe { GetSystemMetrics(SM_CMONITORS) } == 1 {
+            ensure(d.place(id, Spot::Other).is_err(), "Moved to a screen that isn't there.")?;
+        }
+        Ok(())
+    })();
+    let _ = d.close(id);
+    r
 }
 
 fn answer(id: u64) -> Res<String> {

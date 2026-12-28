@@ -130,6 +130,15 @@ impl Shell for WinShell {
             Ok(())
         })
     }
+    fn light(&self) -> Res<u32> {
+        place::light()
+    }
+    fn set_light(&self, percent: u32) -> Res<()> {
+        place::set_light(percent)
+    }
+    fn lock(&self) -> Res<()> {
+        unsafe { windows::Win32::System::Shutdown::LockWorkStation() }.map_err(err)
+    }
     fn media(&self, key: &str) -> Res<()> {
         match key {
             "playpause" | "next" | "previous" | "stop" => input::keys(None, key),
