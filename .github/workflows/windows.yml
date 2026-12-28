@@ -38,6 +38,7 @@ jobs:
         working-directory: windows
       # Nobody ever opened Edge on this machine; its welcome would come before any page.
       - name: Past the welcome of Edge
+        if: always() && !cancelled()
         run: New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Edge | New-ItemProperty -Name HideFirstRunExperience -Value 1 -PropertyType DWord
         shell: powershell
       - name: Real jobs with a scripted brain

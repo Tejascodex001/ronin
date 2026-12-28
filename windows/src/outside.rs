@@ -91,7 +91,18 @@ fn named(said: &str) -> Vec<PathBuf> {
             continue;
         }
         // No real path is longer than this. Without an end, a long line full of slashes takes seconds.
-        let end = t[i..].iter().take(400).position(|c| *c == '\n').map_or(t.len().min(i + 400), |e| i + e);
+        let mut end = t[i..].iter().take(400).position(|c| *c == '\n').map_or(t.len().min(i + 400), |e| i + e);
+        // Nothing can be in a folder that isn't there, so the search ends at the first one missing. On Windows every look at the disk counts.
+        for cut in (i + 1..end).filter(|&k| t[k] == '/' && t[k - 1] != ':' && t[k - 1] != '/') {
+            let p = paths::path(&t[i..cut].iter().collect::<String>());
+            if paths::elsewhere(&p) || p.to_string_lossy().contains("..") {
+                break;
+            }
+            if !p.exists() {
+                end = cut;
+                break;
+            }
+        }
         for cut in (i + 2..=end.max(i + 2)).rev() {
             if cut < end && !" \"',;:!?.)`”".contains(t[cut]) {
                 continue;
@@ -598,4 +609,11 @@ fn a_line_full_of_slashes_is_quick() {
     assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
     let d = std::env::temp_dir();
     assert_eq!(named(&format!("{} look in \"{}\" please", "/a ".repeat(500), d.to_string_lossy().replace('\\', "/"))).len(), 1);
+    let f = d.join(format!("ronin named {}", std::process::id())).join("my notes");
+    std::fs::create_dir_all(&f).unwrap();
+    std::fs::write(f.join("to do.txt"), "x").unwrap();
+    let u = f.to_string_lossy().replace('\\', "/");
+    assert_eq!(named(&format!("read {u}/to do.txt and tell me")), [paths::path(&format!("{u}/to do.txt"))]);
+    assert_eq!(named(&format!("read {u}/gone/to do.txt and tell me")), Vec::<PathBuf>::new());
+    std::fs::remove_dir_all(f.parent().unwrap()).unwrap();
 }

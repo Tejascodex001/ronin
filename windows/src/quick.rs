@@ -114,7 +114,7 @@ pub(crate) fn maths(t: &str) -> Option<String> {
 pub(crate) fn note(t: &str) -> Option<String> {
     let g = groups(t, r"^(?:note that |note: |write down that |(?:take|make) a note(?: that)?[:,]? )(.+)$")?;
     let body = g[1].trim();
-    if body.is_empty() || body.eq_ignore_ascii_case("that") || has(body, r"[;?!]|\.\s|,\s*(?:please |now )?(?:open|close|play|set|send|start|stop|mute|quit|turn|tell|add|remind|write|delete|save)\b|^(?:what|why|how|when|where|who|which|whether|the difference)\b") {
+    if body.is_empty() || body.trim_end_matches([':', ',', '.', ' ']).eq_ignore_ascii_case("that") || has(body, r"[;?!]|\.\s|,\s*(?:please |now )?(?:open|close|play|set|send|start|stop|mute|quit|turn|tell|add|remind|write|delete|save)\b|^(?:what|why|how|when|where|who|which|whether|the difference)\b") {
         return None;
     }
     Some(body.into())
@@ -289,7 +289,7 @@ mod tests {
             "previous appointment", "play it twice", "pause the timer", "next and previous", "mute then open Downloads",
             "quit Te", "close Test if idle", "close Test?", "close all", "do not quit Test", "open Downloads and Documents",
             "open the Downloads file", "note that maybe tomorrow", "note that why is it late", "note that the train is late; mute",
-            "note that lunch is ready. Open Downloads", "note that x, send it", "note that", "make a note that", "note that a and b", "note that x\nplay",
+            "note that lunch is ready. Open Downloads", "note that x, send it", "note that", "make a note that", "take a note that:", "note that a and b", "note that x\nplay",
             "set a timer for 0 minutes", "set a timer for 30 hours", "set a timer for five", "timer for 3 minutes or 4", "lock the screen"] {
             assert_eq!(act(&mut h,q),None,"{q}");
         }
