@@ -38,7 +38,7 @@ Read from the code of both apps on 28 December 2026.
 | Show numbers, then say or type one | Has | |
 | Open a page of the system settings by name | Has | |
 | Skip to a time in a video | Missing | Needs the browser link, see below |
-| Everyday words through the small Ronin Quick model | Missing | The helper that runs models is there already |
+| Everyday words through the small Ronin Quick model | Has | Ours, a file or a server of yours, or none. The second model, which clicks by itself, is not in the Mac's download either |
 
 ## Using apps
 

@@ -52,7 +52,7 @@ class World:
             if p.path == '/token': return self.token(h, {k: v[0] for k, v in parse_qs(body.decode()).items()})
             if p.path == '/revoke': t = parse_qs(body.decode())['token'][0]; self.revoked.append(t); self.tokens.pop(t, None); self.refresh.pop(t, None); return self.say(h, 200)
             self.say(h, 404, b'nothing here', 'text/plain')
-        except (BrokenPipeError, ConnectionResetError): self.closed.set()
+        except ConnectionError: self.closed.set()
 
     # Signing in
     def authorize(self, h, q):

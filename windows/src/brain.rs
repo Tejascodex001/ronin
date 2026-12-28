@@ -158,6 +158,10 @@ pub struct Brain {
     chosen: Option<Mind>,
     once: Option<Mind>,
     beside: Vec<(String, String, Instant)>,
+    /// The last thing he really did. A question in between doesn't take it out of his hands.
+    work: Option<(String, Instant)>,
+    /// What was done at once last.
+    quick: Option<(String, Instant)>,
     /// What you said while he was at work.
     pub nudges: Arc<Mutex<Vec<String>>>,
     warming: Option<JoinHandle<()>>,
@@ -185,7 +189,7 @@ impl Brain {
         Brain {
             front: hands.front.clone(), stop: hands.stop.clone(), hands, wire, nudges,
             history: vec![], now: vec![], piece: String::new(), full: String::new(), spoke: false, missed: None, acted: false, alone: false, calm: 0, lost: 0, flowing: false,
-            did: vec![], doors: HashMap::new(), last: None, before: None, ruled: vec![], chosen: None, once: None, beside: vec![], warming: None, warmed: None,
+            did: vec![], doors: HashMap::new(), last: None, before: None, ruled: vec![], chosen: None, once: None, beside: vec![], work: None, quick: None, warming: None, warmed: None,
         }
     }
     /// The brain of a job beside another: it knows what was said so far, and may what that one may.
@@ -213,6 +217,7 @@ impl Brain {
         self.ruled.clear();
         self.chosen = None;
         self.beside.clear();
+        self.work = None;
         self.nudges.lock().unwrap().clear();
         self.before = None;
         self.last = None;
@@ -240,6 +245,14 @@ impl Brain {
         if self.beside.len() > 6 {
             self.beside.remove(0);
         }
+        self.quick = Some((format!("{said} {did}"), Instant::now()));
+    }
+    /// He has just made or changed something, so "play it", "next one" and "make it brighter" most likely mean that and not the music or the screen.
+    /// Not when that was music itself, or when the last thing done at once was.
+    pub fn in_hand(&self) -> bool {
+        let music = |t: &str| has(t, r"\b(?:music|songs?|tracks?|tunes?|playlist|podcasts?|album|youtube|spotify|netflix|movie|watch|listen)\b");
+        let Some(w) = self.work.as_ref().filter(|w| w.1.elapsed().as_secs() < 600 && !music(&w.0)) else { return false };
+        self.quick.as_ref().filter(|q| q.1 > w.1).is_none_or(|q| !music(&q.0) && !has(&q.0, r"I pressed the \w+ key"))
     }
     fn news(&mut self, said: &str) -> String {
         let l: Vec<_> = std::mem::take(&mut self.beside).into_iter().filter(|b| b.2.elapsed().as_secs() < 600).map(|b| format!("The user said \"{}\" and was told \"{}\"", b.0, b.1)).collect();
@@ -359,6 +372,9 @@ impl Brain {
         let known = self.hands.way.begin(&own(said));
         self.hands.research.begin();
         let a = self.job(said, yours, &(more.to_string() + &known));
+        if self.acted {
+            self.work = Some((first(said, 300).into(), Instant::now()));
+        }
         if a.ok && !self.halted() {
             self.hands.way.end(&a.text);
         }

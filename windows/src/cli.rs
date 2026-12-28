@@ -60,7 +60,7 @@ pub fn run() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |n: &str| args.iter().any(|a| a == n);
     let value = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
-    if !["--said", "--tool", "--guard", "--ask", "--ask-many", "--quick", "--check", "--show-config", "--get-brain", "--drop-brain", "--get-hearing", "--hear", "--local-prompt", "--connect", "--again", "--disconnect", "--allow", "--tools"].iter().any(|n| has(n)) {
+    if !["--said", "--tool", "--guard", "--ask", "--ask-many", "--quick", "--check", "--show-config", "--get-brain", "--drop-brain", "--quick-model", "--get-hearing", "--hear", "--local-prompt", "--connect", "--again", "--disconnect", "--allow", "--tools"].iter().any(|n| has(n)) {
         return false;
     }
     config::test();
@@ -73,6 +73,13 @@ pub fn run() -> bool {
     }
     if has("--drop-brain") {
         println!("{:?}", crate::local::remove());
+    }
+    // The quick model with the sentences whose meaning is known. With a folder that has it, nothing is fetched.
+    if has("--quick-model") {
+        println!("{:?}", crate::sense::get(&Default::default(), &|x| println!("  step: {:.0} %", x * 100.0)));
+        let (right, wrong) = crate::sense::exam(&config::Small { from: "ours".into(), ..Default::default() }, &|t| println!("{t}"));
+        println!("quick model: {right} of 94 right, {wrong} done wrong");
+        return true;
     }
     if has("--get-hearing") {
         println!("{} {:?}", crate::ear::size(), crate::ear::get(&Default::default(), &mut |t| println!("  step: {t}")));

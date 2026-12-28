@@ -59,18 +59,22 @@ const ENGINE: fetch::File = fetch::File {
 };
 
 fn dir() -> PathBuf {
+    beside("brain")
+}
+/// A folder for what is large and stays on this computer.
+pub fn beside(name: &str) -> PathBuf {
     if let Some(t) = crate::config::trial() {
-        return t.join("brain");
+        return t.join(name);
     }
     match std::env::var_os("LOCALAPPDATA") {
-        Some(a) if cfg!(windows) => PathBuf::from(a).join("Ronin").join("brain"),
-        _ => crate::config::dir().join("brain"),
+        Some(a) if cfg!(windows) => PathBuf::from(a).join("Ronin").join(name),
+        _ => crate::config::dir().join(name),
     }
 }
 fn engine() -> PathBuf {
     dir().join(format!("engine-{BUILD}"))
 }
-fn server() -> PathBuf {
+pub fn server() -> PathBuf {
     engine().join(if cfg!(windows) { "llama-server.exe" } else { "llama-server" })
 }
 impl Kind {
@@ -117,6 +121,7 @@ pub fn offer() -> Res<String> {
 }
 // The installer, remover and server all share the same files, even across instances.
 fn exclusive() -> Res<std::fs::File> {
+    std::fs::create_dir_all(dir()).map_err(|e| format!("I can't make the folder for it: {e}"))?;
     let lock = std::fs::File::options().create(true).write(true).truncate(false)
         .open(dir().with_extension("lock")).map_err(|e| e.to_string())?;
     lock.try_lock().map_err(|_| "Another Ronin is using the brain on this PC.")?;
@@ -125,22 +130,11 @@ fn exclusive() -> Res<std::fs::File> {
 /// Fetches what is missing and gets it ready. What is here already is not fetched again.
 pub fn get(stop: &Stop, tell: &mut dyn FnMut(String)) -> Res<()> {
     let k = kind().ok_or("This PC has too little memory for a brain of its own (it needs 4 GB).")?;
-    std::fs::create_dir_all(dir()).map_err(|e| format!("I can't make the folder for it: {e}"))?;
-    let _lock = exclusive()?;
-    if !server().is_file() {
+    if !engine_here() {
         tell("Getting the engine".into());
-        let (zip, new) = (dir().join("engine.zip"), dir().join("engine.new"));
-        fetch::get(&ENGINE, &zip, stop, &mut |_| {})?;
-        let _ = std::fs::remove_dir_all(&new);
-        // Every file for a processor stays: the engine picks the one that suits this computer.
-        fetch::unzip(&zip, &new, &|n| {
-            let n = n.to_lowercase();
-            n == "llama-server.exe" || n.starts_with("license") || n.ends_with(".dll") && !["llama-cli", "llama-bench", "llama-batched", "llama-perplexity", "llama-quantize", "llama-completion", "llama-fit", "ggml-rpc"].iter().any(|x| n.starts_with(x))
-        })?;
-        let _ = std::fs::remove_dir_all(engine());
-        std::fs::rename(&new, engine()).map_err(|e| format!("I can't put the engine in its place: {e}"))?;
-        let _ = std::fs::remove_file(&zip);
+        get_engine(stop)?;
     }
+    let _lock = exclusive()?;
     if !k.here() {
         let all = k.file.size as f64;
         let mut last = Instant::now() - Duration::from_secs(9);
@@ -153,6 +147,27 @@ pub fn get(stop: &Stop, tell: &mut dyn FnMut(String)) -> Res<()> {
     }
     Ok(())
 }
+pub fn engine_here() -> bool {
+    server().is_file()
+}
+/// The program that runs model files: for the brain here, and for the quick model.
+pub fn get_engine(stop: &Stop) -> Res<()> {
+    if !engine_here() {
+        let _lock = exclusive()?;
+        let (zip, new) = (dir().join("engine.zip"), dir().join("engine.new"));
+        fetch::get(&ENGINE, &zip, stop, &mut |_| {})?;
+        let _ = std::fs::remove_dir_all(&new);
+        // Every file for a processor stays: the engine picks the one that suits this computer.
+        fetch::unzip(&zip, &new, &|n| {
+            let n = n.to_lowercase();
+            n == "llama-server.exe" || n.starts_with("license") || n.ends_with(".dll") && !["llama-cli", "llama-bench", "llama-batched", "llama-perplexity", "llama-quantize", "llama-completion", "llama-fit", "ggml-rpc"].iter().any(|x| n.starts_with(x))
+        })?;
+        let _ = std::fs::remove_dir_all(engine());
+        std::fs::rename(&new, engine()).map_err(|e| format!("I can't put the engine in its place: {e}"))?;
+        let _ = std::fs::remove_file(&zip);
+    }
+    Ok(())
+}
 /// Takes all of it off the computer.
 pub fn remove() -> Res<()> {
     end();
@@ -160,6 +175,18 @@ pub fn remove() -> Res<()> {
         return Ok(());
     }
     let _lock = exclusive()?;
+    // The engine stays when the quick model needs it.
+    let c = crate::config::Config::load().small;
+    if crate::sense::here() || c.from == "file" {
+        for k in &KINDS {
+            match std::fs::remove_file(k.path()) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("I can't remove all of it: {e}")),
+                _ => {}
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir().join("read"));
+        return Ok(());
+    }
     match std::fs::remove_dir_all(dir()) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("I can't remove all of it: {e}")),
         _ => Ok(()),
@@ -331,6 +358,17 @@ pub fn warm(stop: &Stop, b: &Value) {
     l.held = new;
     l.used = Instant::now();
 }
+/// How the sums are shared out on this computer. Reading is sums, so every core helps. Writing waits for the memory, and one core that is
+/// busy elsewhere holds up all others: on a computer with much to do, four wrote 14 times as fast as eight.
+pub fn sums() -> Vec<String> {
+    let pc = crate::pc::now();
+    let cores = pc.cores.clamp(1, 8);
+    let mut l: Vec<String> = ["--device", "none", "-ngl", "0", "-t", &cores.min(4).to_string(), "-tb", &cores.to_string()].map(String::from).into();
+    if thrifty(pc.memory, pc.free) {
+        l.push("--no-repack".into());
+    }
+    l
+}
 fn start(stop: &Stop, a: &ureq::Agent, tell: &dyn Fn(&str)) -> Result<Live, Trouble> {
     if !installed() {
         return Err(gone("The brain on this PC isn't here yet. Get it in Settings."));
@@ -342,21 +380,14 @@ fn start(stop: &Stop, a: &ureq::Agent, tell: &dyn Fn(&str)) -> Result<Live, Trou
     let _ = std::fs::create_dir_all(&read);
     let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| gone(format!("The brain on this PC found no free port: {e}")))?.port();
     let (url, key) = (format!("http://127.0.0.1:{port}/v1"), secret());
-    // Reading is sums, so every core helps. Writing waits for the memory, and one core that is busy elsewhere holds up
-    // all others: on a computer with much to do, four wrote 14 times as fast as eight.
-    let pc = crate::pc::now();
-    let cores = pc.cores.clamp(1, 8);
-    let (cores, few) = (cores.to_string(), cores.min(4).to_string());
     let port_text = port.to_string();
     let (model, slots) = (k.path().to_string_lossy().into_owned(), read.to_string_lossy().into_owned());
     let mut args: Vec<String> = [
-        "-m", &model, "-a", k.model, "--host", "127.0.0.1", "--port", &port_text, "--device", "none", "-ngl", "0", "-t", &few, "-tb", &cores, "-c", ROOM, "-np", "1",
+        "-m", &model, "-a", k.model, "--host", "127.0.0.1", "--port", &port_text, "-c", ROOM, "-np", "1",
         // Small bites, so a stop is heard soon; few snapshots, no second store in memory.
         "-ub", "256", "-ctxcp", "4", "-cram", "0", "--no-ui", "--reasoning", "off", "--offline", "--slot-save-path", &slots,
     ].map(String::from).into();
-    if thrifty(pc.memory, pc.free) {
-        args.push("--no-repack".into());
-    }
+    args.extend(sums());
     if let Some(x) = std::env::var("RONIN_BRAIN_ARGS").ok().filter(|_| crate::config::testing()) {
         args.extend(x.split_whitespace().map(String::from));
     }

@@ -249,6 +249,8 @@ pub(super) enum Dress {
     Link { ink: Color, back: Color },
     Pick { value: String, ink: Color, back: Color, circle: Color },
     Turn { on: bool, fill: Color, knob: Color, back: Color },
+    /// One of several, with its words.
+    Radio { on: bool, fill: Color, ink: Color, back: Color },
     /// Something he found: its name, and small below it where it is.
     Hit { title: String, note: String, ink: Color, quiet: Color, back: Color },
     /// The rows to pick from: number, title and note.
@@ -258,12 +260,16 @@ pub(super) enum Dress {
 impl Dress {
     fn back(&self) -> Color {
         match self {
-            Dress::Words { back, .. } | Dress::Push { back, .. } | Dress::Icon { back, .. } | Dress::Link { back, .. } | Dress::Pick { back, .. } | Dress::Turn { back, .. } | Dress::Hit { back, .. } | Dress::Rows { back, .. } => *back,
+            Dress::Words { back, .. } | Dress::Push { back, .. } | Dress::Icon { back, .. } | Dress::Link { back, .. } | Dress::Pick { back, .. } | Dress::Turn { back, .. } | Dress::Radio { back, .. } | Dress::Hit { back, .. } | Dress::Rows { back, .. } => *back,
             Dress::Side { paint, .. } => paint.bar,
         }
     }
 }
 pub(super) fn words(dc: HDC, t: &str, f: Face, dpi: u32, c: Color, at: Spot, how: DRAW_TEXT_FORMAT) {
+    // Windows reads the first letter even when it is told that there is none.
+    if t.is_empty() {
+        return;
+    }
     unsafe {
         let old = SelectObject(dc, font(f, dpi).into());
         SetBkMode(dc, TRANSPARENT);
@@ -347,6 +353,17 @@ fn dress(h: HWND, dc: HDC, r: RECT, now: Now) {
             words(dc, title, f, dpi, ink, (r.left, top, w, one), DT_LEFT | DT_END_ELLIPSIS);
             return words(dc, note, face(105), dpi, *quiet, (r.left, top + one + p(1.0) as i32, w, measure("A", face(105), dpi, 9999).1), DT_LEFT | DT_PATH_ELLIPSIS);
         }
+        Dress::Radio { on, fill, ink, back } => {
+            let s = p(16.0);
+            let k = if now.down { mix(*fill, *ink, 0.2) } else { *fill };
+            c.dot((s / 2.0, ft / 2.0), s / 2.0, k, 1.0);
+            if *on {
+                c.dot((s / 2.0, ft / 2.0), p(3.0), WHITE, 1.0)
+            }
+            ring(&mut c, p(5.0));
+            blit(dc, r.left, r.top, &c);
+            return words(dc, &text(h), f, dpi, faint(*ink, *back), (r.left + p(21.0) as i32, r.top, w - p(21.0) as i32, t), DT_LEFT);
+        }
         Dress::Turn { on, fill, knob, back } => {
             let (long, high) = (p(36.0).min(fw), p(16.0).min(ft));
             let at = (fw - long, (ft - high) / 2.0);
@@ -421,7 +438,7 @@ pub(super) fn drawn(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
             }
             WM_NOTIFY => {
                 let n = &*(l.0 as *const NMHDR);
-                if n.code != NM_CUSTOMDRAW || !DRESSES.with_borrow(|l| matches!(l.get(&(n.hwndFrom.0 as isize)), Some((Dress::Turn { .. }, _)))) {
+                if n.code != NM_CUSTOMDRAW || !DRESSES.with_borrow(|l| matches!(l.get(&(n.hwndFrom.0 as isize)), Some((Dress::Turn { .. } | Dress::Radio { .. }, _)))) {
                     return None;
                 }
                 let d = &*(l.0 as *const NMCUSTOMDRAW);
@@ -451,6 +468,7 @@ pub(super) enum Kind {
     Line,
     Push,
     Turn,
+    Radio,
     /// To type into: hidden like a password, and written from the right.
     Field { hidden: bool, right: bool },
     Rich,
@@ -548,6 +566,7 @@ impl Board {
             Kind::Line => (w!("STATIC"), PLAIN | DOTS | ONE_LINE),
             Kind::Push => (w!("BUTTON"), tab | BS_OWNERDRAW as u32),
             Kind::Turn => (w!("BUTTON"), tab | BS_CHECKBOX as u32),
+            Kind::Radio => (w!("BUTTON"), tab | BS_RADIOBUTTON as u32),
             Kind::Field { hidden, right } => (w!("EDIT"), tab | ES_AUTOHSCROLL as u32 | if hidden { ES_PASSWORD as u32 } else { 0 } | if right { ES_RIGHT as u32 } else { 0 }),
             Kind::Rich => (w!("RICHEDIT50W"), tab | (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32),
             Kind::List => (w!("LISTBOX"), tab | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS) as u32),
@@ -581,7 +600,10 @@ impl Board {
             DRESSES.with_borrow_mut(|l| l.insert(h.0 as isize, (b.dress.clone(), b.face)));
             let mut again = before.is_none_or(|o| o.dress != b.dress);
             if again || before.is_none_or(|o| o.face != b.face) {
-                send(h, WM_SETFONT, font(b.face, dpi).0 as _, 0);
+                // A box with marked letters brings its own, and would lose their colours.
+                if b.kind != Kind::Rich {
+                    send(h, WM_SETFONT, font(b.face, dpi).0 as _, 0);
+                }
                 again = true;
             }
             if !matches!(b.kind, Kind::Rich | Kind::List) && before.is_none_or(|o| o.text != b.text) && text(h) != b.text {
@@ -592,7 +614,7 @@ impl Board {
                 let s = HSTRING::from(&b.hint);
                 send(h, EM_SETCUEBANNER, 1, s.as_ptr() as _);
             }
-            if let Dress::Turn { on, .. } = b.dress {
+            if let Dress::Turn { on, .. } | Dress::Radio { on, .. } = b.dress {
                 send(h, BM_SETCHECK, on as _, 0);
             }
             unsafe {
@@ -645,6 +667,12 @@ impl Board {
         let Ok(h) = self.make(&b) else { return HWND::default() };
         self.spare.push((b, h));
         h
+    }
+    /// It was moved by hand, so it is put in its place again.
+    pub fn loose(&mut self, id: i32) {
+        if let Some(b) = self.bits.iter_mut().chain(&mut self.spare).find(|b| b.0.key == Key::Id(id)) {
+            b.0.at = (0, 0, 0, 0)
+        }
     }
     pub fn at(&self, id: i32) -> HWND {
         self.bits.iter().chain(&self.spare).find(|b| b.0.key == Key::Id(id)).map_or(HWND::default(), |b| b.1)

@@ -1,12 +1,13 @@
 //! The settings, page by page, with the same words as on the Mac: what stands on each one, and what a click does. How it is drawn is up to panel/form.rs, so all of this can be tried on any computer.
 use crate::address::{self, Place};
 use crate::art::Sign;
-use crate::config::{Asks, Config, Mind, Strong};
+use crate::config::{Asks, Config, Mind, Small, Strong};
 use crate::desk::Shell;
 use crate::engine::{Event, How as Look, Keeper, Linking, Order, State};
 use crate::links::{self, known::{How, Known}, Wish};
 use crate::near::Found;
 use crate::phone::{link, reach, spaced, Mirror, Phone};
+use crate::sense::{self, News};
 use crate::wire::Model;
 use crate::switch::{self, Job};
 use crate::t3::{self, Worker};
@@ -102,16 +103,23 @@ pub enum Slot {
     OwnName,
     OwnPlace,
     OwnKey,
+    QuickUrl,
+    QuickModel,
+    QuickKey,
 }
 impl Slot {
     pub fn hidden(self) -> bool {
-        matches!(self, Slot::Key | Slot::Secret | Slot::Token | Slot::OwnKey)
+        matches!(self, Slot::Key | Slot::Secret | Slot::Token | Slot::OwnKey | Slot::QuickKey)
     }
 }
 /// None in the place of an act: it can't be clicked now.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Part {
     Switch(bool, Act),
+    /// One of several, with its name.
+    Radio(bool, String, Act),
+    /// How far something is, from 0 to 1.
+    Bar(f64),
     /// What is chosen, and all there is. A line without words parts them.
     Pick(String, Vec<(String, Option<Act>)>),
     /// The word on it, and what comes down from it.
@@ -231,6 +239,16 @@ pub enum Act {
     Disconnect(String),
     StopLink,
     Heard,
+    /// The quick model: which one, getting ours, a file of yours, trying it.
+    Quick(&'static str),
+    QuickGet(Get),
+    QuickFile,
+    QuickTake(String),
+    QuickLike(String),
+    QuickModel(String),
+    QuickTry,
+    QuickStop,
+    QuickNoKey,
 }
 /// What only the panel can do.
 #[derive(Clone, Debug, PartialEq)]
@@ -244,6 +262,8 @@ pub enum Deed {
     Hearing(Get),
     Phone,
     Log,
+    /// Pick a model file, and come back with it.
+    Pick,
     /// The settings were changed.
     Kept,
 }
@@ -388,6 +408,15 @@ enum Coming {
     /// This login, and whether it is a new one.
     Login(Mind, bool),
 }
+/// What goes on with the quick model.
+#[derive(Clone, Debug, PartialEq, Default)]
+struct Quick {
+    part: Option<f64>,
+    trouble: String,
+    trying: Option<f64>,
+    verdict: Option<(bool, String)>,
+    models: Vec<String>,
+}
 /// What a service is being connected, or how it ended.
 #[derive(Clone, Debug, PartialEq)]
 struct Tie {
@@ -428,6 +457,7 @@ pub struct Pages {
     open: Option<&'static str>,
     program: bool,
     tie: Option<Tie>,
+    quick: Quick,
     /// Who can do a job in T3 Code. None: it isn't on this PC.
     pub workers: Option<Vec<Worker>>,
 }
@@ -436,7 +466,7 @@ impl Pages {
         let page = if config.welcomed { General } else { Start };
         Pages {
             page, config, rest: Rest::default(), plans: None, phones: None, demo: false, orders, shell, typed: HashMap::new(), step: Step::List, mind: Mind::default(), was: None, locked: false, models: vec![], word: None, busy: None, saving: false, more: false,
-            lights: HashMap::new(), found: None, looking: false, coming: None, note: String::new(), trouble: String::new(), code: None, fresh: None, wrong: String::new(), open: None, program: false, tie: None, workers: None,
+            lights: HashMap::new(), found: None, looking: false, coming: None, note: String::new(), trouble: String::new(), code: None, fresh: None, wrong: String::new(), open: None, program: false, tie: None, quick: Quick::default(), workers: None,
         }
     }
     pub fn list(&self) -> Vec<Page> {
@@ -448,6 +478,8 @@ impl Pages {
         self.step = Step::List;
         self.typed.clear();
         self.typed.insert(Slot::Shortcut, keys(&self.config.hotkey));
+        self.typed.insert(Slot::QuickUrl, self.config.small.url.clone());
+        self.typed.insert(Slot::QuickModel, self.config.small.model.clone());
         self.rest.trouble = None;
         self.lights.clear();
         self.workers = t3::here().then(t3::workers);
@@ -476,15 +508,22 @@ impl Pages {
     pub fn typed(&self, s: Slot) -> String {
         self.at(s).into()
     }
-    /// Something was typed.
-    pub fn write(&mut self, s: Slot, t: &str) {
+    /// Something was typed. True: it is a setting.
+    pub fn write(&mut self, s: Slot, t: &str) -> bool {
+        let was = self.config.small.clone();
         match s {
+            Slot::QuickUrl => (self.config.small.url, self.config.small.sure) = (t.trim().into(), 0.0),
+            Slot::QuickModel => (self.config.small.model, self.config.small.sure) = (t.trim().into(), 0.0),
             Slot::Name => self.mind.name = t.into(),
             Slot::Url => self.mind.url = t.into(),
             Slot::Model => self.mind.model = t.into(),
             _ => {}
         }
         self.typed.insert(s, t.into());
+        if was != self.config.small {
+            self.quick.verdict = None;
+        }
+        was != self.config.small
     }
     pub fn view(&self) -> Vec<Group> {
         match self.page {
@@ -520,6 +559,10 @@ impl Pages {
             part("1. Brain", brains, !none, Brain),
             part("2. Voice and ears", if self.config.speak { "He speaks, with the voice of Windows." } else { "He listens on this PC and answers in writing. He can also speak." }.into(), true, Voice),
         ], "")];
+        if let Some(w) = &self.workers {
+            l[0].rows.push(part("3. Coding", if w.is_empty() { "Not needed. With T3 Code he can hand big jobs to Claude, ChatGPT and others." } else { "Big jobs go to the programs you have in T3 Code." }.into(), !w.is_empty(), Coding));
+        }
+        l.push(self.everyday());
         l.extend(self.own());
         l.push(self.ears());
         l.push(group("", vec![quiet(if none { "Without a brain he only does simple things.".to_string() } else { format!("Tap {} to open him.", keys(&self.config.hotkey)) }).with(Part::Main("Done".into(), Some(Act::Done)))], ""));
@@ -547,6 +590,7 @@ impl Pages {
                 row("His place on screen", "").with(when("Back to the corner", c.spot.is_some(), Act::Corner)),
             ], ""),
             group("Starting", starting, ""),
+            self.everyday(),
             group("Files", files, ""),
         ];
         l.extend(self.own());
@@ -557,9 +601,95 @@ impl Pages {
         l.push(group("Other agents", lend, "Each one needs your Yes when it starts and for every app, and he asks before anything is sent, bought or deleted, in Overdrive too. Your own requests come first, and Esc twice stops them. What they see goes to the company behind that agent."));
         l
     }
+    /// Which small model understands everyday words. Ours, a file of yours, any server, or none.
+    fn everyday(&self) -> Group {
+        let (c, q) = (&self.config.small, &self.quick);
+        let from = if c.from.is_empty() { "off" } else { &c.from };
+        let mut l = vec![row("Quick model", "Understands \"the screen hurts my eyes\" or \"let the third Claude answer\" at once, instead of asking a brain.")];
+        for (id, t) in [("ours", "Recommended: Ronin Quick, 640 MB, on this PC"), ("file", "A model file of my own"), ("server", "A server, mine or online"), ("off", "None")] {
+            l.push(Row { left: vec![Part::Radio(from == id, t.into(), Act::Quick(id))], ..Row::default().joined() });
+        }
+        let going = |t: &str, x: f64, stop: Act| row(t, "").with(Part::Bar(x)).with(button("Stop", stop));
+        let tried = |l: &mut Vec<Row>| {
+            if let Some(x) = q.trying {
+                return l.push(going("Trying it with sentences I know", x, Act::QuickStop));
+            }
+            let mut r = match &q.verdict {
+                Some((ok, t)) => Row { more: t.clone(), how: if *ok { Tone::Quiet } else { Tone::Red }, ..Default::default() },
+                None if c.sure > 0.0 => Row { tone: Tone::Green, ..row("In use", "").mark(Mark::Done) },
+                None => Row { more: "Not in use yet. I try it first, with 94 sentences I know.".into(), how: Tone::Quiet, ..Default::default() },
+            };
+            if from == "server" && sense::key(&*self.shell, &c.url).is_some() {
+                r = r.with(button("Remove key", Act::QuickNoKey));
+            }
+            l.push(r.with(when("Try it", from != "server" || !c.url.is_empty(), Act::QuickTry)));
+        };
+        match from {
+            "ours" => {
+                l.push(match q.part {
+                    _ if sense::here() => Row { tone: Tone::Green, ..row("Ready", "Ronin Quick, runs on this PC only. It knows English.") }.mark(Mark::Done).with(button("Delete the file", Act::QuickGet(Get::Drop))),
+                    Some(x) => going("Getting it", x, Act::QuickGet(Get::Leave)),
+                    None => row("Ronin Quick", "Trained for Ronin, in English. Free, runs on this PC only, and what you say stays here.").with(button("Get it, 640 MB", Act::QuickGet(Get::Get))),
+                });
+                if !q.trouble.is_empty() {
+                    l.push(red(&*q.trouble));
+                }
+            }
+            "file" => {
+                let name = std::path::Path::new(&c.file).file_name().map_or("No file yet".into(), |n| n.to_string_lossy().into_owned());
+                l.push(row(name, "A GGUF file: a decision model, or a small chat model. It runs on this PC, without internet.").with(when(if c.file.is_empty() { "Choose…" } else { "Choose another…" }, q.trying.is_none(), Act::QuickFile)));
+                if !c.file.is_empty() {
+                    tried(&mut l);
+                }
+            }
+            "server" => {
+                let have: Vec<_> = self.config.minds.iter().filter(|m| address::tidy(&m.url).is_some() && login::who(m).is_none() && !local::ours(m)).map(|m| (m.name.clone(), Some(Act::QuickLike(m.name.clone())))).collect();
+                if !have.is_empty() {
+                    l.push(row("Same server as a brain", "").with(Part::Menu("Pick one".into(), have)));
+                }
+                l.push(row("Address", "").with(self.field(Slot::QuickUrl, "http://localhost:11434 or https://…")));
+                l.push(if q.models.len() > 1 {
+                    let now = if c.model.is_empty() { "Pick one" } else { &c.model };
+                    row("Model", "").with(Part::Pick(now.into(), q.models.iter().map(|m| (m.clone(), Some(Act::QuickModel(m.clone())))).collect()))
+                } else {
+                    row("Model", "").with(self.field(Slot::QuickModel, "Empty: I look for it"))
+                });
+                l.push(row("Key", "").with(self.field(Slot::QuickKey, if sense::key(&*self.shell, &c.url).is_some() { "Saved on this PC" } else { "Only if the server needs one" })));
+                tried(&mut l);
+                if address::place(&c.url) == Some(address::Place::Outside) {
+                    l.push(Row { more: "This server is not yours, as far as I can see. Every short sentence goes there first.".into(), how: Tone::Orange, ..Default::default() });
+                }
+            }
+            _ => {}
+        }
+        group("Everyday words", l, "Nothing comes with Ronin: you decide. It may change the sound, the music, the screen light and which brain answers, nothing else. Everything it isn't sure about goes to the brain.")
+    }
+    fn try_quick(&mut self) {
+        let c = self.config.small.clone();
+        let mut key = String::new();
+        if c.from == "server" {
+            if let Some(k) = self.typed.get(&Slot::QuickKey).map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
+                if let Err(e) = sense::set_key(&*self.shell, &c.url, &k) {
+                    return self.quick.verdict = Some((false, e));
+                }
+                self.typed.remove(&Slot::QuickKey);
+            }
+            key = sense::key(&*self.shell, &c.url).unwrap_or_default();
+        }
+        (self.quick.trying, self.quick.verdict) = (Some(0.0), None);
+        self.send(Order::Small(sense::Do::Check(Box::new(c), key)));
+    }
+    /// Another quick model. It isn't used before it was tried.
+    fn quick(&mut self, d: &mut Vec<Deed>, s: Small) {
+        self.send(Order::Small(sense::Do::Stop));
+        (self.quick.verdict, self.quick.trying) = (None, None);
+        self.typed.insert(Slot::QuickUrl, s.url.clone());
+        self.typed.insert(Slot::QuickModel, s.model.clone());
+        self.keep(d, |c| c.small = Small { sure: 0.0, ..s });
+    }
     /// The free brain on this PC, with its download.
     fn own(&self) -> Option<Group> {
-        let ready = || row("Ready", "Runs on this PC only.").mark(Mark::Done);
+        let ready = || Row { tone: Tone::Green, ..row("Ready", "Runs on this PC only.") }.mark(Mark::Done);
         let r = match local::offer() {
             _ if matches!(self.coming, Some(Coming::Own)) => row("Getting it", &*self.note).with(button("Stop", Act::Own(Get::Leave))),
             _ if local::installed() => ready().with(button("Delete the files", Act::Own(Get::Drop))),
@@ -575,7 +705,7 @@ impl Pages {
     fn ears(&self) -> Group {
         let r = match &self.rest.hearing {
             Some(far) => row("Getting it", &**far).with(button("Stop", Act::Hearing(Get::Leave))),
-            None if ear::here() => row("Ready", "Runs on this PC only.").mark(Mark::Done).with(button("Delete the files", Act::Hearing(Get::Drop))),
+            None if ear::here() => Row { tone: Tone::Green, ..row("Ready", "Runs on this PC only.") }.mark(Mark::Done).with(button("Delete the files", Act::Hearing(Get::Drop))),
             None => row("Whisper", "Free. Your voice stays on this PC.").with(button(&format!("Get it, {}", ear::size()), Act::Hearing(Get::Get))),
         };
         group("His hearing", [Some(r), self.trouble("hearing")].into_iter().flatten().collect(), &format!("Turns your speech into text. Then hold {} and talk.", keys(&self.config.hotkey)))
@@ -1179,7 +1309,9 @@ impl Pages {
                     self.check(Look::List)
                 }
             }
-            Act::Model(m) => self.write(Slot::Model, &m),
+            Act::Model(m) => {
+                self.write(Slot::Model, &m);
+            }
             Act::Ask(v) => self.mind.ask = v,
             Act::More(v) => self.more = v,
             Act::Own2(v) if self.page == Brain => self.mind.kind = if v { "anthropic" } else { "openai" }.into(),
@@ -1253,6 +1385,43 @@ impl Pages {
                 if let Some(t) = &self.tie {
                     self.send(Order::Halt(t.id))
                 }
+            }
+            Act::Quick(from) => {
+                let s = Small { from: from.into(), ..self.config.small.clone() };
+                self.quick(&mut d, s)
+            }
+            Act::QuickGet(Get::Get) => {
+                (self.quick.part, self.quick.trouble) = (Some(0.0), String::new());
+                self.send(Order::Small(sense::Do::Get))
+            }
+            Act::QuickGet(Get::Leave) => self.send(Order::Small(sense::Do::Leave)),
+            Act::QuickGet(Get::Drop) => {
+                sense::remove();
+                self.quick(&mut d, Small { from: "off".into(), ..Default::default() })
+            }
+            Act::QuickFile => d.push(Deed::Pick),
+            Act::QuickTake(f) => {
+                self.quick(&mut d, Small { from: "file".into(), file: f, ..Default::default() });
+                self.try_quick()
+            }
+            Act::QuickLike(n) => {
+                if let Some(m) = self.config.minds.iter().find(|m| m.name == n).cloned() {
+                    if let Some(k) = self.shell.key(&m.name).filter(|k| !k.is_empty()) {
+                        let _ = sense::set_key(&*self.shell, &m.url, &k);
+                    }
+                    self.quick(&mut d, Small { from: "server".into(), url: m.url, model: m.model, ..Default::default() });
+                    self.try_quick()
+                }
+            }
+            Act::QuickModel(m) => {
+                let s = Small { model: m, ..self.config.small.clone() };
+                self.quick(&mut d, s)
+            }
+            Act::QuickTry => self.try_quick(),
+            Act::QuickStop => self.send(Order::Small(sense::Do::Stop)),
+            Act::QuickNoKey => {
+                let _ = sense::set_key(&*self.shell, &self.config.small.url, "");
+                self.keep(&mut d, |c| c.small.sure = 0.0)
             }
             Act::Heard => {
                 self.tie = None;
@@ -1451,6 +1620,26 @@ impl Pages {
                     _ => {}
                 }
             }
+            Event::Small(n) => match n {
+                News::Getting(x) => self.quick.part = Some(*x),
+                News::Got(r) => (self.quick.part, self.quick.trouble) = (None, r.clone().err().unwrap_or_default()),
+                News::Trying(x) => self.quick.trying = self.quick.trying.map(|_| *x),
+                News::Tried(s, how, l) => {
+                    let same = |c: &Small| (c.from.as_str(), c.file.as_str()) == (s.from.as_str(), s.file.as_str()) && address::tidy(&c.url) == address::tidy(&s.url) && (c.model.is_empty() || c.model == s.model);
+                    // You picked another one meanwhile.
+                    if !same(&self.config.small) {
+                        return (true, d);
+                    }
+                    self.quick.trying = None;
+                    self.quick.models = l.clone();
+                    if let Some(how) = how {
+                        self.quick.verdict = Some(how.clone());
+                        self.typed.insert(Slot::QuickUrl, s.url.clone());
+                        self.typed.insert(Slot::QuickModel, s.model.clone());
+                        self.keep(&mut d, |c| c.small = (**s).clone());
+                    }
+                }
+            },
             Event::Changed => self.config = Config::load(),
             _ => return (false, d),
         }

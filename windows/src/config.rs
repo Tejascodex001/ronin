@@ -52,6 +52,18 @@ pub enum Strong {
     Never,
     One { name: String, model: String },
 }
+/// The quick model for everyday words, see sense.rs. Nothing comes with the app: everybody picks one, or none.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Small {
+    /// "" nobody picked yet, "ours" the one that was tested, "file" a model file of yours, "server" one that runs somewhere else, "off" none.
+    pub from: String,
+    pub file: String,
+    pub url: String,
+    pub model: String,
+    /// Found out by trying it: an ordinary chat model is asked in another way, and `sure` is how sure this one must be. 0 is "not tried yet", and then it is not used.
+    pub chat: bool,
+    pub sure: f64,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     /// The first is used; the next ones step in when it can't be reached.
@@ -84,12 +96,13 @@ pub struct Config {
     pub lend: bool,
     /// He asks nothing and goes everywhere.
     pub overdrive: bool,
+    pub small: Small,
     pub coder: String,
     pub coder_model: String,
 }
 impl Default for Config {
     fn default() -> Self {
-        Config { lend: false, overdrive: false, coder: "claudeAgent".into(), coder_model: "claude-opus-5-6".into(), minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false, steps: true, pointer: 1.0, spot: None, listen: false, welcomed: false, coding: Strong::Ask, long: Strong::Ask, phone: false, awake: false }
+        Config { lend: false, overdrive: false, small: Small::default(), coder: "claudeAgent".into(), coder_model: "claude-opus-5-6".into(), minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false, steps: true, pointer: 1.0, spot: None, listen: false, welcomed: false, coding: Strong::Ask, long: Strong::Ask, phone: false, awake: false }
     }
 }
 /// Ronin's own folder. RONIN_TRIAL puts it somewhere else for the tests.
@@ -129,7 +142,9 @@ impl Config {
             o if o["name"].is_string() => Strong::One { name: s(o, "name"), model: s(o, "model") },
             _ => Strong::Ask,
         };
-        Config { lend: v["lend"] == true, overdrive: v["overdrive"] == true, coder: v["coder"].as_str().map_or(d.coder, String::from), coder_model: v["coderModel"].as_str().map_or(d.coder_model, String::from), minds, coding: who("coding"), long: who("long"), phone: v["phone"] == true, awake: v["awake"] == true, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true && v["minds"].as_array().is_none_or(Vec::is_empty), speak: v["speak"] == true, startup: v["startup"] == true, steps: v["steps"] != false, pointer: v["pointer"].as_f64().map_or(if v["pointer"] == false { 0.0 } else { 1.0 }, |n| n.clamp(0.0, 4.0) as f32), spot: v["spot"][0].as_i64().zip(v["spot"][1].as_i64()).map(|(x, y)| (x as i32, y as i32)), listen: v["listen"] == true, welcomed: v["welcomed"].as_bool().unwrap_or(v["minds"].as_array().is_some_and(|l| !l.is_empty())) }
+        let q = &v["small"];
+        let small = Small { from: s(q, "from"), file: s(q, "file"), url: s(q, "url"), model: s(q, "model"), chat: q["chat"] == true, sure: q["sure"].as_f64().unwrap_or(0.0) };
+        Config { small, lend: v["lend"] == true, overdrive: v["overdrive"] == true, coder: v["coder"].as_str().map_or(d.coder, String::from), coder_model: v["coderModel"].as_str().map_or(d.coder_model, String::from), minds, coding: who("coding"), long: who("long"), phone: v["phone"] == true, awake: v["awake"] == true, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true && v["minds"].as_array().is_none_or(Vec::is_empty), speak: v["speak"] == true, startup: v["startup"] == true, steps: v["steps"] != false, pointer: v["pointer"].as_f64().map_or(if v["pointer"] == false { 0.0 } else { 1.0 }, |n| n.clamp(0.0, 4.0) as f32), spot: v["spot"][0].as_i64().zip(v["spot"][1].as_i64()).map(|(x, y)| (x as i32, y as i32)), listen: v["listen"] == true, welcomed: v["welcomed"].as_bool().unwrap_or(v["minds"].as_array().is_some_and(|l| !l.is_empty())) }
     }
     pub fn json(&self) -> Value {
         let minds: Vec<Value> = self.minds.iter().map(|m| json!({"name": m.name, "url": m.url, "model": m.model, "kind": m.kind, "ask": m.ask.id(), "on": !m.off})).collect();
@@ -138,7 +153,8 @@ impl Config {
             Strong::Never => json!(false),
             Strong::One { name, model } => json!({"name": name, "model": model}),
         };
-        json!({"lend": self.lend, "overdrive": self.overdrive, "coder": self.coder, "coderModel": self.coder_model, "minds": minds, "coding": who(&self.coding), "long": who(&self.long), "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup, "steps": self.steps, "pointer": self.pointer, "spot": self.spot.map(|s| [s.0, s.1]), "listen": self.listen, "welcomed": self.welcomed, "phone": self.phone, "awake": self.awake})
+        let q = &self.small;
+        json!({"small": {"from": q.from, "file": q.file, "url": q.url, "model": q.model, "chat": q.chat, "sure": q.sure}, "lend": self.lend, "overdrive": self.overdrive, "coder": self.coder, "coderModel": self.coder_model, "minds": minds, "coding": who(&self.coding), "long": who(&self.long), "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup, "steps": self.steps, "pointer": self.pointer, "spot": self.spot.map(|s| [s.0, s.1]), "listen": self.listen, "welcomed": self.welcomed, "phone": self.phone, "awake": self.awake})
     }
     pub fn load() -> Config {
         std::fs::read_to_string(dir().join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).map_or(Config::default(), |v| Config::from(&v))
@@ -165,7 +181,7 @@ mod tests {
     #[test]
     fn what_is_kept_comes_back() {
         let m = |n: &str| Mind { name: n.into(), url: "https://a.b/v1".into(), model: "x".into(), kind: "openai".into(), ..Default::default() };
-        let c = Config { minds: vec![m("A"), Mind { off: true, ask: Asks::Never, ..m("B") }], pointer: 0.5, spot: Some((-20, 900)), listen: true, welcomed: true, ..Default::default() };
+        let c = Config { small: Small { from: "server".into(), url: "u".into(), sure: 0.9, chat: true, ..Default::default() }, minds: vec![m("A"), Mind { off: true, ask: Asks::Never, ..m("B") }], pointer: 0.5, spot: Some((-20, 900)), listen: true, welcomed: true, ..Default::default() };
         assert_eq!(Config::from(&c.json()), c);
     }
     #[test]

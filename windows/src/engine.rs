@@ -50,6 +50,8 @@ pub enum Order {
     Unfetch,
     /// Take it off the computer again.
     Drop,
+    /// The quick model for everyday words; `Event::Small` tells how it goes.
+    Small(crate::sense::Do),
     Quit,
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -100,6 +102,7 @@ pub enum Event {
     Checked { brain: String, how: How, ok: Option<bool>, text: String, models: Vec<crate::wire::Model> },
     /// `done`: nothing more follows. `ok`: the brain is here and ready.
     Fetched { text: String, done: bool, ok: bool },
+    Small(crate::sense::News),
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum State {
@@ -469,6 +472,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                     Job::Wake => {
                         ready(b, &s, &n, config);
                         b.wake();
+                        crate::sense::wake(&b.hands.config.small, &b.hands.config.minds);
                         continue;
                     }
                     Job::Ask(t) => Some(t),
@@ -527,6 +531,8 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
             };
             lend(&mut door);
             let mut leave = Stop::default();
+            // For the quick model: getting it, and trying one.
+            let (mut fetch, mut trial) = (Stop::default(), Stop::default());
             let mut code = None::<std::sync::mpsc::Sender<String>>;
             let (mut part, mut links) = (Stop::default(), 0);
             while let Ok(o) = inbox.recv() {
@@ -682,6 +688,29 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                         let _ = std::thread::Builder::new().name("link".into()).spawn(move || link(id, what, &stage, &shell, &part));
                     }
                     Order::Unfetch => leave.store(true, SeqCst),
+                    Order::Small(d) => {
+                        use crate::sense::{self, Do, News};
+                        let which = if matches!(d, Do::Get | Do::Leave) { &mut fetch } else { &mut trial };
+                        which.store(true, SeqCst);
+                        *which = Stop::default();
+                        let (stage, stop) = (stage.clone(), which.clone());
+                        match d {
+                            Do::Leave | Do::Stop => {}
+                            Do::Remove => sense::remove(),
+                            Do::Get => {
+                                let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
+                                    let r = sense::get(&stop, &|x| stage.send(Event::Small(News::Getting(x))));
+                                    stage.send(Event::Small(News::Got(r.map_err(|e| if stop.load(SeqCst) { String::new() } else { e }))));
+                                });
+                            }
+                            Do::Check(p, key) => {
+                                let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
+                                    let (p, how, l) = sense::check(&p, &key, &stop, &|x| stage.send(Event::Small(News::Trying(x))));
+                                    stage.send(Event::Small(News::Tried(Box::new(p), how, l)));
+                                });
+                            }
+                        }
+                    }
                     Order::Drop => {
                         leave.store(true, SeqCst);
                         let stage = stage.clone();
@@ -696,7 +725,10 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                         crew.halt(None);
                         stop.store(true, SeqCst);
                         leave.store(true, SeqCst);
+                        fetch.store(true, SeqCst);
+                        trial.store(true, SeqCst);
                         local::end();
+                        crate::sense::quit();
                         crate::servers::end(None);
                         break;
                     }
@@ -728,6 +760,7 @@ fn answer(b: &mut Brain, t: &str, yours: bool, more: &str, swift: bool) -> Answe
 fn tried(b: &mut Brain, t: &str, yours: bool, more: &str, swift: bool) -> Answer {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if yours {
+            crate::sense::doubt(t);
             b.hands.hear(t);
             let (said, job) = b.turn(t);
             if let Some(s) = said {
@@ -736,6 +769,10 @@ fn tried(b: &mut Brain, t: &str, yours: bool, more: &str, swift: bool) -> Answer
             }
             // What you gave to one brain by name is for that brain.
             if let Some(did) = (swift && !b.named()).then(|| crate::quick::act(&mut b.hands, &job)).flatten() {
+                b.beside(t, &did);
+                return Answer { text: did, by: "Ronin".into(), ok: true };
+            }
+            if let Some(did) = (swift && !b.named()).then(|| crate::sense::act(b, &job)).flatten() {
                 b.beside(t, &did);
                 return Answer { text: did, by: "Ronin".into(), ok: true };
             }

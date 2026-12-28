@@ -1125,7 +1125,7 @@ fn panel(d: &mut WinDesk) -> Res<()> {
             bad.push(name.to_string());
         }
     };
-    for (name, f) in [("card", card as fn(&mut WinDesk, u64) -> Res<()>), ("list", list), ("side jobs", beside), ("file menu", about), ("pages", pages), ("brains", brains), ("overdrive", overdrive), ("service", service), ("phone", phone), ("links", links), ("closing", closing)] {
+    for (name, f) in [("card", card as fn(&mut WinDesk, u64) -> Res<()>), ("list", list), ("side jobs", beside), ("file menu", about), ("pages", pages), ("brains", brains), ("quick model", quick_model), ("overdrive", overdrive), ("service", service), ("phone", phone), ("links", links), ("closing", closing)] {
         let r = f(d, id);
         step(name, r);
         // The next one finds the card open and nothing else in the way.
@@ -1282,6 +1282,21 @@ fn brains(d: &mut WinDesk, id: u64) -> Res<()> {
     let l = d.look(m)?;
     d.system("esc")?;
     ensure(l.items.iter().any(|i| i.name.starts_with("Use ")), "The menu doesn't offer the new brain.")
+}
+/// Each way to get one shows what belongs to it.
+fn quick_model(d: &mut WinDesk, id: u64) -> Res<()> {
+    let w = settings(d, id)?;
+    page(d, w, "General")?;
+    d.wheel(w, crate::desk::Way::Down, crate::desk::Far::Page)?;
+    for (name, file, what) in [("A server, mine or online", "server", "Not in use yet."), ("A model file of my own", "file", "No file yet"), ("Recommended: Ronin Quick, 640 MB, on this PC", "ours", "Trained for Ronin"), ("None", "none", "Nothing comes with Ronin")] {
+        tap(d, w, name)?;
+        pause(300);
+        save(d, w, &format!("quick-{file}"))?;
+        let l = d.look(w)?;
+        ensure(l.items.iter().any(|i| i.name == name && matches!(i.state.as_str(), "on" | "selected")), &format!("{name} was not taken."))?;
+        ensure(all(d, w)?.contains(what), &format!("{name} does not show: {what}"))?;
+    }
+    Ok(())
 }
 /// It goes on only after a question, shows on the card, and the menu ends it.
 fn overdrive(d: &mut WinDesk, id: u64) -> Res<()> {

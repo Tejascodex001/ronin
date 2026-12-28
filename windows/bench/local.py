@@ -36,6 +36,9 @@ def ask(what, extra):
 print('cores', os.cpu_count())
 o = run('get it', ['--get-brain'], wait=900)
 bad += 'Ok(())' not in o
+# The quick model, with the sentences whose meaning is known.
+o = run('quick model', ['--quick-model'], wait=900)
+bad += not re.search(r'quick model: (8\d|9\d) of 94 right, 0 done wrong', o)
 ask('first request after getting it, 2 threads', '-t 2 -tb 2')
 # Two threads: about what an old laptop has. The machine's processor is still a server's.
 for f in read.glob('*') if read.is_dir() else []:

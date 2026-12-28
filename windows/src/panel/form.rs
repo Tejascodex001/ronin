@@ -48,7 +48,7 @@ impl Lay<'_> {
     fn wide(&self, t: &str, f: Face) -> i32 {
         measure(t, f, self.dpi, 9999).0
     }
-    fn mark(&mut self, m: Mark, x: i32, mid: i32) {
+    fn mark(&mut self, m: Mark, tone: Tone, x: i32, mid: i32) {
         let s = self.p(16);
         let at = (x, mid - s / 2, s, s);
         let back = self.back;
@@ -59,7 +59,7 @@ impl Lay<'_> {
                 let c = if t == Tone::Quiet { self.paint.grey } else { self.tone(t) };
                 self.shapes.push(Shape::Dot((x, mid - d / 2, d, d), c))
             }
-            Mark::Done => self.shapes.push(Shape::Done(at, self.paint.green, back)),
+            Mark::Done => self.shapes.push(Shape::Done(at, self.tone(tone), back)),
             Mark::Warn => self.shapes.push(Shape::Warn(at, self.paint.orange, back)),
             Mark::Sign(Sign::Wait) => self.shapes.push(Shape::Dotted(at, self.paint.quiet)),
             Mark::Sign(s) => self.shapes.push(Shape::Sign(s, at, self.paint.quiet)),
@@ -69,7 +69,7 @@ impl Lay<'_> {
         match m {
             Mark::None => 0,
             Mark::Dot(_) => self.p(16),
-            _ => self.p(24),
+            _ => self.p(26),
         }
     }
     /// How wide and high a part is. None: as wide as there is room.
@@ -77,6 +77,8 @@ impl Lay<'_> {
         let f = face(130);
         match x {
             Part::Switch(..) => (Some(self.p(36)), self.p(18)),
+            Part::Radio(_, t, _) => (Some(self.wide(t, f) + self.p(26)), self.p(15)),
+            Part::Bar(_) => (Some(self.p(120)), self.p(6)),
             Part::Pick(v, _) => (Some((self.wide(v, f) + self.p(28)).min(self.p(230))), self.p(24)),
             Part::Menu(t, _) => (Some(self.wide(t, f) + self.p(40)), self.p(24)),
             Part::More(..) | Part::Icon(..) => (Some(self.p(24)), self.p(24)),
@@ -96,6 +98,18 @@ impl Lay<'_> {
         let act = |a: &Option<crate::pages::Act>| a.clone().map_or(What::Nothing, What::Act);
         let b = match x {
             Part::Switch(on, a) => Bit { what: What::Act(a.clone()), ..bit(Kind::Turn, r, title, f, Dress::Turn { on: *on, fill: if !*on { p.off } else if matches!(a, crate::pages::Act::Overdrive(_)) { p.orange } else { p.accent }, knob: p.knob, back }) },
+            Part::Radio(on, t, a) => {
+                let h = self.p(20);
+                Bit { what: What::Act(a.clone()), ..bit(Kind::Radio, (at, mid - h / 2, wide, h), t, f, Dress::Radio { on: *on, fill: if *on { p.accent } else { p.off }, ink: p.ink, back }) }
+            }
+            Part::Bar(x) => {
+                self.shapes.push(Shape::Block(r, h / 2, p.off));
+                let n = (wide as f64 * x.clamp(0.0, 1.0)) as i32;
+                if n >= h {
+                    self.shapes.push(Shape::Block((at, r.1, n, h), h / 2, p.accent))
+                }
+                return;
+            }
             Part::Pick(v, l) => Bit { what: What::Menu(v.clone(), l.clone()), ..bit(Kind::Push, r, &if title.is_empty() { v.clone() } else { format!("{title}: {v}") }, f, Dress::Pick { value: v.clone(), ink: p.ink, back, circle: p.push }) },
             Part::Menu(t, l) => Bit { what: What::Menu(String::new(), l.clone()), grey: l.is_empty(), ..push(t, p.push, p.ink, true) },
             Part::More(t, l) => Bit { what: What::Menu(String::new(), l.clone()), ..bit(Kind::Push, r, t, f, Dress::Icon { sign: Sign::Dots, ink: p.quiet, back, side: 17 }) },
@@ -106,7 +120,7 @@ impl Lay<'_> {
             Part::Field(s, v, hint) => Bit { key: Key::Slot(*s), what: What::Slot(*s), hint: hint.clone(), ..bit(Kind::Field { hidden: s.hidden(), right: !left }, r, v, f, Dress::Words { ink: p.ink, back }) },
             Part::Say(m, t, c) => {
                 let g = if *m == Mark::None { 0 } else { self.p(20) };
-                self.mark(*m, at, mid);
+                self.mark(*m, Tone::Green, at, mid);
                 let c = self.tone(*c);
                 self.say(t, f, c, at + g, mid - h / 2, wide - g);
                 return;
@@ -115,7 +129,7 @@ impl Lay<'_> {
         self.bits.push(b)
     }
     /// The words of a row: its title, a note and one more line. Only measured without a place. Gives back how high they are.
-    fn block(&mut self, r: &Row, x: i32, y: i32, wide: i32, put: bool) -> i32 {
+    fn block(&mut self, r: &Row, x: i32, under: i32, y: i32, wide: i32, put: bool) -> i32 {
         let mut at = y;
         let title = if r.bold { face(130).bold() } else { face(130) };
         let note = face(if r.wide { 120 } else { 110 });
@@ -127,6 +141,8 @@ impl Lay<'_> {
             if at > y {
                 at += self.p(2)
             }
+            // Under the sign in front of the title, as on the Mac.
+            let (x, wide) = if at > y { (under, wide + x - under) } else { (x, wide) };
             at += if put { self.say(t, f, c, x, at, wide) } else { measure(t, f, self.dpi, wide).1 };
         }
         at - y
@@ -171,10 +187,13 @@ impl Lay<'_> {
         let named = !r.title.is_empty() || !r.note.is_empty() || !r.more.is_empty();
         let words = if !named { 0 } else if open { self.wide(&r.title, face(130)).min(free / 2) + 2 } else { free - self.p(4) };
         let field = (free - words - self.p(4)).max(self.p(60));
-        let text = if named { self.block(r, 0, 0, words.max(self.p(40)), false) } else { 0 };
+        let under = if r.wide { from } else { fold };
+        let text = if named { self.block(r, from, under, 0, words.max(self.p(40)), false) } else { 0 };
         let parts = sizes.iter().chain(&lefts).map(|s| s.1).max().unwrap_or(0);
         let high = if r.joined { text.max(parts) } else { text.max(parts - self.p(3)) };
         let mid = top + high / 2;
+        // What stands at the right is level with the title, not with all that is under it.
+        let line = if r.wide || r.joined || r.title.is_empty() || (r.note.is_empty() && r.more.is_empty()) { mid } else { mid - text / 2 + measure(&r.title, face(130), self.dpi, 9999).1 / 2 };
         if let Some((on, a)) = &r.fold {
             // The whole title opens it, so the button lies over the row up to what stands at the right.
             let s = self.p(12);
@@ -182,21 +201,22 @@ impl Lay<'_> {
             let d = Dress::Icon { sign: if *on { Sign::Down } else { Sign::Right }, ink: self.paint.quiet, back: self.back, side: 12 };
             self.bits.push(Bit { what, ..bit(Kind::Push, (x - self.p(2), mid - s, s + self.p(4), s * 2), &format!("{}{}", if *on { "Close " } else { "Open " }, r.title), face(130), d) });
         }
-        self.mark(r.mark, x + fold, mid);
+        self.mark(r.mark, r.tone, x + fold, line);
+        let under = x + under;
         x += from;
         if named {
-            self.block(r, x, mid - text / 2, words.max(self.p(40)), true);
+            self.block(r, x, under, mid - text / 2, words.max(self.p(40)), true);
         }
         for (i, part) in r.left.iter().enumerate() {
             let w = lefts[i].0.unwrap_or(field);
-            self.part(part, &r.title, true, x, w, mid);
+            self.part(part, &r.title, true, x, w, line);
             x += w + gap;
         }
         // They stand at the right end, and the keyboard goes through them from the left.
         let wides: Vec<i32> = sizes.iter().map(|s| s.0.unwrap_or(field)).collect();
         end -= wides.iter().map(|w| w + gap).sum::<i32>() - if wides.is_empty() { 0 } else { gap };
         for (part, w) in r.right.iter().zip(wides) {
-            self.part(part, &r.title, false, end, w, mid);
+            self.part(part, &r.title, false, end, w, line);
             end += w + gap;
         }
         self.y = top + high + self.p(10) + if r.joined { 0 } else { self.p(1) };
@@ -452,7 +472,7 @@ impl Book {
     pub fn enter(&self) -> Option<HWND> {
         let f = unsafe { GetFocus() };
         match self.board.of(f).map(|b| b.kind) {
-            Some(Kind::Push | Kind::Turn) => Some(f),
+            Some(Kind::Push | Kind::Turn | Kind::Radio) => Some(f),
             _ => {
                 let mains = || self.board.bits.iter().filter(|b| b.0.main && !b.0.grey);
                 // With two of them the one below the field belongs to it.

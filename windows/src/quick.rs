@@ -162,7 +162,7 @@ pub(crate) fn remind(t: &str) -> Option<(f64, String)> {
 }
 const COUNT: &str = r"(\d+(?:\.\d+)?|half an?|an?|[a-z]+(?:-five)?)[ -](second|minute|min|hour)s?";
 /// One thing he can do at once.
-enum Deed {
+pub enum Deed {
     Tool(&'static str, Value),
     Media(&'static str),
     Level(bool, Level),
@@ -279,6 +279,10 @@ fn files(h: &mut Hands, t: &str) -> Option<String> {
         (1, f) => format!("Found one: {}.", f.title),
         (n, f) => format!("Found {n}. The newest is {}.", f.title),
     })
+}
+/// What the quick model understood.
+pub fn does(h: &mut Hands, d: Deed) -> Option<String> {
+    run(h, d).map(|r| r.unwrap_or_else(|e| e))
 }
 /// Does it. An error is something he tried that failed; nothing at all means the brain should look at it.
 fn run(h: &mut Hands, d: Deed) -> Option<Result<String, String>> {

@@ -256,6 +256,19 @@ fn enter_reply(id: i32, serious: bool) -> Option<bool> {
         _ => None,
     }
 }
+/// The window of Windows to pick a model file with.
+fn pick_file(over: HWND) -> Option<String> {
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let _ = d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("GGUF"), pszSpec: w!("*.gguf") }, COMDLG_FILTERSPEC { pszName: w!("*.*"), pszSpec: w!("*.*") }]);
+        d.Show(Some(over)).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s
+    }
+}
 fn shortcut(h: HWND, s: &str) -> Res<win::Hotkey> {
     let id = h.0 as usize;
     win::hotkey(s, move |k| {
@@ -796,7 +809,7 @@ impl Panel {
                     self.over();
                 }
             }
-            Event::Changed | Event::Near(_) | Event::Fetched { .. } | Event::Checked { .. } => {}
+            Event::Changed | Event::Near(_) | Event::Fetched { .. } | Event::Small(_) | Event::Checked { .. } => {}
         }
         self.watch();
         self.feel();
@@ -888,7 +901,9 @@ impl Panel {
     }
     fn wrote(&mut self, c: HWND) {
         let Some(kit::What::Slot(s)) = self.book.as_ref().and_then(|b| b.part(c)).map(|b| b.what) else { return };
-        self.pages.write(s, &text(c));
+        if self.pages.write(s, &text(c)) {
+            self.kept()
+        }
         self.leaf(false)
     }
     /// You typed another shortcut and are done with it.
@@ -962,6 +977,13 @@ impl Panel {
                 Deed::Hearing(Get::Drop) => self.lose_hearing(),
                 Deed::Phone => self.phone(),
                 Deed::Log => self.log(),
+                Deed::Pick => {
+                    let over = self.book.as_ref().map_or(self.h, |b| b.h);
+                    if let Some(f) = pick_file(over) {
+                        let d = self.pages.act(crate::pages::Act::QuickTake(f));
+                        self.deeds(d)
+                    }
+                }
             }
         }
     }

@@ -31,7 +31,7 @@ textarea,input{font:inherit;font-size:16px;color:inherit;background:var(--card);
 </style></head>
 <body>
 <header><svg viewBox="0 0 100 100" aria-hidden="true"><path class="hat" d="M8,55 C28,47 41,31 50,21 C59,31 72,47 92,55 C76,63 24,63 8,55 Z"/><path class="eye" d="M26,69 L45,74 C42,83 29,83 26,69 Z M74,69 L55,74 C58,83 71,83 74,69 Z"/></svg><div><b id="mac">Ronin</b><div id="state" role="status">Connecting…</div></div></header>
-<section id="setup" hidden><h1>Connect this phone</h1><p id="how">On the Mac, open Ronin's Settings, Phone, and press “Connect a phone”. Then type the code you see there.</p>
+<section id="setup" hidden><h1>Connect this phone</h1><p id="how">On the PC, open Ronin's Settings, Phone, and press “Connect a phone”. Then type the code you see there.</p>
 <a class="go main" id="inapp" hidden>Open in the Ronin app</a><a class="go plain" id="getapp" href="/ronin.apk" hidden>Get the Android app first</a>
 <form id="pair"><label>Code<input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" required></label><label>Name of this phone<input id="name" autocomplete="off" maxlength="40" required></label><p id="wrong" role="alert" hidden></p><button class="main" id="go">Connect</button></form></section>
 <main id="talk" hidden aria-live="polite"></main>
@@ -69,17 +69,17 @@ $('pair').onsubmit = async e => {
   try {
     const r = await fetch('/pair', { method: 'POST', body: JSON.stringify({ code: $('code').value, name: $('name').value }) }), j = await r.json()
     if (!r.ok) wrong(j.error); else { key = j.key; localStorage.setItem('ronin', key); show('setup', false); start() }
-  } catch { wrong("I can't reach the Mac. Is Tailscale on, here and there?") }
+  } catch { wrong("I can't reach the PC. Is Tailscale on, here and there?") }
   if (b) b.disabled = false
 }
 
-// ---- the line to the Mac
+// ---- the line to the PC
 function start() { show('talk', true); show('say', true); wait = 1000; listen() }
 async function listen() {
   clearTimeout(timer); line?.abort(); const my = line = new AbortController(); beat = Date.now()
   try {
     const r = await fetch('/events', { headers: { Authorization: 'Bearer ' + key }, signal: my.signal })
-    if (r.status === 401) { key = null; if (!app) localStorage.removeItem('ronin'); return setup('This phone was removed on the Mac, or not used for 30 days. Connect it again.') }
+    if (r.status === 401) { key = null; if (!app) localStorage.removeItem('ronin'); return setup('This phone was removed on the PC, or not used for 30 days. Connect it again.') }
     if (!r.ok) throw 0
     const read = r.body.getReader(), words = new TextDecoder(); let rest = ''
     for (;;) {
@@ -92,18 +92,18 @@ async function listen() {
   if (my !== line || !key) return
   up = false; paint(); timer = setTimeout(listen, wait); wait = Math.min(wait * 1.7, 12000)
 }
-// The Mac gives a sign of life every 15 seconds. Phones also drop lines while they sleep.
+// The PC gives a sign of life every 15 seconds. Phones also drop lines while they sleep.
 setInterval(() => { if (up && Date.now() - beat > 40000) listen() }, 5000)
 document.addEventListener('visibilitychange', () => { if (!document.hidden && key && (!up || Date.now() - beat > 20000)) { wait = 1000; listen() } })
 addEventListener('online', () => key && listen())
 async function act(o) {
   const body = JSON.stringify({ key: random(), ...o })
-  // The same message may arrive twice; the Mac does it once.
+  // The same message may arrive twice; the PC does it once.
   for (let i = 0; ; i++) try {
     const r = await fetch('/do', { method: 'POST', headers: { Authorization: 'Bearer ' + key }, body }); if (r.ok) { note(''); return true }
     if (r.status === 401) { listen(); return false }
     note((await r.json()).error); return false
-  } catch { if (i > 1) { note("That didn't reach the Mac. Is it awake, and is Tailscale on?"); return false } await new Promise(f => setTimeout(f, 700 * (i + 1))) }
+  } catch { if (i > 1) { note("That didn't reach the PC. Is it awake, and is Tailscale on?"); return false } await new Promise(f => setTimeout(f, 700 * (i + 1))) }
 }
 const note = t => { $('note').textContent = t; show('note', !!t) }
 
@@ -112,13 +112,13 @@ function take(s) {
   if (s.past) { turns = new Map(s.past.map(t => [t.n, t])); $('mac').textContent = s.mac }
   now = s; if (s.now.n) turns.set(s.now.n, s.now); paint(!!s.past)
 }
-const words = { idle: 'Ready', listening: 'Listening at the Mac', thinking: 'Thinking…', working: 'Working…', speaking: 'Speaking', asking: 'Waiting for you' }
+const words = { idle: 'Ready', listening: 'Listening at the PC', thinking: 'Thinking…', working: 'Working…', speaking: 'Speaking', asking: 'Waiting for you' }
 function paint(whole) {
-  $('state').textContent = !up ? 'Not connected. Trying again…' : (words[now.mood] || 'Ready') + (now.locked ? ' · Mac is locked' : '') + (now.overdrive ? ' · Overdrive' : '')
+  $('state').textContent = !up ? 'Not connected. Trying again…' : (words[now.mood] || 'Ready') + (now.locked ? ' · PC is locked' : '') + (now.overdrive ? ' · Overdrive' : '')
   document.body.classList.toggle('busy', up && !!now.busy); show('stop', !!now.busy); $('send').disabled = !up
   const t = $('talk'), low = t.scrollHeight - t.scrollTop - t.clientHeight < 90
   if (whole) t.replaceChildren()
-  if (!turns.size && !t.firstChild) { const e = el('div', 'empty'); e.append(el('b', '', 'What should I do?'), 'I do it on your Mac and show you here how it goes.' ); t.append(e) }
+  if (!turns.size && !t.firstChild) { const e = el('div', 'empty'); e.append(el('b', '', 'What should I do?'), 'I do it on your PC and show you here how it goes.' ); t.append(e) }
   if (turns.size) t.querySelector('.empty')?.remove()
   for (const [n, x] of turns) {
     const id = 't' + n, print = JSON.stringify(x), old = document.getElementById(id); if (old?.print === print) continue

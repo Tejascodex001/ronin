@@ -110,8 +110,14 @@ impl Panel {
                 label(h, name);
             }
             unsafe {
-                let _ = SetWindowPos(h, None, 0, 0, wide, 4000, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                // A hidden one doesn't take its new width, so it is shown where nobody sees it.
+                let _ = if IsWindowVisible(h).as_bool() {
+                    SetWindowPos(h, None, 0, 0, wide, 4000, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+                } else {
+                    SetWindowPos(h, None, -2 * wide, 0, wide, 4000, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+                };
             }
+            self.board.loose(id);
             let link = if skin.plain { unsafe { GetSysColor(COLOR_HOTLIGHT) } } else { cr(TINT).0 };
             let ink = if plain { skin.ink(0.85, back) } else { skin.ink };
             let things = words::Things { names: &self.things, there: &on_disk };
