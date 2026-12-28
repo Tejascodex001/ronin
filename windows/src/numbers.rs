@@ -98,12 +98,25 @@ fn meant(raw: &str, up: bool) -> Option<Want> {
     };
     number(&g[2]).map(|n| Want::Press(n, how))
 }
+/// Esc took them away. A number said after that means nothing any more.
+pub static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// What you typed, when it is about the numbers.
 pub fn hear(h: &mut Hands, t: &str) -> Option<String> {
+    if GONE.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        h.screen.tags = Tags::default()
+    }
     let fresh = h.screen.tags.since.is_some_and(|s| s.elapsed().as_secs() < 200);
     let up = fresh && h.desk().is_ok_and(|d| d.numbered());
     let late = !up && h.screen.tags.since.is_some_and(|s| s.elapsed().as_secs() < 60);
-    match meant(t, up || late)? {
+    let Some(want) = meant(t, up || late) else {
+        // You went on to something else.
+        if up {
+            h.screen.tags = Tags::default();
+            let _ = h.desk().map(|d| d.sign(0, Sign::Clear));
+        }
+        return None;
+    };
+    match want {
         Want::Hide => {
             let had = up;
             h.screen.tags = Tags::default();

@@ -193,7 +193,7 @@ impl Lay<'_> {
         let high = if r.joined { text.max(parts) } else { text.max(parts - self.p(3)) };
         let mid = top + high / 2;
         // What stands at the right is level with the title, not with all that is under it.
-        let line = if r.wide || r.joined || r.title.is_empty() || (r.note.is_empty() && r.more.is_empty()) { mid } else { mid - text / 2 + measure(&r.title, face(130), self.dpi, 9999).1 / 2 };
+        let line = if !r.level && (r.wide || r.joined || r.title.is_empty() || (r.note.is_empty() && r.more.is_empty())) { mid } else { mid - text / 2 + measure("A", face(130), self.dpi, 9999).1 / 2 };
         if let Some((on, a)) = &r.fold {
             // The whole title opens it, so the button lies over the row up to what stands at the right.
             let s = self.p(12);

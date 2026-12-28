@@ -28,8 +28,17 @@ const RINGS: Duration = Duration::from_secs(8);
 const NUMBERS: Duration = Duration::from_secs(180);
 const REST: Duration = Duration::from_millis(1600);
 
-pub(super) fn numbered() -> bool {
+pub fn numbered() -> bool {
     NUMBERED.load(SeqCst)
+}
+/// Esc takes the numbers away.
+pub fn unnumber() {
+    if numbered() {
+        crate::numbers::GONE.store(true, SeqCst);
+        unsafe {
+            let _ = PostThreadMessageW(THREAD.load(SeqCst), USED, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 pub(super) fn sign(win: u64, s: Sign) {
     if matches!(s, Sign::Go(..)) && !ON.load(SeqCst) || matches!(s, Sign::Clear) && THREAD.load(SeqCst) == 0 {

@@ -20,7 +20,7 @@ Read from the code of both apps on 28 December 2026.
 | Live talk with Gemini, which sees the screen | Left out | Dropped on 27 December 2026: its use runs out after about an hour. On the Mac it is still there, switched off |
 | Correct him while he works | Has | |
 | Side jobs that run beside the main one | Has | Each with its own stop; up to two at once, one with a server of your own; none with the brain on this PC, which does one thing at a time |
-| Stop, and Esc twice | Has | |
+| Stop, and Esc twice | Has | Also when another window has the keyboard; one Esc takes the numbers away |
 | Answers a question by voice, or picks from a list | Has | By name, by number, by a click or on the phone. With the microphone left on, a serious question still wants a click or the key |
 
 ## Things done at once, without a brain

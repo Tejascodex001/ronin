@@ -159,6 +159,8 @@ pub struct Row {
     pub bold: bool,
     /// The note is as large as on a page of its own, not as small as under a switch.
     pub wide: bool,
+    /// What stands at the right is level with the title, also when the row is wide.
+    pub level: bool,
     /// A picture for the camera of a phone, and the same to type.
     pub code: Option<(String, String)>,
 }
@@ -406,6 +408,9 @@ impl Row {
     }
     fn on(self, on: bool, a: impl Fn(bool) -> Act) -> Row {
         self.with(Part::Switch(on, a(!on)))
+    }
+    fn level(self) -> Row {
+        Row { level: true, ..self }
     }
     fn wide(self) -> Row {
         Row { wide: true, ..self }
@@ -779,7 +784,7 @@ impl Pages {
         }
         let on = self.config.overdrive;
         let foot = if on { "On, at your own risk. The settings below don't count while it is on. He still never shuts down or restarts the PC, erases a disk, or deletes Windows or a whole main folder such as Documents." } else { "For when his questions are in your way. Commands, files, apps, passwords, sending and buying: all without a question, at your own risk." };
-        vec![group("", vec![row("Overdrive", "He asks nothing and does everything you say.").on(on, Act::Overdrive)], foot), group("Ask me before he acts", l, "Each brain has its own setting. For one that belongs to a company, asking for serious things is a good start.\n\nSerious things: deleting, sending, buying, replacing files, and commands that change something.\n\nWhatever you pick, he always asks before opening a port, sending files away or running code straight from the internet. He never runs commands that could damage Windows, weaken its security or read your passwords.\n\nHe never opens password apps, and only reads your terminal windows.")]
+        vec![group("", vec![row("Overdrive", "He asks nothing and does everything you say.").on(on, Act::Overdrive)], foot), group("Ask me before he acts", l, "Each brain has its own setting. For one that belongs to a company, asking for serious things is a good start.\n\nSerious things: deleting, sending, buying, replacing files, and commands that change something.\n\nEven with Never, he asks before a serious thing you did not ask for, once he has read a page, mail or file.\n\nWhatever you pick, he always asks before opening a port, sending files away or running code straight from the internet. He never runs commands that could damage Windows, weaken its security or read your passwords.\n\nHe never opens password apps, and only reads your terminal windows.")]
     }
     fn voice(&self) -> Vec<Group> {
         let c = &self.config;
@@ -888,8 +893,8 @@ impl Pages {
     }
     fn words(&self) -> Vec<Group> {
         let mut add = Row { more: self.wrong.clone(), how: Tone::Red, ..Default::default() };
-        add.right.push(Part::Main("Add".into(), (!self.at(Slot::Word).is_empty()).then_some(Act::Teach)));
-        let mut l: Vec<Row> = terms::all().iter().map(|w| row(&*w.write, if w.heard.is_empty() { String::new() } else { format!("Sounds like {}", w.heard.join(", ")) }).wide().with(Part::Icon(Sign::Bin, format!("Remove {}", w.write), Some(Act::Unteach(w.write.clone()))))).collect();
+        add.right.push(when("Add", !self.at(Slot::Word).is_empty(), Act::Teach));
+        let mut l: Vec<Row> = terms::all().iter().map(|w| row(&*w.write, if w.heard.is_empty() { String::new() } else { format!("Sounds like {}", w.heard.join(", ")) }).wide().level().with(Part::Icon(Sign::Bin, format!("Remove {}", w.write), Some(Act::Unteach(w.write.clone()))))).collect();
         if l.is_empty() {
             l.push(quiet("No words yet."));
         }
@@ -939,7 +944,7 @@ impl Pages {
     fn schedules(&self) -> Vec<Group> {
         let (l, trouble) = self.plans.as_ref().map_or((vec![], String::new()), |k| (k.list(), k.trouble()));
         let mut rows: Vec<Row> = l.iter().map(|p| {
-            let mut r = row(&*p.title, format!("{}\n{}", p.when, p.state)).wide();
+            let mut r = row(&*p.title, format!("{}\n{}", p.when, p.state)).wide().level();
             (r.more, r.how) = (p.note.clone().unwrap_or_default(), Tone::Red);
             r.with(if p.running { Part::Icon(Sign::Stop, format!("Stop {}", p.title), Some(Act::Halt(p.id))) } else { Part::Icon(Sign::Play, format!("Run now: {}", p.title), (!p.state.starts_with("Starts")).then_some(Act::Run(p.id))) })
                 .with(Part::Icon(if p.paused { Sign::Again } else { Sign::Pause }, format!("{} {}", if p.paused { "Resume" } else { "Pause" }, p.title), Some(Act::Pause(p.id, !p.paused))))
@@ -954,7 +959,7 @@ impl Pages {
         vec![group("Scheduled jobs", rows, "They run while the PC is awake and Ronin is open, and wait until he is free. A missed one is done once when the PC wakes. When he would need your Yes, he leaves that part out and tells you.")]
     }
     fn memory(&self) -> Vec<Group> {
-        let mut l: Vec<Row> = tools::memories().into_iter().map(|f| row(&*f, "").with(Part::Icon(Sign::Bin, format!("Forget: {f}"), Some(Act::Forget(f))))).collect();
+        let mut l: Vec<Row> = tools::memories().into_iter().map(|f| row(&*f, "").level().with(Part::Icon(Sign::Bin, format!("Forget: {f}"), Some(Act::Forget(f))))).collect();
         if l.is_empty() {
             l.push(quiet("Nothing yet. Say \"remember that…\" and it shows up here."));
         }

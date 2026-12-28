@@ -56,6 +56,8 @@ const THEME: u32 = WM_APP + 7;
 const MENU: u32 = WM_APP + 8;
 /// Something was typed into the field with this number.
 const EDITED: u32 = WM_APP + 17;
+/// Esc was pressed, wherever the keyboard is. 1: the second time in a row.
+const FAR: u32 = WM_APP + 18;
 /// Only shown to the tests.
 static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 // The clocks: messages that came at a bad time, the icon beside the clock, twice a second, and what moves.
@@ -507,18 +509,25 @@ impl Panel {
             self.leaf(false)
         }
     }
-    /// Esc twice stops him for as long as anything runs.
+    /// Esc is heard in other windows too, for as long as there is something to end.
     fn watch(&mut self) {
-        if !self.busy() && !self.sides.iter().any(Beside::on) {
+        if !self.open && !self.busy() && !self.sides.iter().any(Beside::on) && !win::glass::numbered() {
             self.escape = None;
         } else if self.escape.is_none() {
-            let orders = self.orders.clone();
-            self.escape = win::Escape::new(move || {
-                win::voice::hush();
-                let _ = orders.send(Order::Stop);
-            })
-            .ok();
+            let h = self.h.0 as usize;
+            self.escape = win::Escape::new(move |twice| post(HWND(h as _), FAR, twice as _)).ok();
         }
+    }
+    /// Esc in another window takes the numbers away. Twice ends everything, side jobs too, also when the panel is hidden. The first of the two may have gone to the panel and closed it.
+    fn far(&mut self, twice: bool) {
+        if twice || unsafe { GetForegroundWindow() } != self.h {
+            win::glass::unnumber()
+        }
+        if twice {
+            self.stop(true);
+            self.close()
+        }
+        self.watch()
     }
     fn beside(&mut self, id: u64, title: String, state: State, text: String) {
         // A job at its time that ended without a word leaves nothing behind.
@@ -594,6 +603,7 @@ impl Panel {
             }
             SetTimer(Some(self.h), TICK, 500, None);
         }
+        self.watch()
     }
     /// The card comes up over the other windows, and the one you work in stays the one you work in.
     fn peek(&mut self) {
@@ -629,10 +639,12 @@ impl Panel {
                 let _ = KillTimer(Some(self.h), TICK);
             }
         }
+        self.watch()
     }
     /// He ends what he does. The jobs beside it end only with `all`.
     fn stop(&mut self, all: bool) {
         win::voice::hush();
+        win::glass::unnumber();
         if all && (self.busy() || self.sides.iter().any(Beside::on)) {
             self.send(Order::Stop)
         } else if self.working {
@@ -668,6 +680,8 @@ impl Panel {
             self.esc = None;
             self.stop(true);
             self.close()
+        } else if win::glass::numbered() && !self.busy() {
+            win::glass::unnumber()
         } else if self.busy() || win::voice::busy() {
             self.stop(true)
         } else {
@@ -1209,6 +1223,7 @@ pub fn run(link: Link) -> Res<()> {
                     WM_TIMER if wp == BEAT => panel.feel(),
                     OPEN => panel.write(),
                     TOGGLE => panel.tap(),
+                    FAR => panel.far(wp == 1),
                     hearing::KEY => panel.key([win::Key::Down, win::Key::Tap, win::Key::Held, win::Key::Up][wp.min(3)]),
                     hearing::HEARD => panel.heard(),
                     MENU => {

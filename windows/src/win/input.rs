@@ -321,7 +321,7 @@ impl Drop for Hotkey {
 }
 fn listen(
     start: impl FnOnce() -> Res<()> + Send + 'static,
-    mut on: impl FnMut() + Send + 'static,
+    mut on: impl FnMut(usize) + Send + 'static,
 ) -> Res<Hotkey> {
     let (tx, rx) = mpsc::channel();
     let t = thread::spawn(move || unsafe {
@@ -335,7 +335,7 @@ fn listen(
         }
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             if msg.message == WM_HOTKEY {
-                on()
+                on(msg.wParam.0)
             }
         }
     });
@@ -367,7 +367,7 @@ pub fn hotkey(s: &str, mut on: impl FnMut(Key) + Send + 'static) -> Res<Hotkey> 
             RegisterHotKey(None, 1, flags, k as _)
                 .map_err(|_| "That shortcut is taken. Choose another.".into())
         },
-        move || {
+        move |_| {
             let (start, mut down, mut held) = (Instant::now(), false, false);
             while unsafe { GetAsyncKeyState(k as _) } < 0 && start.elapsed().as_secs() < 300 {
                 if !down && start.elapsed().as_millis() > 120 {
@@ -398,19 +398,11 @@ unsafe extern "system" fn escape_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESUL
             TAPS.with_borrow_mut(|t| {
                 let down = !k.flags.contains(LLKHF_UP);
                 if down && !t.down {
-                    if t.first
-                        .take()
-                        .is_some_and(|a| a.elapsed() <= Duration::from_millis(600))
-                    {
-                        let _ = PostThreadMessageW(
-                            GetCurrentThreadId(),
-                            WM_HOTKEY,
-                            WPARAM(0),
-                            LPARAM(0),
-                        );
-                    } else {
+                    let twice = t.first.take().is_some_and(|a| a.elapsed() <= Duration::from_millis(600));
+                    if !twice {
                         t.first = Some(Instant::now())
                     }
+                    let _ = PostThreadMessageW(GetCurrentThreadId(), WM_HOTKEY, WPARAM(twice as _), LPARAM(0));
                 }
                 t.down = down;
             })
@@ -422,8 +414,8 @@ pub struct Escape {
     _watch: Hotkey,
 }
 impl Escape {
-    /// Keep this guard only between Begun and Idle. The thread owns the hook.
-    pub fn new(on: impl FnMut() + Send + 'static) -> Res<Self> {
+    /// Tells of each Esc, and whether it was the second in a row. Keep this guard only while there is something to stop or to close. The thread owns the hook.
+    pub fn new(mut on: impl FnMut(bool) + Send + 'static) -> Res<Self> {
         let watch = listen(
             || unsafe {
                 TAPS.with_borrow_mut(|t| t.down = GetAsyncKeyState(27) < 0);
@@ -431,7 +423,7 @@ impl Escape {
                     .map(|_| ())
                     .map_err(err)
             },
-            on,
+            move |twice| on(twice == 1),
         )?;
         Ok(Self { _watch: watch })
     }

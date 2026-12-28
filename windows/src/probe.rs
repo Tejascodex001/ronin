@@ -1609,7 +1609,15 @@ fn closing(d: &mut WinDesk, id: u64) -> Res<()> {
     let mut second = own("--panel-demo")?;
     for _ in 0..40 {
         if second.0.try_wait().ok().flatten().is_some_and(|s| s.success()) && shows(id) {
-            return Ok(());
+            // Esc in another window: once leaves the card alone, twice closes it.
+            let far = |twice: usize| {
+                let _ = unsafe { PostMessageW(Some(HWND(id as _)), WM_APP + 18, WPARAM(twice), LPARAM(0)) };
+                pause(300);
+            };
+            far(0);
+            ensure(shows(id), "One Esc elsewhere closed the card.")?;
+            far(1);
+            return ensure(!shows(id), "Esc twice elsewhere did not close the card.");
         }
         pause(60)
     }
