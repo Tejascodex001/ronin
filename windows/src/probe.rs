@@ -870,6 +870,16 @@ fn panel(d: &mut WinDesk) -> Res<()> {
     let settings = d.look(id)?;
     ensure(settings.items.iter().any(|i| i.value == "demo:9b"), "The model near by was not taken.")?;
     std::fs::write("panel-near.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
+    // A login needs no key and no address, only a button.
+    d.press(id, item(&settings, |i| i.name == "Preset")?, Press::Once)?;
+    d.keys(id, "c")?;
+    d.keys(id, "enter")?;
+    d.press(id, item(&settings, |i| i.name == "Add")?, Press::Once)?;
+    pause(250);
+    let settings = d.look(id)?;
+    item(&settings, |i| i.name == "Sign in" && i.enabled)?;
+    ensure(settings.items.iter().any(|i| i.value == "Your login" && !i.enabled), "A login shows an address to fill in.")?;
+    std::fs::write("panel-login.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
     d.press(id, item(&settings, |i| i.name == "Cancel")?, Press::Once)?;
     pause(100);
     d.keys(id, "esc")?;

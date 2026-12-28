@@ -29,7 +29,7 @@ pub struct Tool {
     pub slim: bool,
 }
 impl Tool {
-    fn shape(&self) -> Value {
+    pub fn shape(&self) -> Value {
         let p: Map<String, Value> = self.needs.iter().map(|(n, t, a, _)| {
             let mut field = match *t {
                 "strings" => json!({"type": "array", "items": {"type": "string"}}),

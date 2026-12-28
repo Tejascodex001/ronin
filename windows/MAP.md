@@ -120,8 +120,8 @@ Read from the code of both apps on 28 December 2026.
 | --- | --- | --- |
 | Keys from the AI companies, Ollama, any OpenAI-style server | Has | |
 | The next brain takes over when one can't be reached | Has | |
-| Claude login, ChatGPT login | Missing | Medium; both programs exist for Windows |
-| Several accounts, and going on with the next at a limit | Missing | Comes after the logins |
+| Claude login, ChatGPT login | Has | Through Claude Code and Codex, which must be on the PC. They get only Ronin's tools. A code to paste, which the page rarely asks for, has no box yet |
+| Several accounts, and going on with the next at a limit | Has | Add the same preset again; each account keeps a login of its own |
 | Look for models near me, also over Tailscale | Has | |
 | Try a brain before using it | Has | |
 | Switch brains by saying so, or for one job only | Missing | Medium |

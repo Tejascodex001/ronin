@@ -3,7 +3,7 @@
 //! a model on your own computer then really stops working.
 use crate::address::{may_carry_key, place, REFUSED};
 use crate::config::Mind;
-use crate::local;
+use crate::{local, login};
 use crate::quirks::{mine, Book, Quirks};
 use crate::repair::{self, Call, Found, Sieve};
 use crate::text::{first, groups, has, last};
@@ -182,6 +182,8 @@ pub struct Wire {
     haste: f64,
     pub dump: Option<Box<dyn Fn(&str) + Send + Sync>>,
     pub note: Box<dyn Fn(&str) + Send + Sync>,
+    /// The company's own program, when a login is the brain.
+    login: login::Kept,
 }
 /// All web traffic goes over lines like this one: no detours, and it lets go when told to stop.
 pub fn agent(stop: &Stop, detours: u32) -> ureq::Agent {
@@ -227,7 +229,7 @@ pub fn line(e: &ureq::Error, stop: &Stop) -> Trouble {
 impl Wire {
     pub fn new(stop: Stop, keys: Keys, off: bool) -> Wire {
         let haste = config_haste();
-        Wire { agent: agent(&stop, 0), stop, keys, book: Book::new(off), haste, dump: None, note: Box::new(|_| {}) }
+        Wire { agent: agent(&stop, 0), stop, keys, book: Book::new(off), haste, dump: None, note: Box::new(|_| {}), login: Default::default() }
     }
     fn halted(&self) -> bool {
         self.stop.load(SeqCst)
@@ -342,6 +344,9 @@ impl Wire {
     }
     /// Asks and listens. A refusal that says what was wrong is answered by asking again without that; nothing has happened yet at that point.
     pub fn say(&self, m: &Mind, a: &Ask, chunk: &mut dyn FnMut(&str)) -> Result<Reply, Trouble> {
+        if login::who(m).is_some() {
+            return login::say(&self.login, &self.stop, m, a, chunk);
+        }
         let _slot = if local::ours(m) {
             loop {
                 match local::SLOT.try_lock() {
@@ -609,6 +614,10 @@ impl Wire {
 
     /// What the server says it can run: the name, and whether it can see and use tools where that is known.
     pub fn models(&self, m: &Mind, wait: f64) -> Result<Vec<Model>, Trouble> {
+        if login::who(m).is_some() {
+            login::there(m)?;
+            return Ok(vec![Model { id: m.model.clone(), eyes: Some(true), tools: Some(true) }]);
+        }
         let (url, above) = self.door(m, None)?;
         let mut r = self.agent.get(format!("{url}/models{}", if m.kind == "anthropic" { "?limit=200" } else { "" })).config().proxy(Self::proxy(m)).timeout_global(Some(Duration::from_secs_f64(wait))).build();
         for (k, v) in above {
@@ -632,6 +641,10 @@ impl Wire {
     /// Gets everything ready while you still type. The line is opened, and a model on your own computer is loaded and reads its instructions,
     /// so the first answer doesn't wait for that. A service that costs money is only greeted.
     pub fn warm(&self, m: &Mind, a: &Ask) {
+        if login::who(m).is_some() {
+            login::warm(&self.login, m, a);
+            return;
+        }
         if !mine(m) || m.model.is_empty() {
             let _ = self.models(m, 6.0);
             return;
@@ -686,6 +699,13 @@ impl Wire {
     }
     /// Tries a brain out the way Ronin will use it: is it there, does it take the key, can it use a tool, can it see.
     pub fn check(&self, m: &Mind) -> (bool, String) {
+        if login::who(m).is_some() {
+            match login::signed_in(m) {
+                Err(e) => return (false, e),
+                Ok((false, _)) => return (false, "Nobody is signed in there yet. Press Sign in.".into()),
+                _ => {}
+            }
+        }
         let t = Instant::now();
         let list = match self.models(m, 5.0) {
             Ok(l) => Some(l),
@@ -694,7 +714,7 @@ impl Wire {
             Err(e) => return (false, e.say()),
         };
         let ms = t.elapsed().as_millis();
-        if m.model.trim().is_empty() {
+        if m.model.trim().is_empty() && login::who(m).is_none() {
             return (false, if list.is_some() { "Connected. Now pick a model." } else { "Connected, but it has no list of models. Type the name of one." }.into());
         }
         let about = list.unwrap_or_default().into_iter().find(|x| x.id == m.model);
@@ -729,7 +749,7 @@ impl Wire {
         q = self.book.of(m);
         (q.eyes, q.tools) = (Some(eyes), Some(true));
         self.book.set(m, &q);
-        let mut t = format!("Works, answers in {ms} ms. {}", if eyes { "It can see pictures." } else { "It can't see pictures, so he works from the words on the screen." });
+        let mut t = format!("Works{}. {}", if login::who(m).is_some() { String::new() } else { format!(", answers in {ms} ms") }, if eyes { "It can see pictures." } else { "It can't see pictures, so he works from the words on the screen." });
         if let Some(n) = self.room(m).filter(|n| *n < 16_000) {
             t += &format!(" Ollama gives this model room for only {n} tokens, and quietly forgets the rest. Set the context length to 16,000 or more in Ollama's settings.");
         }

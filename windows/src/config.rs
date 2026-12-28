@@ -9,7 +9,7 @@ pub struct Mind {
     /// Such as https://api.openai.com/v1 or http://localhost:11434/v1
     pub url: String,
     pub model: String,
-    /// "openai" (chat completions, which nearly all speak) or "anthropic".
+    /// "openai" (chat completions, which nearly all speak) or "anthropic". "claude" and "chatgpt" go through a login, see login.rs.
     pub kind: String,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -61,7 +61,7 @@ impl Config {
         let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").trim().to_string();
         let minds = v["minds"].as_array().map_or(vec![], |a| {
             a.iter()
-                .map(|m| Mind { name: s(m, "name"), url: s(m, "url"), model: s(m, "model"), kind: if s(m, "kind") == "anthropic" { "anthropic".into() } else { "openai".into() } })
+                .map(|m| Mind { name: s(m, "name"), url: s(m, "url"), model: s(m, "model"), kind: Some(s(m, "kind")).filter(|k| ["anthropic", "claude", "chatgpt"].contains(&k.as_str())).unwrap_or("openai".into()) })
                 .filter(|m| !m.name.is_empty() && !m.url.is_empty())
                 .collect()
         });

@@ -2,7 +2,7 @@
 use crate::brain::{Answer, Brain};
 use crate::config::Config;
 use crate::desk::{Res, Shell};
-use crate::local;
+use crate::{local, login};
 use crate::side;
 use crate::trail;
 use crate::tools::{Front, Hands, Maker, Seed};
@@ -30,6 +30,10 @@ pub enum Order {
     Reload,
     /// Try out the brain with this name; `Event::Tried` comes back.
     Try(String),
+    /// Sign in to Claude or ChatGPT with the company's own program; `Event::Fetched` tells how it goes, `Unfetch` leaves off.
+    SignIn(Box<crate::config::Mind>),
+    /// Sign out of the logins that were taken off the list.
+    Tidy,
     /// Look for models on this PC and your own computers; `Event::Near` comes back.
     Near,
     /// Get the brain that runs on this computer; `Event::Fetched` tells how far it is.
@@ -493,6 +497,26 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                                 Err(e) => (e, false),
                             };
                             stage.send(Event::Fetched { text, done: true, ok });
+                        });
+                    }
+                    Order::SignIn(m) => {
+                        let Ok(one) = GETTING.try_lock() else { continue };
+                        drop(one);
+                        leave = Stop::default();
+                        let (stage, leave) = (stage.clone(), leave.clone());
+                        let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
+                            let _one = GETTING.lock().unwrap_or_else(|e| e.into_inner());
+                            let r = login::sign_in(&m, &leave, &mut |t| stage.send(Event::Fetched { text: t, done: false, ok: false }));
+                            let (ok, text) = (r.is_ok(), r.unwrap_or_else(|e| e));
+                            stage.send(Event::Fetched { text: format!("{}: {text}", m.name), done: true, ok });
+                        });
+                    }
+                    Order::Tidy => {
+                        // Not while somebody signs in: that one stands in no list yet.
+                        let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(|| {
+                            if let Ok(_one) = GETTING.try_lock() {
+                                login::tidy(&Config::load().minds);
+                            }
                         });
                     }
                     Order::Unfetch => leave.store(true, SeqCst),

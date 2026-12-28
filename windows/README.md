@@ -17,6 +17,9 @@ For longer requests, open **Settings**, choose **On this PC (private)** and
 click **Add**. Click **Get it** to download the files, then **Save**.
 You can stop the download and resume it later. Alternatively, choose an
 online brain and enter its key. **Save + try** tests the selected brain.
+If you already pay for Claude or ChatGPT, add **Claude (your login)** or
+**ChatGPT (your login)** and press **Sign in**. This needs Claude Code or
+OpenAI's Codex on the PC. Add it again for a second account.
 Ronin tries brains in order. If you want requests to stay on your PC,
 keep only the private brain in the list. Web searches still go online.
 

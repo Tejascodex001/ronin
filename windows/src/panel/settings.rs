@@ -1,12 +1,14 @@
 use super::*;
-use crate::local;
-const PRESETS: [(&str, &str, &str); 11] = [
+use crate::{local, login};
+const PRESETS: [(&str, &str, &str); 13] = [
     ("On this PC (private)", "", ""),
+    ("Claude (your login)", login::AT, "claude"),
+    ("ChatGPT (your login)", login::AT, "chatgpt"),
     ("OpenAI", "https://api.openai.com/v1", "gpt-5.4-mini"),
     (
         "Anthropic",
         "https://api.anthropic.com/v1",
-        "claude-haiku-4-5-20251001",
+        "claude-haiku-5-5",
     ),
     (
         "Gemini",
@@ -92,6 +94,9 @@ impl Editor {
     fn private(&self) -> bool {
         self.minds.get(self.index).is_some_and(local::ours)
     }
+    fn login(&self) -> Option<&Mind> {
+        self.minds.get(self.index).filter(|m| login::who(m).is_some())
+    }
     fn status(&self, h: HWND, fetching: bool, note: &str) {
         let mut line = note.to_owned();
         if self.private() {
@@ -114,6 +119,15 @@ impl Editor {
                 let _ = EnableWindow(button, enabled);
             }
         }
+        if self.login().is_some() {
+            set(ctrl(h, FETCH), if fetching { "Stop" } else { "Sign in" });
+            unsafe {
+                let _ = EnableWindow(ctrl(h, FETCH), true);
+            }
+            if line.is_empty() {
+                line = "This uses the plan you already pay for, with its own limit. You sign in on the company's own page; Ronin never sees the password.".into()
+            }
+        }
         if line.is_empty() {
             line = "Ronin tries the first brain first. Leave a saved key blank to keep it.".into()
         }
@@ -126,8 +140,11 @@ impl Editor {
             if local::ours(m) {
                 return;
             }
-            m.url = val(URL);
             m.model = val(MODEL);
+            if login::who(m).is_some() {
+                return;
+            }
+            m.url = val(URL);
             m.kind = if current(h, KIND) == 1 {
                 "anthropic"
             } else {
@@ -153,20 +170,22 @@ impl Editor {
                     ctrl(h, id),
                     mind.is_some()
                         && !(matches!(id, URL | MODEL | KIND | KEY)
-                            && mind.is_some_and(local::ours)),
+                            && mind.is_some_and(local::ours))
+                        && !(matches!(id, URL | KIND) && self.login().is_some()),
                 );
             }
         }
         let m = mind.cloned().unwrap_or_default();
         for (id, v) in [
             (NAME, m.name),
-            (URL, m.url),
+            (URL, if self.login().is_some() { "Your login".into() } else { m.url }),
             (MODEL, m.model),
             (KEY, String::new()),
         ] {
             set(ctrl(h, id), &v)
         }
-        select(h, KIND, (m.kind == "anthropic") as _);
+        // None of the two fits a login, so nothing is chosen then.
+        select(h, KIND, if self.login().is_some() { usize::MAX } else { (m.kind == "anthropic") as _ });
     }
 }
 pub(super) fn layout(h: HWND, w: i32, b: i32, editor: &Editor) {
@@ -180,7 +199,7 @@ pub(super) fn layout(h: HWND, w: i32, b: i32, editor: &Editor) {
     place(h, PRESET, 18, second + 2, w - 234, 300);
     place(h, ADD, w - 206, second, 68, 30);
     place(h, NEAR, w - 132, second, 114, 30);
-    let offline = editor.private();
+    let offline = editor.private() || editor.login().is_some();
     if !offline {
         show(ctrl(h, FETCH), false);
     }
@@ -385,6 +404,15 @@ impl Panel {
         let Some(e) = &mut self.settings else {
             return Ok(());
         };
+        if id == FETCH && e.login().is_some() {
+            e.read(h);
+            let Some(m) = e.login().cloned() else { return Ok(()) };
+            self.fetching = !self.fetching;
+            self.fetch_note = if self.fetching { "Asking for the page to sign in…" } else { "Leaving off…" }.into();
+            e.status(h, self.fetching, &self.fetch_note);
+            self.send(if self.fetching { Order::SignIn(Box::new(m)) } else { Order::Unfetch });
+            return Ok(());
+        }
         if id == FETCH && e.private() {
             if self.fetching {
                 self.send(Order::Unfetch)
@@ -421,6 +449,8 @@ impl Panel {
                 e.index = e.minds.len();
                 e.minds.push(if url.is_empty() {
                     local::mind()
+                } else if url == login::AT {
+                    if model == "claude" { login::Who::Claude } else { login::Who::ChatGpt }.mind(&e.minds)
                 } else {
                     Mind {
                         name: name.into(),
@@ -465,7 +495,7 @@ impl Panel {
                 let shell = WinShell::new();
                 for (j, m) in config.minds.iter().enumerate() {
                     if m.name.is_empty()
-                        || (!local::ours(m) && (m.url.is_empty() || m.model.is_empty()))
+                        || (!local::ours(m) && login::who(m).is_none() && (m.url.is_empty() || m.model.is_empty()))
                     {
                         return Err("Fill in the name, address and model.".into());
                     }
@@ -475,7 +505,7 @@ impl Panel {
                     {
                         return Err("Give each brain its own name.".into());
                     }
-                    if local::ours(m) {
+                    if local::ours(m) || login::who(m).is_some() {
                         continue;
                     }
                     if e.keys[j].is_empty()
@@ -498,7 +528,7 @@ impl Panel {
                     win::startup(config.startup)?
                 }
                 for (m, k) in config.minds.iter().zip(&e.keys) {
-                    if !local::ours(m) && !k.is_empty() {
+                    if !local::ours(m) && login::who(m).is_none() && !k.is_empty() {
                         shell.set_key(&m.name, Some(k))?
                     }
                 }
@@ -513,6 +543,7 @@ impl Panel {
                 }
                 self.config = config;
                 self.send(Order::Reload);
+                self.send(Order::Tidy);
                 if id == TRY {
                     if let Some(m) = self.config.minds.get(i) {
                         self.send(Order::Try(m.name.clone()));

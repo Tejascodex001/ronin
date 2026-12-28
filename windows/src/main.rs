@@ -18,6 +18,7 @@ mod index;
 mod guard;
 mod hidden;
 mod local;
+mod login;
 mod making;
 mod near;
 mod notes;
