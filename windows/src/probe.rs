@@ -940,7 +940,7 @@ fn spoken(text: &str) -> Res<Vec<i16>> {
 fn spoken_by(who: &str, text: &str) -> Res<Vec<i16>> {
     let who = if who.is_empty() { String::new() } else { format!("$s.SelectVoiceByHints('{who}');") };
     let f = std::env::temp_dir().join(format!("ronin-voice-{}.wav", std::process::id()));
-    let s = format!("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; {who} $s.SetOutputToWaveFile('{}',(New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,'Sixteen','Mono'))); $s.Speak('{text}'); $s.Dispose()", f.display());
+    let s = format!("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; {who} $s.SetOutputToWaveFile('{}',(New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,'Sixteen','Mono'))); $s.Speak('{}'); $s.Dispose()", f.display(), text.replace('\'', "''"));
     let o = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &s]).output().map_err(|e| e.to_string())?;
     let b = std::fs::read(&f).map_err(|_| format!("Windows said nothing: {}", String::from_utf8_lossy(&o.stderr)))?;
     let _ = std::fs::remove_file(f);
@@ -1403,7 +1403,7 @@ fn beside(d: &mut WinDesk, id: u64) -> Res<()> {
     let m = popup(d, id)?;
     snap("panel-menu.png")?;
     let l = d.look(m)?;
-    for x in ["Stop", "Type to Ronin…", "Turn microphone on", "Hide Ronin", "Settings…", "Speak out loud", "Show the steps", "Open settings folder", "Show what he did", "Quit Ronin"] {
+    for x in ["Stop", "Type to Ronin…", "Turn microphone on", "Hide Ronin", "Settings…", "Speak out loud", "Show the steps", "Voice", "Open settings folder", "Show what he did", "Quit Ronin"] {
         item(&l, |i| i.name == x).map_err(|_| format!("The menu at the icon lacks: {x}"))?;
     }
     pause(1300);
@@ -1525,13 +1525,7 @@ fn voice(d: &mut WinDesk, id: u64) -> Res<()> {
     pause(300);
     save(d, w, "voice-end")?;
     let l = all(d, w)?;
-    ensure(l.contains("Your voice"), &format!("Only my voice is not there: {l}"))?;
-    d.keys(w, "esc")?;
-    // The same three behind "Voice" at his icon.
-    tell(id, WM_APP + 2, WM_CONTEXTMENU);
-    let m = popup(d, id)?;
-    ensure(d.look(m)?.items.iter().any(|i| i.name == "Voice"), "The menu has no Voice.")?;
-    d.keys(m, "esc")
+    ensure(l.contains("Your voice"), &format!("Only my voice is not there: {l}"))
 }
 /// It goes on only after a question, shows on the card, and the menu ends it.
 fn overdrive(d: &mut WinDesk, id: u64) -> Res<()> {
