@@ -194,7 +194,7 @@ fn listed(l: &[Win]) -> String {
     }
     out
 }
-fn windows(h: &mut Hands) -> Result<Vec<Win>, String> {
+pub(crate) fn windows(h: &mut Hands) -> Result<Vec<Win>, String> {
     let l = h.desk()?.windows()?;
     Ok(l.into_iter().filter(|w| w.exe != "ronin.exe").collect())
 }

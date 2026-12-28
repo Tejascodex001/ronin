@@ -67,6 +67,12 @@ pub struct Look {
     pub cut: bool,
 }
 
+/// One tab of a browser or of another program that has them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tab {
+    pub name: String,
+    pub front: bool,
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Press {
     Once,
@@ -160,6 +166,14 @@ pub trait Desk {
     }
     fn drag(&mut self, win: u64, from: (i32, i32), to: (i32, i32)) -> Res<()>;
     fn front(&mut self, win: u64) -> Res<()>;
+    /// Its tabs from left to right, none when it has none.
+    fn tabs(&mut self, _win: u64) -> Res<Vec<Tab>> {
+        Ok(vec![])
+    }
+    /// Goes to the tab in this place, or closes it, without bringing the window forward. Only when it still has this name.
+    fn tab(&mut self, _win: u64, _n: usize, _name: &str, _close: bool) -> Res<()> {
+        Err("That tab is gone.".into())
+    }
     /// Asks the window to close, like the X does. The program may still ask whether to save.
     fn close(&mut self, win: u64) -> Res<()>;
     /// All programs in the Start menu, as people call them.

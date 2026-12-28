@@ -367,6 +367,11 @@ fn understand(h: &mut Hands, t: &str, apps: &mut Apps) -> Option<Deed> {
     if let Some((keys, words)) = everyday::browser_key(t) {
         return screen::ahead(h).filter(|w| everyday::browser(&w.exe)).map(|_| Deed::Browser(keys, words));
     }
+    if let Some(g) = groups(t, r"^(?:go|switch|change|jump|move|take me)(?: me)?(?: back)? to (?:the |my )?(.{2,50}?) tab$|^(?:show|find)(?: me)? (?:the |my )?(.{2,50}?) tab$") {
+        // Only when exactly one is called so. Anything else is for the brain.
+        let name = crate::tabs::one(h, &format!("{}{}", g[1], g[2]))?;
+        return Some(Deed::Tool("tabs", json!({"action": "go", "which": name})));
+    }
     if let Some(p) = everyday::settings(t) {
         return Some(Deed::Tool("open_settings", json!({"page": p})));
     }

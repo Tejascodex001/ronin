@@ -448,6 +448,13 @@ impl Desk for WinDesk {
     fn front(&mut self, id: u64) -> Res<()> {
         input::bring(check(id)?)
     }
+    fn tabs(&mut self, id: u64) -> Res<Vec<Tab>> {
+        self.call(Duration::from_millis(2500), move |a| Ok(a.tabs(id)?.into_iter().map(|t| t.0).collect()))
+    }
+    fn tab(&mut self, id: u64, n: usize, name: &str, close: bool) -> Res<()> {
+        let name = name.to_string();
+        self.call(ACT, move |a| a.tab(id, n, &name, close))
+    }
     fn close(&mut self, id: u64) -> Res<()> {
         unsafe { PostMessageW(Some(check(id)?), WM_CLOSE, WPARAM(0), LPARAM(0)).map_err(err) }
     }

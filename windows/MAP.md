@@ -65,9 +65,9 @@ Read from the code of both apps on 28 December 2026.
 | Search the web, read a page | Has | |
 | Read a PDF from the web | Has | Word, Excel and PowerPoint files too |
 | Open a page or a search for you | Has | |
-| Open it in a browser you name, or behind your window | Partly | A browser you name works. Behind your window is missing |
+| Open it in a browser you name, or behind your window | Has | In a browser your tab stays in front too |
 | Read the whole page in your browser, signed in | Partly | Through the window, not the page itself |
-| List tabs, go to one, close one | Partly | By clicking. No tool of its own |
+| List tabs, go to one, close one | Has | Also those of Explorer, Notepad and the Terminal. "Go to the Gmail tab" needs no brain |
 | YouTube: go to a time, speed, subtitles | Missing | Other way: Windows browsers can't be asked by script, so by keys or an add-on |
 | Deep research, several searches at once, a report with links | Has | Up to twelve pages read side by side; links only to pages he really read |
 

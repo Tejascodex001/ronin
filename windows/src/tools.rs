@@ -74,7 +74,7 @@ pub const ALL: &[Tool] = tools! {
     big "point_out" "Circle things on the user's screen with a short label, when they ask where something is or how to do it themselves. Look at the window first." ["marks" "steps" "Each one {item, label}: its number in the last look, and two to five words" true]
     big "do_steps" "Do several things in that window at once. Much faster than one by one, so use it whenever the numbers are known." ["steps" "steps" "Each one of {do:click,item} {do:type,item,text,enter} {do:key,keys} {do:scroll,way or to} {do:wait,seconds}" true]
     big "wait_for_user" "Hand the window to the user for what only they may do: a password or sign-in, a code, a payment, an \"I'm not a robot\" check. Comes back when they are done." ["what" "string" "What they should do, one sentence" true]
-    small "open_url" "Open a page in the user's browser, for them to see." ["url" "string" "Full link" true, "browser" "string" "Only when they named one, such as firefox" false]
+    small "open_url" "Open a page in the user's browser, for them to see." ["url" "string" "Full link" true, "browser" "string" "Only when they named one, such as firefox" false, "behind" "boolean" "true when they want it in the background and keep seeing what they see now" false]
     small "open_search" "Open a search in the user's browser, when they want to see the results themselves." ["query" "string" "Search words, without the site's name" true, "site" "string" "The site to search on, if they named one" false]
     small "web_search" "Search the web yourself. Gives titles, links and short texts." ["query" "string" "Search words" true]
     small "read_page" "Read a public web page yourself, or a PDF or Office file on the web." ["url" "string" "Full link" true, "from" "integer" "Read on from here" false]
@@ -123,6 +123,7 @@ pub const ALL: &[Tool] = tools! {
     big "gather" "Run several web searches at once and read the best pages and PDFs at the same time. Returns what they say. Much faster than web_search and read_page one by one." ["searches" "string" "3 to 6 different, specific searches, separated by |" true]
     big "save_report" "Save a research report and open it for the user." ["title" "string" "Short title" true, "markdown" "string" "The report in Markdown, or its next piece" true, "more" "boolean" "true when more pieces of this report follow. Leave out on the last one" false]
     big "recent_work" "What the user worked on in the last days, in one go: the files they had open, and the commits under their own name in all their projects. For \"what did I do yesterday\", a stand-up, a weekly report, or a file they had open lately and can't find." ["days" "integer" "How many days back, 1 to 31, today included. 2 when they say nothing" false]
+    big "tabs" "The tabs of the user's browser, and of Explorer, Notepad and Terminal windows: list them, go to one, or close some. Always use this for tabs, not keys or clicks. It asks the user itself before it closes one." ["action" "string" "list, go or close" true, "which" "string" "For go and close: words of its name, its number in the list, or this" false, "all" "boolean" "For close: all that fit, when the user wants that" false]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -214,6 +215,8 @@ pub struct Hands {
     /// What he does in this job, for learning the way.
     pub way: crate::learn::Job,
     pub research: crate::research::Research,
+    /// The tabs as he was shown them last, for their numbers.
+    pub tabs: Vec<crate::tabs::Shown>,
     /// The page he tries out.
     pub tester: crate::hidden::Tester,
     /// The mouse and the keyboard. Jobs have them for one step, then it is the next one's turn.
@@ -224,7 +227,7 @@ pub struct Hands {
 }
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
-        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), way: Default::default(), research: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
+        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// You want to be asked before every change.
     pub fn careful(&self) -> bool {
@@ -310,10 +313,10 @@ fn link(a: &Args) -> Result<Url, String> {
     Url::parse(&t).ok().filter(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| h.contains('.') || h == "localhost" || h.starts_with('['))).ok_or("That is no link to a web page.".into())
 }
 /// These read something of yours, or a stranger's words on your screen.
-const YOURS: &[&str] = &["recent_work", "read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
-const WINDOWS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
+const YOURS: &[&str] = &["tabs", "recent_work", "read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
+const WINDOWS: &[&str] = &["tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 /// These need the mouse, the keyboard or the window in front, so only one job at a time does them.
-const HANDS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "quit_app", "arrange_window"];
+const HANDS: &[&str] = &["tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "quit_app", "arrange_window"];
 
 /// A Yes for a command that names this file was for what stood in it then.
 fn changed(h: &mut Hands, p: &std::path::Path) {
@@ -521,6 +524,13 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
                 }
                 front.step(&format!("Opening {}", u.host_str().unwrap_or("a page")));
                 h.know(u.as_str());
+                if a.yes("behind") {
+                    let open = || match browser {
+                        Some((exe, _)) => shell.open_url_in(u.as_str(), exe),
+                        _ => shell.open_url(u.as_str()),
+                    };
+                    return h.step(|h| crate::tabs::behind(h, &open)).unwrap_or(Err("Stopped.".into())).map_or_else(failed, |t| t.into());
+                }
                 if let Some((exe, name)) = browser {
                     return done(shell.open_url_in(u.as_str(), exe).map_err(|e| format!("{e} Perhaps {name} is not on this PC.")), format!("The page is open in {name}."));
                 }
@@ -687,6 +697,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         "gather" => crate::research::gather(h, a),
         "save_report" => crate::research::save(h, a),
         "recent_work" => crate::work::done(h, a),
+        "tabs" => crate::tabs::act(h, a),
         "ask_user" => {
             let l: Vec<(String, String)> = a.0["options"].as_array().into_iter().flatten().map(|o| match o.as_str() {
                 Some(s) => (s.trim().to_string(), String::new()),

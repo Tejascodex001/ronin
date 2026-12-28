@@ -297,6 +297,60 @@ impl Automation {
         }
         Err("Cannot read that window.".into())
     }
+    /// The tabs of the window itself. A page may have some of its own; those are not looked at.
+    pub(super) fn tabs(&mut self, id: u64) -> Res<Vec<(Tab, IUIAutomationElement)>> {
+        let (h, _) = checked_window(id)?;
+        responsive(h)?;
+        let ui = self.automation()?;
+        let (mut out, mut left) = (vec![], 600);
+        unsafe {
+            let c = ui.CreateCacheRequest().map_err(err)?;
+            for p in [UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_ClassNamePropertyId, UIA_SelectionItemIsSelectedPropertyId] {
+                c.AddProperty(p).map_err(err)?;
+            }
+            let any = ui.ControlViewCondition().map_err(err)?;
+            let mut next = vec![ui.ElementFromHandleBuildCache(h, &c).map_err(err)?];
+            while let Some(e) = next.pop() {
+                left -= 1;
+                if left == 0 {
+                    break;
+                }
+                match e.CachedControlType().map_or(0, |t| t.0) {
+                    50019 => {
+                        let name = String::from_utf16_lossy(&e.CachedName().unwrap_or_default());
+                        out.push((Tab { name, front: flag(&e, UIA_SelectionItemIsSelectedPropertyId) }, e));
+                        continue;
+                    }
+                    // Pages, lists, texts and trees: nothing of the window's own is in there.
+                    50030 | 50004 | 50008 | 50020 | 50023 | 50028 | 50036 => continue,
+                    _ if e.CachedClassName().is_ok_and(|n| String::from_utf16_lossy(&n).starts_with("Chrome_RenderWidget")) => continue,
+                    _ => {}
+                }
+                if let Ok(l) = e.FindAllBuildCache(TreeScope_Children, &any, &c) {
+                    // From the back, so that the first one comes off first.
+                    next.extend((0..l.Length().unwrap_or(0)).rev().filter_map(|i| l.GetElement(i).ok()));
+                }
+            }
+        }
+        Ok(out)
+    }
+    pub(super) fn tab(&mut self, id: u64, n: usize, name: &str, close: bool) -> Res<()> {
+        let (_, e) = self.tabs(id)?.into_iter().nth(n).filter(|t| t.0.name == name).ok_or("That tab is gone. List them again.")?;
+        unsafe {
+            if !close {
+                return match e.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) {
+                    Ok(p) => p.Select().map_err(err),
+                    _ => e.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).and_then(|p| p.Invoke()).map_err(|_| "That tab can't be picked.".into()),
+                };
+            }
+            let ui = self.automation()?;
+            let button = ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &50000i32.into()).map_err(err)?;
+            let l = e.FindAll(TreeScope_Descendants, &button).map_err(err)?;
+            // The cross is the last thing on it. Before it may be one for the sound.
+            let b = (0..l.Length().unwrap_or(0)).filter_map(|i| l.GetElement(i).ok()).max_by_key(|b| b.CurrentBoundingRectangle().map_or(0, |r| r.left)).ok_or("It has no button to close it.")?;
+            b.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).and_then(|p| p.Invoke()).map_err(|_| "It has no button to close it.".into())
+        }
+    }
     pub(super) fn activate(&self, id: u64, item: u32, how: Press) -> Res<bool> {
         let el = self.element(id, item)?;
         unsafe {

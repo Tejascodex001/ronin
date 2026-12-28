@@ -10,8 +10,8 @@ use crate::wire::Wire;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-struct Lines {
-    yes: bool,
+pub(crate) struct Lines {
+    pub(crate) yes: bool,
 }
 impl Front for Lines {
     fn step(&self, t: &str) {

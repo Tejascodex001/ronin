@@ -47,6 +47,7 @@ mod servers;
 mod side;
 mod sound;
 mod switch;
+mod tabs;
 mod talk;
 mod terms;
 mod text;

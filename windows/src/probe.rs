@@ -604,9 +604,57 @@ fn edge(d: &mut WinDesk) -> Res<()> {
         press(said)?;
     }
     shows(true, "refresh")?;
+    tabs(d, h, &exe, &path)?;
     d.close(h)?;
     let _ = std::fs::remove_file(path);
     Ok(())
+}
+/// The tabs of a real browser through the tool itself, and pages that open behind the window in front.
+fn tabs(d: &mut WinDesk, h: u64, exe: &str, page: &std::path::Path) -> Res<()> {
+    use crate::{tabs, text::Args, tools};
+    use serde_json::json;
+    let make: tools::Maker = std::sync::Arc::new(|s| Ok(Box::new(WinDesk::new(s.clone()))));
+    let mut hands = tools::Hands::new(Default::default(), std::sync::Arc::new(WinShell::new()), std::sync::Arc::new(crate::cli::Lines { yes: true }), Default::default(), make);
+    let mut tab = |a: serde_json::Value| {
+        let t = Instant::now();
+        let r = tools::call(&mut hands, "tabs", &Args(a));
+        println!("tabs {:.0?}: {}", t.elapsed(), r.replace('\n', " | "));
+        r
+    };
+    let first = tab(json!({"action": "list"}));
+    ensure(first.contains("Probe page, in front"), "The page's tab is not in the list.")?;
+    let other = first.lines().find(|l| l.starts_with(|c: char| c.is_ascii_digit()) && !l.contains("Probe page")).and_then(|l| l.split('.').next()).ok_or("The empty tab is not in the list.")?.to_string();
+    ensure(tab(json!({"action": "go", "which": other})).starts_with("Now in front"), "It did not go to the other tab.")?;
+    pause(300);
+    ensure(!win::title_of(h).contains("Probe page"), "The other tab is not in front.")?;
+    tab(json!({"action": "go", "which": "the probe tab"}));
+    pause(300);
+    ensure(win::title_of(h).contains("Probe page"), "The page is not in front again.")?;
+    let front = |d: &mut WinDesk| d.windows().ok().and_then(|l| l.into_iter().find(|w| w.front)).map_or(0, |w| w.id);
+    let fixture = own("--fixture")?;
+    let f = find(d, "Probe controls")?;
+    let make: tools::Maker = std::sync::Arc::new(|s| Ok(Box::new(WinDesk::new(s.clone()))));
+    let mut hands = tools::Hands::new(Default::default(), std::sync::Arc::new(WinShell::new()), std::sync::Arc::new(crate::cli::Lines { yes: true }), Default::default(), make);
+    for (n, before) in [(1, h), (2, f)] {
+        d.front(before)?;
+        pause(300);
+        let p = page.with_file_name(format!("ronin-behind-{n}.html"));
+        std::fs::write(&p, format!("<title>Behind {n}</title>Later")).map_err(|_| "Cannot make a page.")?;
+        let t = Instant::now();
+        let r = tabs::behind(&mut hands, &|| launch(exe, &[p.to_str().unwrap_or_default()]).map(std::mem::forget))?;
+        println!("behind {n} {:.1?}: {r}", t.elapsed());
+        let there = d.tabs(h)?;
+        ensure(front(d) == before && there.iter().any(|t| t.name.contains(&format!("Behind {n}"))), &format!("In front is another window, or the page is missing: {there:?}"))?;
+        ensure(n == 2 || win::title_of(h).contains("Probe page"), &format!("The page came to the front: {}", win::title_of(h)))?;
+        let _ = std::fs::remove_file(p);
+    }
+    drop(fixture);
+    d.front(h)?;
+    let r = tools::call(&mut hands, "tabs", &Args(json!({"action": "close", "which": "behind", "all": true})));
+    println!("tabs: {}", r.replace('\n', " | "));
+    ensure(r.starts_with("Closed: Behind 2, Behind 1.") && !d.tabs(h)?.iter().any(|t| t.name.contains("Behind")), "The tabs were not closed.")?;
+    tools::call(&mut hands, "tabs", &Args(json!({"action": "go", "which": "probe"})));
+    ensure(win::title_of(h).contains("Probe page") || { pause(500); win::title_of(h).contains("Probe page") }, "The page is gone.")
 }
 fn shortcut() -> Res<()> {
     let (tx, rx) = std::sync::mpsc::channel();
