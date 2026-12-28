@@ -29,7 +29,7 @@ When a login reaches its limit in the middle of a job, the next brain goes on fr
 
 ## Good to know
 
-- **Asking first is set for each brain.** "Ask me before he acts" can be "Never", "Only for serious things" (sending, buying, deleting, unusual commands) or "Always". Logins, company keys and "This Mac, private" start with "Only for serious things". Ollama, LM Studio and other servers you add start with "Never", so change it there if you want to be asked.
+- **Asking first is set for each brain.** "Ask me before he acts" can be "Never", "Only for serious things" (sending, buying, deleting, unusual commands) or "Always". Every brain you add starts with "Only for serious things".
 - **The model must be able to use tools.** "Check" tries that out. Small local models often can't, or do it badly. In Ollama, set the context length to 32,000 or more.
 - **Gemini and Antigravity logins can't be his brain.** Google's terms [don't allow](https://geminicli.com/docs/resources/tos-privacy) other apps to use the Gemini CLI login, and [Antigravity's terms](https://antigravity.google/terms) don't allow it as the engine of another app's agent. If you use T3 Code, Antigravity can do coding jobs there, as itself.
 - **Only Ronin's own tools.** With a Claude or ChatGPT login the program's own tools for files and commands are off, so all of Ronin's safety rules stay the same. A Codex that is too old for that is refused.

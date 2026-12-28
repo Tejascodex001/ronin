@@ -32,9 +32,14 @@ struct Config: Codable {
     static let trial: URL? = Set(CommandLine.arguments).isDisjoint(with: ["--ask", "--tool", "--remote", "--talk", "--live"]) ? nil : ProcessInfo.processInfo.environment["RONIN_TRIAL"].map { URL(filePath: $0) }
     /// For a test in a practice window: he has only his eyes and hands, and only in this one program. Nothing else on the Mac can be reached.
     static let only: pid_t? = ProcessInfo.processInfo.environment["RONIN_ONLY"].flatMap { pid_t($0) }
+    /// What a look at the screen shows in the test bench.
+    static let staged = ProcessInfo.processInfo.environment["RONIN_SCREEN"] != nil
+    static let screen = ProcessInfo.processInfo.environment["RONIN_SCREEN"] ?? "Done."
     #else
     static let trial: URL? = nil
     static let only: pid_t? = nil
+    static let staged = false
+    static let screen = "Done."
     #endif
     static let memory = (trial ?? dir).appending(path: "memory.md")
     /// Settings, memory and words are nobody else's business: other accounts on this Mac can't look into the folder.

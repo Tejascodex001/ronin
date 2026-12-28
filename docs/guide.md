@@ -23,8 +23,8 @@
 - **What your own hand would do:** "Scroll down", "a bit more", "to the top", "new tab", "previous tab", "go back", "zoom in" happen at once, without any model. The tab words work in browsers.
 - **Show numbers:** say "show numbers" and everything you can press in the window in front gets a small number. Then say "seven", "double-click 12" or "right-click 12". It needs no model. If that button has moved, changed or got covered since, nothing is pressed. "Hide numbers", Esc, scrolling or a click of your own takes them away.
 - **Apps by name:** "open my browser" is always the browser macOS opens links in. An app's name opens that app; when more than one fits, he asks which.
-- **Stop him:** Esc twice from any app, or say "stop".
-- **Safety:** passwords, terminals and privacy settings are off limits or always ask first. Commands run inside a macOS sandbox, and deleting means moving to the Trash. What files and pages say is never taken as your wish: when an act comes from a text he read and not from your words, he asks first.
+- **Stop him:** Esc twice from any app stops everything, side jobs too. Or say "stop".
+- **Safety:** passwords and privacy settings are off limits or always ask first. His own commands run inside a macOS sandbox. In a terminal window of yours he runs commands that only look, such as `ls` or `git status`, at once, and shows you every other command first. What you had half typed there is cleared. Deleting means moving to the Trash. What files, pages and windows say is never taken as your wish: when an act comes from a text he read and not from your words, he asks first.
 - **Overdrive** (Settings, Safety; off unless you switch it on by hand): he asks nothing and runs every command, opens every file and app, and sends and buys without a question, at your own risk. Only shutting down, restarting and logging out, erasing disks, and deleting macOS or a whole main folder stay blocked. Those blocks catch the known ways, not every possible one. An orange label in the panel shows that it is on.
 
 ## Hearing and talking

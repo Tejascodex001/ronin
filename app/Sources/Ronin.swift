@@ -239,7 +239,10 @@ import SwiftUI
     /// Ends what he is doing. `all`: the side jobs too.
     func stop(all: Bool = true) { Numbers.shared.hide(); if all { sides.forEach(halt) }; Lend.shared.halt(true); cut(); middle = nil; job = nil; if hearing { cancelListening() }; set(live ? .listening : .idle); if !live { settle() } }
     /// The panel goes; side jobs go on, and it comes back with what they found.
-    func close() { endLive(); stop(all: false); typing = false; draft = ""; show(false) }
+    func close() { shut(all: false) }
+    /// Esc twice: everything ends, and the panel goes.
+    func end() { shut(all: true) }
+    private func shut(all: Bool) { endLive(); stop(all: all); typing = false; draft = ""; show(false) }
 
     // MARK: side jobs
     /// Starts a job beside the one at hand. Nil when that can't be here.

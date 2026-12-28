@@ -172,7 +172,7 @@ import Network
     }
     private func state(whole: Bool) -> Data {
         guard let r else { return Data() }; var j: [String: Any] = ["now": now.json, "mood": r.mood.rawValue, "busy": r.busy, "overdrive": r.cfg.overdrive, "locked": Remote.locked]
-        if let a = r.ask { j["ask"] = ["id": a.id.uuidString, "title": a.title, "detail": String(a.detail.prefix(6000))] }
+        if let a = r.ask { j["ask"] = ["id": a.id.uuidString, "title": a.title, "detail": a.detail.count > 6000 ? a.detail.prefix(6000) + "…\n\n(\(a.detail.count - 6000) more characters. Read the rest on the computer before you say Yes.)" : a.detail] }
         if let c = r.choice { j["choice"] = ["id": c.id.uuidString, "title": c.title, "detail": c.detail, "options": c.options.prefix(80).map { ["id": $0.id, "title": $0.title, "note": $0.note] }] }
         if whole { j["mac"] = Remote.mac; j["past"] = past.map(\.json) }
         return (try? JSONSerialization.data(withJSONObject: j, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()

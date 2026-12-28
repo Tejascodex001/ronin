@@ -29,7 +29,7 @@ import SwiftUI
         Hand.busy = { [weak ronin] in ronin?.working == true || Lend.shared.busy }
         Marks.busy = { [weak ronin] in ronin?.busy == true || ronin?.voice.busy == true }
         #if RONIN_TEST
-        if args.contains(where: { ["--learn", "--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--hears", "--mends", "--tool", "--guard", "--link", "--terminal-rule", "--apart", "--compose", "--heard", "--plain", "--instant", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--clicks", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--pretend", "--connections", "--rights", "--day-test", "--numbers", "--letter"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--learn", "--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--hears", "--mends", "--tool", "--guard", "--link", "--terminal-rule", "--apart", "--compose", "--heard", "--plain", "--instant", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--clicks", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--esc", "--pretend", "--connections", "--rights", "--day-test", "--numbers", "--letter"].contains($0) }) { Task { await headless() }; return }
         #endif
         #if RONIN_TEST
         let shown = args.contains("--demo") || args.contains("--film")
@@ -44,14 +44,14 @@ import SwiftUI
         card = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 330, height: 120), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         card.isOpaque = false; card.backgroundColor = .clear; card.hasShadow = true; card.level = .statusBar; card.hidesOnDeactivate = false; card.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         var c = Card(r: ronin); c.onSize = { [weak self] h in self?.tall = h; self?.placeCard() }
-        let host = NSHostingView(rootView: c); host.sizingOptions = []; card.contentView = host; card.onEscape = { [weak self] in self?.escape() }
+        let host = NSHostingView(rootView: c); host.sizingOptions = []; card.contentView = host; card.onEscape = { [weak self] in if let e = NSApp.currentEvent, e.type == .keyDown, e.isARepeat { return }; self?.escape() }   // holding Esc is one press
         ronin.onOpen = { [weak self] v in guard let self else { return }; if v { self.icon.orderFrontRegardless(); self.placeCard(); self.card.orderFrontRegardless() } else { self.card.orderOut(nil) } }
         ronin.onPlace = { [weak self] in self?.place() }; ronin.onLog = { [weak self] in self?.trail() }
         ronin.onHide = { [weak self] in self?.ronin.close(); self?.icon.orderOut(nil) }
         // While he clicks or types, his own panels let the mouse through and give the keyboard back.
         Screen.aside = { [weak self] on in guard let self else { return }; self.icon.ignoresMouseEvents = on; self.card.ignoresMouseEvents = on; if on, self.card.isKeyWindow { self.card.orderOut(nil); self.card.orderFrontRegardless() } }
         // Esc twice stops him from any app. (Needs Accessibility, like clicking does.)
-        NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in guard e.keyCode == 53, e.cgEvent?.getIntegerValueField(.eventSourceUserData) == 0 else { return }; MainActor.assumeIsolated { self?.farEscape() } }
+        NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in guard e.keyCode == 53, !e.isARepeat, e.cgEvent?.getIntegerValueField(.eventSourceUserData) == 0 else { return }; MainActor.assumeIsolated { self?.farEscape() } }
         Lend.shared.set(ronin); place(); icon.orderFrontRegardless(); hotkey()
         Screen.prepare(); ronin.brain.wake(ronin.cfg)
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.place() } }
@@ -97,8 +97,10 @@ import SwiftUI
     func toggle() { if ronin.busy || ronin.voice.busy { ronin.stop() } else if ronin.open { ronin.close() } else { type(); if ronin.cfg.listen { ronin.beginLive() } } }
     @objc func type() { icon.orderFrontRegardless(); ronin.startTyping(); placeCard(); card.makeKeyAndOrderFront(nil) }
     /// Esc in the panel: stop first, then close.
-    func escape() { if Numbers.shared.up, !ronin.busy { return Numbers.shared.hide() }; if ronin.busy || ronin.voice.busy { ronin.stop() } else { ronin.close() } }
-    func farEscape() { let now = Date(); Numbers.shared.hide(); if now.timeIntervalSince(escaped) < 0.6, ronin.open { ronin.close() }; escaped = now }
+    func escape() { if twice() { return ronin.end() }; if Numbers.shared.up, !ronin.busy { return Numbers.shared.hide() }; if ronin.busy || ronin.voice.busy { ronin.stop() } else { ronin.close() } }
+    /// Esc twice ends everything, side jobs too, also when the panel is hidden. The first of the two may have gone to the panel and closed it.
+    func farEscape() { Numbers.shared.hide(); if twice() { ronin.end() } }
+    private func twice() -> Bool { let now = Date(), t = now.timeIntervalSince(escaped) < 0.6; escaped = t ? .distantPast : now; return t }
 
     // MARK: menus
     func menus() {
@@ -155,6 +157,12 @@ import SwiftUI
             if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: rep); try? rep.representation(using: .png, properties: [:])?.write(to: URL(filePath: out)) }; exit(0)
         }
         if args.contains("--lend"), ProcessInfo.processInfo.environment["RONIN_SOCK"] != nil { ronin.agree = args.contains("--yes"); ronin.never = value("--no") ?? ""; ronin.cfg.lend = true; try? await Task.sleep(for: .seconds(value("--for").flatMap(Double.init) ?? 60)); Lend.shared.shut() }
+        // Esc twice ends the side jobs, with the panel open or hidden, and when the first Esc only closed the panel. Closing it another way leaves them alone.
+        if args.contains("--esc") {
+            func on(_ open: Bool) { escaped = .distantPast; ronin.mockSides(); ronin.show(open) }; func say(_ n: String) { print("\(n): \(ronin.sides.filter(\.running).count) running, panel \(ronin.open ? "open" : "hidden")") }
+            on(false); farEscape(); say("once, hidden"); farEscape(); say("twice, hidden"); on(true); farEscape(); farEscape(); say("twice, open")
+            on(true); escape(); say("once in the panel"); farEscape(); say("then once outside"); on(true); farEscape(); try? await Task.sleep(for: .milliseconds(700)); farEscape(); say("twice, slowly"); on(true); ronin.close(); say("closed"); ronin.mockSides(false)
+        }
         if args.contains("--schedule-test") { let ok = ronin.cfg.minds.isEmpty ? await Schedules.test() : await Schedules.rehearse(ronin); exit(ok ? 0 : 1) }
         Knowhow.folder = ProcessInfo.processInfo.environment["RONIN_KNOWHOW"].map { URL(filePath: $0) }
         if let t = value("--t3") { T3.cli = t }
@@ -274,11 +282,11 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         if let k = json("--keys", [String: String].self) { Keys.fake = k }; if let c = value("--config") { ronin.cfg = Config.load(URL(filePath: c)) }
         if args.contains("--show-config"), let d = { let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]; return try? e.encode(ronin.cfg) }() { print(String(decoding: d, as: UTF8.self)) }
         Claude.fake = value("--claude-exe"); if let l = value("--accounts") { Logins.pretend = l.components(separatedBy: ",").map { Account(id: $0, name: $0, home: nil) } }; if let c = value("--coding") { ronin.cfg.coding = c }; if let c = value("--long") { ronin.cfg.long = c }; Codex.fake = value("--codex-exe"); if let t = value("--tailscale") { Near.tailscale = [t] }
-        if let b = value("--brain") { var m = mine.first { $0.id == "deepseek" } ?? .deepseek(b); m.url = b; m.on = true; if let x = value("--model"), value("--claude") == nil { m.model = x }; ronin.cfg.minds.append(m) }
+        if let b = value("--brain") { var m = mine.first { $0.id == "deepseek" } ?? { var d = Mind.deepseek(b); d.ask = "never"; return d }(); m.url = b; m.on = true; if let x = value("--model"), value("--claude") == nil { m.model = x }; ronin.cfg.minds.append(m) }
         if let l = json("--minds", [Mind].self) { ronin.cfg.minds += l }
         if let c = value("--claude") { var m = Mind.claude(c, value("--model") ?? "claude-haiku-5-5"); m.ask = mine.first { $0.kind == .claude }?.ask ?? "never"; ronin.cfg.minds.append(m) }
         if args.contains("--private") { var m = Private.mind(); m.ask = "never"; ronin.cfg.minds.append(m) }
-        if let x = value("--codex") { var m = Mind(); m.kind = .codex; m.name = "ChatGPT"; m.model = x == "auto" ? "" : x; ronin.cfg.minds.append(m) }
+        if let x = value("--codex") { var m = Mind(); m.kind = .codex; m.name = "ChatGPT"; m.model = x == "auto" ? "" : x; m.ask = "never"; ronin.cfg.minds.append(m) }
         if args.contains("--check") { for m in ronin.cfg.minds { print("check \(m.name):", await BrainPage.check(m, key: nil).text) } }
         // Adds an account with a pretend program. `--code` is what the page would have shown.
         if let k = value("--login") {

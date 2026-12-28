@@ -12,7 +12,7 @@ import Foundation
     /// Everything said in this talk; of it only the user's own words, without what the app or a page adds; and of those the last message.
     private(set) var said = "", wish = "", asked = ""
     /// The outside text read so far, and the odd acts they said Yes to. See Outside.
-    var outside = "", okayed: Set<String> = []
+    var outside = "", onScreen = "", okayed: Set<String> = []
     /// Outside has compared the act that is being done now with the user's words, so the rougher rule in `confirm` isn't needed.
     var weighed = false
     /// What the user ruled out in this talk: "don't open any". It holds for the questions after it too.
@@ -74,7 +74,7 @@ import Foundation
     init(_ r: Ronin, side: Side? = nil) { ronin = r; self.side = side }
     /// A second brain for a job beside this one. It knows what was said so far, what it may use and who answers.
     func twin(for s: Side) -> Brain {
-        let b = Brain(ronin, side: s); b.chosen = chosen ?? once; b.allowed = allowed; b.sawPrivate = sawPrivate; b.sawOutside = sawOutside; b.outside = outside; b.okayed = okayed; b.known = known; b.said = said; b.ruled = ruled; b.doors = doors
+        let b = Brain(ronin, side: s); b.chosen = chosen ?? once; b.allowed = allowed; b.sawPrivate = sawPrivate; b.sawOutside = sawOutside; b.outside = outside; b.onScreen = onScreen; b.okayed = okayed; b.known = known; b.said = said; b.ruled = ruled; b.doors = doors
         b.history = history.filter { ["user", "assistant"].contains($0["role"] as? String ?? "") && !(($0["content"] as? String)?.trimmed.isEmpty ?? true) }.suffix(8).map { ["role": $0["role"]!, "content": String(($0["content"] as! String).prefix(1500))] }
         // The server wants a question first.
         while let f = b.history.first, f["role"] as? String != "user" { b.history.removeFirst() }; return b
@@ -126,7 +126,7 @@ import Foundation
     /// How the second recogniser heard it, when that differs, and what the job before this one was. Goes with the next request.
     var doubt = ""
     private(set) var began = Date()
-    func forget() { if side == nil { Packs.again() }; nudges = []; doubt = ""; work = nil; meanwhile = []; ruled = []; warming?.cancel(); warming = nil; chosen = nil; before = nil; coder = nil; stay = []; quitLogins(); Servers.stop(); Tester.shared.close(); Phone.shared.rest(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
+    func forget() { if side == nil { Packs.again() }; nudges = []; doubt = ""; work = nil; meanwhile = []; ruled = []; warming?.cancel(); warming = nil; chosen = nil; before = nil; coder = nil; stay = []; quitLogins(); Servers.stop(); Tester.shared.close(); Phone.shared.rest(); Gate.forget(); Compose.forget(); history = []; known = []; said = ""; wish = ""; asked = ""; outside = ""; onScreen = ""; okayed = []; Research.read = []; sawPrivate = false; sawOutside = false; allowed = [] }
 
     private func system(clock: Bool = true) -> String {
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"

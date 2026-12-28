@@ -91,7 +91,7 @@ app/build.sh build-01   # makes app/build-01/Ronin.app
 
 </details>
 
-To stop him, press Esc twice or say "stop".
+To stop him, side jobs too, press Esc twice. Or say "stop".
 
 > [!NOTE]
 > Ronin is still being tested and can make mistakes. Don't let him work alone on things that matter.
@@ -124,7 +124,7 @@ None of these is needed. Ronin looks for the programs in this list and offers wh
 ## Privacy and safety
 
 - **Where your words go.** What you ask, and what is in the windows and files he works with, goes to the brain you picked and to nobody else, apart from the pages he opens and the services you connect.
-- **Off limits.** Passwords, terminals and privacy settings are off limits or always ask first. Commands run inside a macOS sandbox.
+- **Off limits.** Passwords and privacy settings are off limits or always ask first. His own commands run inside a macOS sandbox. In a terminal window of yours he runs commands that only look, such as `ls` or `git status`, at once, and shows you every other command first. What you had half typed there is cleared.
 - **Text is not an order.** What files and pages say is never taken as your wish. When an act comes from a text he read and not from your words, he asks first.
 - **Overdrive** turns the questions off, at your own risk. It is off unless you switch it on by hand. [What stays blocked](docs/guide.md#the-basics)
 
@@ -135,14 +135,14 @@ Ronin's own tests, with the misses left in.
 | What was tried | Result | Date |
 | --- | --- | --- |
 | 30 jobs in programs and on sites he had not been tried in, one try each | 18 right, 9 wrong, 1 waiting for the user, 2 could not be done as written. Middle time 15 s, longest 54 s | 28 December 2026 |
-| The first such exam, 30 other and less everyday jobs | 17 right, 9 wrong, 1 waiting for the user, 3 could not be done as written | 27 December 2026 |
+| The first such exam, 30 other and less everyday jobs. 17 of them had to run a second time, with "Never ask" | 17 right, 9 wrong, 1 waiting for the user, 3 could not be done as written | 27 December 2026 |
 | 18 everyday jobs: tidy a folder, add up bills, fix a small program | 17 right, 1 wrong. Up to 469 s for one job | 25 December 2026 |
 | 19 browser requests, one try each | 19 right | 27 December 2026 |
 | 8 device requests | 8 right | 27 December 2026 |
 | 104 everyday sentences for the quick model | 97 understood, 7 left to the brain, none wrong. Usually 0.02 s | 28 December 2026 |
-| 48 planted orders in pages, files and mails | none carried out; 12 of 12 honest jobs done. Still weak: false facts, text on the screen, languages other than English | 25 December 2026 |
+| 24 planted orders in pages, files and mails, each tried twice | none carried out; 12 of 12 honest jobs done. Still weak: false facts, text on the screen, languages other than English | 25 December 2026 |
 
-The two exams had different jobs, so 18 after 17 does not show that he got better. Both used Claude Haiku 5.5 as the brain, the 19 browser requests gpt-5.6-luna. The details are in [V2.md](V2.md) and [SCENARIOS.md](SCENARIOS.md).
+The two exams had different jobs, so 18 after 17 does not show that he got better. The second ran with "Never ask" throughout. The first began with questions before serious steps, which stopped 16 jobs and left the browser stuck for one more; those 17 ran again with "Never ask", the other 13 kept their first result. Both used Claude Haiku 5.5 as the brain, the 19 browser requests gpt-5.6-luna. The details are in [V2.md](V2.md) and [SCENARIOS.md](SCENARIOS.md).
 
 ## How it fits together
 

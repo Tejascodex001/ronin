@@ -242,6 +242,12 @@ def _(): w = shop(World()); o = job(w, 'shop|New thread|Claude 2', who='Claude')
 @test('coding job: somebody who is not signed in is said, and nothing is sent')
 def _(): w = shop(World()); o = job(w, 'shop|New thread', who='Grok'); has(o, 'Grok is not signed in in T3 Code'); hasnt(w.text('t3.log'), 'start')
 
+@test('coding job: the whole text is shown and asked first, also with "Never ask", and without a yes nothing is sent')
+def _():
+    w = shop(World()); long = 'Fix it. ' + 'x' * 900 + ' THE-END'
+    p = subprocess.run([app, '--quiet', '--cut', '30000', '--t3', w.dir + '/t3', '--coding', 'ask', '--asks', 'never', '--pick', 'shop|New thread|Codex', '--tool', 'code_task', json.dumps({'task': long, 'project': 'shop'})], capture_output=True, text=True, timeout=20, env={**os.environ, 'RONIN_AGENTS': w.dir})
+    has(p.stdout, 'Send this to T3 Code?', 'THE-END'); hasnt(w.text('t3.log'), 'start')
+
 def one(t):
     name, f = t; s = time.time()
     try: f(); r = None

@@ -101,7 +101,8 @@ enum T3 {
         }
         let old = ts.first { $0.id == tid }; guard tid == "new" || old != nil else { return Tools.no }
         let how = old.map { "Thread: \($0.title)\nDone by: \(names[$0.account] ?? $0.account)" + ($0.waiting ? "\nThis thread is waiting for an answer, so your text becomes that answer." : $0.status == "running" ? "\nIt is busy, so this runs next." : "") } ?? "New thread\nDone by: \(coder.name), \(model(coder, r.cfg).name)"
-        guard await r.confirm("Send this to T3 Code?", "Project: \(p.title)\n\(how)\n\n\(task)") else { return Tools.no }
+        // Always, as the list of threads shows only the beginning of the task, and on a phone nothing of it.
+        guard await r.confirm("Send this to T3 Code?", "Project: \(p.title)\n\(how)\n\n\(task)", always: true) else { return Tools.no }
         if Task.isCancelled { return Tools.no }
         r.step("Sending it to T3 Code"); b.sawPrivate = true
         let done = old == nil ? await start(p, coder, model(coder, r.cfg).id, task) : await send(old!, task)

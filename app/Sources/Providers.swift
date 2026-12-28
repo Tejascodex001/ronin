@@ -10,7 +10,7 @@ struct Mind: Codable, Identifiable, Hashable, Sendable {
     /// A key was put into the Keychain for it. The key itself is never here.
     var locked = false
     /// When he asks for a Yes while this one answers: "never", "serious" (delete, send, buy, unusual commands) or "always".
-    var ask = "never"
+    var ask = "serious"
     /// Your own server or somebody else's; nil means: go by the address.
     var own: Bool?
     /// Whether it can see pictures; nil means: find out.

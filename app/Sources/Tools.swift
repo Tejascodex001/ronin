@@ -46,6 +46,8 @@ struct Args {
 }
 
 @MainActor enum Tools {
+    /// In the test bench a look at the screen gives the bench's own text, and leaves the same mark as a real look.
+    @MainActor private static func looked(_ b: Brain) -> String { b.sawPrivate = true; b.sawOutside = true; return Config.screen }
     static let no = "The user said no. Do not try again, and not in another way either: no other key, button, command or tool for the same thing. Say what you left out."
     static let locked = "That may hold passwords or keys, so it is off limits."
     static let settings = "That is outside the user's own files, or a hidden or settings file, so I don't change it."
@@ -253,6 +255,8 @@ struct Args {
     static func Ronin_run(_ e: String, _ a: [String], _ d: URL, _ t: Double, tidy: Bool = false, env: [String: String] = [:]) async -> Ran { await run(e, a, cwd: d, timeout: t, cap: 4000, tail: 7500, tidy: tidy, low: true, env: Guard.surroundings().merging(env) { $1 }) }
 
     /// Tools that show on the screen, use the user's own data or go online. In the test bench they do nothing.
+    /// The user's own lists, which the bench with a made-up screen must never touch.
+    private static let lists: Set<String> = ["change_event", "reminders", "take_note", "notes_done", "notes_todo"]
     private static let shown: Set<String> = ["blender", "watch_video", "edit_video", "open_app", "quit_app", "open_apps", "browser_page", "browser_tabs", "go_to_tab", "close_tab", "video_player", "record_screen", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_file", "calendar_events", "add_event", "add_reminder", "set_timer", "volume", "brightness", "media", "copy_text", "read_clipboard", "draft_email", "terminal_command", "code_task", "agents", "use_connection", "web_search", "gather", "save_report"]
     static func call(_ name: String, _ json: String, _ b: Brain) async -> String {
         if let s = b.side, Side.now !== s { return await Side.$now.withValue(s) { await call(name, json, b) } }
@@ -273,7 +277,7 @@ struct Args {
         b.acted = true; let was = Screen.seen; if Config.trial != nil { print("  call: \(name) \(json.replacingOccurrences(of: "\n", with: " "))") }
         let missing = t.needs.filter { !$0.optional && !a.has($0.name) && !($0.blank && a.raw[$0.name] != nil) }.map(\.name)
         b.weighed = Outside.weighs(name); defer { b.weighed = false }
-        let t0 = Date(), r = missing.isEmpty ? !(await Outside.fine(name, a, b)) ? Outside.no : Config.trial != nil && shown.contains(name) ? "Done." : await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
+        let t0 = Date(), r = missing.isEmpty ? !(await Outside.fine(name, a, b)) ? Outside.no : Config.trial != nil && (shown.contains(name) || Config.staged && lists.contains(name)) ? name == "look_at_screen" ? looked(b) : "Done." : await t.run(a, b) : "Missing: \(missing.joined(separator: ", "))."
         if b.ronin.headless { print("  \(name): \(String(format: "%.1f", Date().timeIntervalSince(t0))) s, \(String(format: "%.1f", Date().timeIntervalSince(b.began))) s in") }; Trail.tool(name, a, r, Date().timeIntervalSince(t0)); 
         // Only what the tool said is outside text. A note of the app's own in front of it is not.
         var k = missing.isEmpty && b === b.ronin.brain ? Knowhow.saw(name, a, r, was, since: t0) : r; if missing.isEmpty, b === b.ronin.brain, let l = Learn.saw(name, a, r, was) { k = l + "\n" + k }
