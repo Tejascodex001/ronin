@@ -123,6 +123,30 @@ fn stayed(f: impl FnOnce() -> Res<()>) -> Res<()> {
     watch.join().map_err(|_| "Could not watch the pointer.")??;
     result
 }
+/// A command in an open terminal, typed, seen there and run; then one that goes on is cut off.
+fn terminal(d: &mut WinDesk) -> Res<()> {
+    use std::os::windows::process::CommandExt;
+    let make: crate::tools::Maker = std::sync::Arc::new(|s| Ok(Box::new(WinDesk::new(s.clone()))));
+    let mut hands = crate::tools::Hands::new(Default::default(), std::sync::Arc::new(WinShell::new()), std::sync::Arc::new(crate::cli::Lines { yes: true }), Default::default(), make);
+    let _shell = Program(Command::new("cmd.exe").creation_flags(0x10).args(["/d", "/k", "title Ronin prompt"]).spawn().map_err(|_| "Cannot start a terminal.")?);
+    let id = find(d, "Ronin prompt")?;
+    pause(400);
+    d.type_text(id, "half a line")?;
+    let mut run = |a: serde_json::Value| {
+        let t = Instant::now();
+        let r = crate::tools::call(&mut hands, "terminal_command", &crate::text::Args(a));
+        println!("terminal {:.1?}: {}", t.elapsed(), r.replace('\n', " | "));
+        r
+    };
+    let r = run(serde_json::json!({"app": "Ronin prompt", "command": "echo ronin-result"}));
+    ensure(r.lines().any(|l| l.trim() == "ronin-result") && !r.contains("half a lineecho"), "The result of the command is not there.")?;
+    run(serde_json::json!({"app": "Ronin prompt", "command": "ping -n 40 127.0.0.1"}));
+    let r = run(serde_json::json!({"app": "Ronin prompt", "stop": true}));
+    ensure(r.contains("Pressed ctrl+c") && has_prompt(&r), "It was not cut off.")
+}
+fn has_prompt(r: &str) -> bool {
+    r.lines().rev().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('[')).is_some_and(|l| l.ends_with('>'))
+}
 fn behind(d: &mut WinDesk) -> Res<()> {
     let _pad = launch("notepad.exe", &[])?;
     let h = find(d, "Notepad")?;
@@ -614,7 +638,7 @@ fn edge(d: &mut WinDesk) -> Res<()> {
     let path = std::env::temp_dir().join("ronin-proof.html");
     std::fs::write(
         &path,
-        "<title>Probe page</title><button>Read this page</button>",
+        "<title>Probe page</title><button>Read this page</button><p style='margin-top:4000px'>Far below</p><a href='https://example.com/far'>A link that is far below</a>",
     )
     .map_err(|_| "Cannot make a page.")?;
     let exe = std::env::var("ProgramFiles(x86)").map_err(|_| "No Edge.")?
@@ -633,6 +657,10 @@ fn edge(d: &mut WinDesk) -> Res<()> {
     pause(900);
     let l = look(d, h, "Edge")?;
     item(&l, |i| i.kind == "button" && i.name == "Read this page")?;
+    let t = Instant::now();
+    let p = d.page(h)?;
+    println!("page {:.0?}: {p:?}", t.elapsed());
+    ensure(p.url.starts_with("file:") && p.title == "Probe page" && p.text.contains("Far below") && p.links.iter().any(|l| l.0.contains("far below") && l.1 == "https://example.com/far"), "The whole page was not read.")?;
     // The keys behind "new tab", "next tab" and the others, told by the title of the window.
     let shows = |on: bool, what: &str| -> Res<()> {
         for _ in 0..40 {
@@ -745,6 +773,7 @@ pub fn run() -> Res<()> {
     };
     test("Notepad", &mut || pad(&mut d));
     test("Keys and clicks behind another window and minimised", &mut || behind(&mut d));
+    test("a command in a terminal", &mut || terminal(&mut d));
     test("Notepad opened by name", &mut || opened(&mut d));
     test("typing stopped", &mut || stopped(&mut d));
     test("Calculator", &mut || calculator(&mut d));

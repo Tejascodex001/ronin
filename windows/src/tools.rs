@@ -88,6 +88,7 @@ pub const ALL: &[Tool] = tools! {
     big "trash_file" "Put a file or folder into the Recycle Bin." ["path" "string" "What" true]
     big "make_folder" "Make a folder." ["path" "string" "The folder" true]
     big "open_file" "Open a file or folder on the screen, for the user to see." ["path" "string" "What" true]
+    big "terminal_command" "Run one command in a terminal window the user has open (Windows Terminal, PowerShell, WSL, Termius and others), so they see it there. Use this, and not run_command, whenever they speak of the terminal by name or point at it: 'list the folders in PowerShell', 'run it there'. It types the command, checks that it arrived and presses Enter; simple looking commands run at once, others are shown to the user first by the app. Answers with what the terminal shows then. Never type into a terminal in any other way." ["command" "string" "The command, one line. Leave out with stop" false, "app" "string" "The terminal's name. Leave out for the one in front" false, "stop" "boolean" "true to press ctrl+c there and end what is running" false]
     big "run_command" "Run a PowerShell command and get its output. For work on files, projects and programs that no other tool does. Only ones that just look run at once; for the others the user is asked, so put a job into few commands." ["command" "string" "The command" true, "folder" "string" "Where to run it" false, "seconds" "integer" "How long it may take, 60 if left out, at most 1800" false]
     big "read_clipboard" "Read the text on the clipboard." []
     big "set_clipboard" "Put text on the clipboard." ["text" "string" "The text" true]
@@ -127,6 +128,8 @@ pub const ALL: &[Tool] = tools! {
     big "code_task" "Hand a coding job to an agent in T3 Code. The user picks the project and thread. Returns once sent, not when done." ["task" "string" "The whole job" true, "project" "string" "Likely project" false, "who" "string" "Only if the user named an agent" false]
     big "agents" "Coding agents. list shows who waits, runs or failed. week counts work by project. worked gives threads and commits. read shows messages, commands and errors. reply asks the user first." ["action" "string" "list, week, worked, read or reply" true, "which" "string" "Number in the last list, name or project. For read, leave out for the jobs you handed over last" false, "text" "string" "For reply: the exact text" false, "days" "integer" "For worked: how many days back" false]
     big "recent_work" "What the user worked on in the last days, in one go: what they asked in T3 Code, the files they had open, and the commits under their own name in all their projects. For \"what did I do yesterday\", a stand-up, a weekly report, or a file they had open lately and can't find." ["days" "integer" "How many days back, 1 to 31, today included. 2 when they say nothing" false]
+    big "browser_page" "Read the web page in front in the user's browser as they see it, signed in, all of it with its links, also what is scrolled out of sight: a mail list, search results, a repository. This is the quick and exact way to see any web page they have open, so call it before look_at_screen; that one is for clicking and typing in the page." []
+    big "video_player" "Go to a time in the YouTube video in the user's browser, or set its speed or subtitles, in one go. It tells what the player shows afterwards." ["to" "string" "The time to go to, such as 2:00 or 1:05:30. With + or - it counts from where the video is now: +30 is thirty seconds on, -10 is ten back" false, "speed" "number" "0.25 to 2, 1 is normal" false, "subtitles" "string" "on, off or a language, such as Hindi. Also when the page says they are unavailable: that is often wrong, and this looks in the player's menu" false]
     big "tabs" "The tabs of the user's browser, and of Explorer, Notepad and Terminal windows: list them, go to one, or close some. Always use this for tabs, not keys or clicks. It asks the user itself before it closes one." ["action" "string" "list, go or close" true, "which" "string" "For go and close: words of its name, its number in the list, or this" false, "all" "boolean" "For close: all that fit, when the user wants that" false]
     big "calendar_events" "Read the user's calendar: each event with its number, start, end, place, guests and meeting link, and what is still free each day. Look here before you say when the user has time." ["start" "string" "First day, YYYY-MM-DD; today if left out" false, "days" "integer" "Number of days, 1 to 31" false, "find" "string" "Only events with these words, such as a name" false]
     big "add_event" "Put an event on the user's calendar. Invites nobody. Tells you when something else is at that time already." ["title" "string" "Event name" true, "start" "string" "YYYY-MM-DD HH:MM, local time. Only the day for a whole day" true, "minutes" "integer" "Length in minutes. Leave out for one hour" false, "place" "string" "Where" false, "notes" "string" "What belongs to it, such as a link" false, "repeats" "string" "daily, weekly, monthly or yearly, when it comes back" false]
@@ -223,6 +226,8 @@ pub struct Hands {
     /// The brain at work.
     pub mind: Mind,
     pub next: Option<Next>,
+    /// The kind of job it turned out to be. None: a quick one.
+    pub job: Option<switch::Job>,
     /// The job was handed on once. It isn't handed on again.
     pub handed: bool,
     /// Overdrive is on. The settings can end it in the middle of a job.
@@ -254,7 +259,7 @@ pub struct Hands {
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
         let free = Arc::new(std::sync::atomic::AtomicBool::new(config.overdrive));
-        Hands { free, weighed: false, guest: None, apps: HashSet::new(), agents: vec![], stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, picked: false, stay: vec![], todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), android: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
+        Hands { free, weighed: false, guest: None, apps: HashSet::new(), agents: vec![], stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, job: None, picked: false, stay: vec![], todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), android: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// You want to be asked before every change.
     pub fn careful(&self) -> bool {
@@ -370,10 +375,10 @@ fn link(a: &Args) -> Result<Url, String> {
     Url::parse(&t).ok().filter(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| h.contains('.') || h == "localhost" || h.starts_with('['))).ok_or("That is no link to a web page.".into())
 }
 /// These read something of yours, or a stranger's words on your screen.
-const YOURS: &[&str] = &["agents", "code_task", "connections", "use_connection", "calendar_events", "change_event", "reminders", "find_contact", "tabs", "recent_work", "read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
-const WINDOWS: &[&str] = &["tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
+const YOURS: &[&str] = &["video_player", "terminal_command", "agents", "code_task", "connections", "use_connection", "calendar_events", "change_event", "reminders", "find_contact", "browser_page", "tabs", "recent_work", "read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
+const WINDOWS: &[&str] = &["video_player", "terminal_command", "browser_page", "tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 /// These need the mouse, the keyboard or the window in front, so only one job at a time does them.
-const HANDS: &[&str] = &["blender", "tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "quit_app", "arrange_window"];
+const HANDS: &[&str] = &["video_player", "terminal_command", "blender", "browser_page", "tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "quit_app", "arrange_window"];
 
 /// A Yes for a command that names this file was for what stood in it then.
 fn changed(h: &mut Hands, p: &std::path::Path) {
@@ -445,7 +450,7 @@ pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
         h.talk.saw_private = true;
         h.talk.saw_outside |= WINDOWS.contains(&name);
     }
-    if ["web_search", "read_page", "gather"].contains(&name) {
+    if ["web_search", "read_page", "browser_page", "gather"].contains(&name) {
         for l in web::found(&r) {
             h.know(&l);
         }
@@ -546,6 +551,9 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         "stronger_brain" => {
             const GO: &str = "You are the one for this job. Do it yourself, and go on now.";
             let job = switch::Job::of(&a.text("kind"));
+            if job != switch::Job::Stuck {
+                h.job = Some(job);
+            }
             let Some((mut to, sure)) = (!h.handed && !h.picked && !h.stay.contains(&job)).then(|| switch::stronger(&h.mind, &h.config, job)).flatten() else { return GO.into() };
             if !sure {
                 // Nobody is there to be asked.
@@ -555,7 +563,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
                 // On the same login only the model changes, so that is the name to say.
                 let same = |x: &Mind| x.name == h.mind.name;
                 let name = |x: &Mind| if same(x) { switch::model_name(&x.model) } else { x.name.clone() };
-                let (l, me) = (switch::above(&h.mind, &h.config), if same(&to) { switch::model_name(&h.mind.model) } else { h.mind.name.clone() });
+                let (l, me) = (switch::above(&h.mind, &h.config, job), if same(&to) { switch::model_name(&h.mind.model) } else { h.mind.name.clone() });
                 let mut from: Vec<(String, String)> = l.iter().enumerate().map(|(i, x)| (name(x), format!("{}{}", if same(x) { switch::title(x) } else { x.model.clone() }, if i == 0 { ", recommended" } else { "" }).trim_start_matches(", ").to_string())).collect();
                 from.push((format!("Stay with {me}"), String::new()));
                 let what = job.kind();
@@ -748,6 +756,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             front.step(&format!("Opening {}", short(&p)));
             done(shell.open_file(&p), format!("{} is open.", short(&p)))
         }
+        "terminal_command" => crate::terminal::act(h, a).unwrap_or_else(|e| e),
         "run_command" => {
             let c = a.body("command");
             let dir = home("folder");
@@ -788,6 +797,8 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         "save_report" => crate::research::save(h, a),
         "agents" | "code_task" => crate::t3::call(h, name, a),
         "recent_work" => crate::work::done(h, a),
+        "browser_page" => crate::tabs::page(h),
+        "video_player" => crate::player::act(h, a),
         "tabs" => crate::tabs::act(h, a),
         "connections" => crate::links::find(h, a),
         "use_connection" => crate::links::act(h, a),

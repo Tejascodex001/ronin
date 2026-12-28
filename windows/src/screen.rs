@@ -27,18 +27,18 @@ pub(crate) fn person(t: &str) -> bool {
     letters(t) < 300 && has(t, r"\bnot a robot\b|\b(verify|confirm|prove)( that)? you('re| are) (a )?human\b|\bi am (a )?human\b|\b(re|h)?captcha\b.*\bchallenge\b|\bchallenge\b.*\b(re|h)?captcha\b|\bsecurity challenge\b|\bverification challenge\b|\baudio challenge\b|\bselect all (images|squares)\b|\bpress (and|&) hold\b")
 }
 /// Programs that hold passwords.
-fn private(w: &Win) -> bool {
+pub(crate) fn private(w: &Win) -> bool {
     has(&format!("{} {}", w.exe, w.app), r"1password|bitwarden|dashlane|lastpass|keepass|enpass|nordpass|proton ?pass|\bcredentialuibroker")
 }
 /// Windows in which typing means running something, past the rules for commands.
 pub(crate) fn closed(w: &Win) -> Option<&'static str> {
     let e = w.exe.to_lowercase();
     let e = e.as_str();
+    if crate::terminal::is(w) {
+        return Some("That is a terminal. Nothing was typed. Run a command in it with terminal_command: it types it, checks that it arrived and presses Enter.");
+    }
     if crate::overdrive::on() {
         return ["consent.exe", "credentialuibroker.exe", "logonui.exe"].contains(&e).then_some("Windows lets only the user work in that window.");
-    }
-    if ["windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "openconsole.exe", "wt.exe", "wsl.exe", "mintty.exe", "bash.exe", "powershell_ise.exe", "putty.exe", "alacritty.exe", "wezterm-gui.exe", "hyper.exe"].contains(&e) {
-        return Some("I don't type into terminals. Use run_command.");
     }
     if private(w) {
         return Some("That one is off limits: it holds passwords or sign-ins. The user must do that part.");
@@ -47,6 +47,10 @@ pub(crate) fn closed(w: &Win) -> Option<&'static str> {
         return Some("That window belongs to the settings and the safety of Windows, so only the user works in it.");
     }
     (e == "explorer.exe" && has(&w.title, r"^(run|ausführen|exécuter|ejecutar|executar|esegui|uitvoeren)$")).then_some("I don't use the Run box. Use open_app or run_command.")
+}
+/// These have a terminal or can run scripts, so typing and running there always asks.
+fn coder(w: &Win) -> bool {
+    has(&w.exe, r"^(?:code|code - insiders|vscodium|cursor|windsurf|zed|kiro|antigravity|studio64|devenv|sublime_text|(?:idea|pycharm|webstorm|phpstorm|clion|goland|rider|rubymine|rustrover|datagrip|fleet)(?:64)?)\.exe$")
 }
 /// Programs for writing, in which Enter is only a new line.
 fn editor(w: &Win) -> bool {
@@ -110,6 +114,9 @@ impl Seen {
     }
     fn text(&self, room: usize) -> String {
         let mut out = self.head();
+        if crate::everyday::browser(&self.look.win.exe) {
+            out = format!("{}\n{}{out}", crate::tabs::HINT, if self.look.win.title.contains("YouTube") { format!("{}\n", crate::player::TUBE) } else { String::new() });
+        }
         if self.look.items.is_empty() {
             return out + "\nIt shows nothing that I can read. A picture of it may help.";
         }
@@ -169,6 +176,8 @@ pub struct Screen {
     yes: std::collections::HashSet<String>,
     /// Which way he scrolled last, and when: for "a bit more".
     pub rolled: Option<(Way, std::time::Instant)>,
+    /// He was told once that a page is read whole and not by scrolling.
+    turned: bool,
     /// The numbers on the screen.
     pub tags: crate::numbers::Tags,
 }
@@ -183,6 +192,7 @@ impl Screen {
     }
     pub fn fresh(&mut self) {
         self.yes.clear();
+        self.turned = false;
     }
     pub fn forget(&mut self) {
         *self = Screen::default();
@@ -537,10 +547,12 @@ fn click(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     if crate::overdrive::no_tap(&i.name, &w) && h.free() {
         return Err(crate::overdrive::NO_TAP.into());
     }
-    if h.guest.is_some() || how != Press::Right && risky(h, &w, &i) {
+    let code = coder(&w) && !h.free();
+    if h.guest.is_some() || how != Press::Right && (code || risky(h, &w, &i)) {
         let n = if i.name.is_empty() { "a button without a name".into() } else { format!("\"{}\"", first(&i.name, 80)) };
         let filled = filled(&h.screen.seen[&id]);
-        if !hold(h, &format!("Press {n} in {}?", w.app), &format!("{}{filled}", w.title), &format!("{} {}", w.exe, i.name)) {
+        let (title, detail) = (format!("Press {n} in {}?", w.app), format!("{}{filled}", w.title));
+        if !if code && serious(&i.name) { h.must(&title, &detail, true) } else { hold(h, &title, &detail, &format!("{} {}", w.exe, i.name)) } {
             return Err(NO.into());
         }
     }
@@ -566,6 +578,10 @@ pub(crate) fn command_like(w: &Win, t: &str) -> bool {
     let (there, p) = (has(t, r"^[/\\]{2}|^file:|^[a-z][a-z0-9.+-]+:"), std::path::Path::new(t));
     w.exe.eq_ignore_ascii_case("explorer.exe") && (there || !crate::paths::path(t).is_dir()) && (there || crate::guard::runs(p) || has(t, r"^\S*(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|msiexec|wsl|bash|wt|conhost)(\.exe)?\b|\.(exe|bat|cmd|ps1|vbs|js|msi|scr|com|hta|lnk)\b|^(?!(https?|file):)[\w.+-]{2,}:|\s[/-]\w"))
 }
+/// What has the cursor in this window.
+fn focused(h: &Hands, id: u64) -> Option<Item> {
+    h.screen.seen[&id].look.items.iter().find(|i| i.focused).cloned()
+}
 fn type_in(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     let (id, w) = window(h)?;
     let text = a.body("text").replace("\r\n", "\n");
@@ -581,6 +597,20 @@ fn type_in(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
         return Err(SECRET.into());
     }
     if h.guest.is_some() && !hold(h, &format!("Type this in {}?", w.app), &text, "") { return Err(NO.into()) }
+    // A program may have a terminal of its own inside, as T3 Code does.
+    if i.as_ref().or(focused(h, id).as_ref()).is_some_and(|i| crate::terminal::inside(&i.name)) && !coder(&w) {
+        return Err(format!("That box is a terminal inside {}. Nothing was typed. Use run_command for commands.", w.app));
+    }
+    if coder(&w) && h.guest.is_none() {
+        if h.free() {
+            if let crate::guard::Verdict::Block(why) = crate::guard::verdict(&text) {
+                return Err(format!("Not typed, because {why}. That stays shut, also in Overdrive."));
+            }
+        }
+        if !h.must(&format!("Type this in {}?", w.app), &first(&text, 1500), true) {
+            return Err(NO.into());
+        }
+    }
     let into = i.as_ref().map_or(String::new(), |i| if i.name.is_empty() { String::new() } else { format!(" in \"{}\"", first(&i.name, 50)) });
     h.front.step(&format!("Writing{into}"));
     let did = match &i {
@@ -622,6 +652,9 @@ fn keys(h: &mut Hands, k: &str, quiet: bool) -> Result<String, String> {
     }
     let s = &h.screen.seen[&id];
     let at = s.look.items.iter().find(|i| i.focused).cloned();
+    if at.as_ref().is_some_and(|i| crate::terminal::inside(&i.name)) && !coder(&w) {
+        return Err(format!("The cursor is in a terminal inside {}, so no key was pressed. Click its message box first.", w.app));
+    }
     let search = at.as_ref().is_some_and(|i| i.writes && has(&i.name, r"search|find|address|filter|url|go to|look up|query"));
     let sends = has(&k, r"(^|\+)enter$") && !editor(&w) && !search && match &at {
         Some(i) if i.writes => !i.value.trim().is_empty(),
@@ -630,9 +663,10 @@ fn keys(h: &mut Hands, k: &str, quiet: bool) -> Result<String, String> {
         None => true,
     };
     let loses = has(&k, r"(^|\+)(delete|del)$") && !at.as_ref().is_some_and(|i| i.writes) || k == "shift+delete" || (k == "backspace" || k == "ctrl+d") && !at.as_ref().is_some_and(|i| i.writes) && !editor(&w) || k == "space" && at.as_ref().is_some_and(|i| serious(&i.name));
-    if sends || loses || h.careful() {
+    let code = coder(&w) && h.guest.is_none();
+    if sends || loses || code || h.careful() {
         let detail = format!("{}{}", w.title, filled(s));
-        if !hold(h, &format!("Press {k} in {}?", w.app), &detail, &format!("{} {}", if sends { "send" } else { "delete" }, w.exe)) {
+        if !if code { h.must(&format!("Press {k} in {}?", w.app), &detail, true) } else { hold(h, &format!("Press {k} in {}?", w.app), &detail, &format!("{} {}", if sends { "send" } else { "delete" }, w.exe)) } {
             return Err(NO.into());
         }
     }
@@ -655,6 +689,10 @@ fn scroll(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     }
     if a.text("way").is_empty() {
         return Err("Say which way, or to which words.".into());
+    }
+    if !quiet && !h.screen.turned && h.screen.seen.get(&id).is_some_and(|s| crate::everyday::browser(&s.look.win.exe)) {
+        h.screen.turned = true;
+        return Ok(format!("Not scrolled yet. {} If you must scroll all the same, call scroll again.", crate::tabs::HINT));
     }
     let way = match a.text("way").to_lowercase().as_str() {
         "up" => Way::Up,

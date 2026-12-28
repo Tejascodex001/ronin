@@ -197,6 +197,9 @@ impl Desk for TestDesk {
     fn numbered(&mut self) -> bool {
         self.numbers
     }
+    fn page(&mut self, _: u64) -> Res<crate::desk::Page> {
+        Ok(crate::desk::Page { url: "https://mail.example/inbox".into(), title: "Inbox".into(), text: "Ann\u{fffc}\n\n\n\n Lunch on Friday?".into(), links: vec![("Ann: Lunch on Friday?".into(), "https://mail.example/1".into()), ("Next".into(), "https://mail.example/2".into())] })
+    }
     fn reveal(&mut self, _: u64, words: &str) -> Res<String> {
         if words.eq_ignore_ascii_case("prices") { Ok("Our prices".into()) } else { Err(format!("Nothing here says \"{words}\".")) }
     }

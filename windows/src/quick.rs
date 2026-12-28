@@ -219,6 +219,9 @@ pub fn act(h: &mut Hands, said: &str) -> Option<String> {
         if let Some(a) = files(h, &t) {
             return Some(a);
         }
+        if let Some(a) = crate::player::moment(&t).and_then(|to| crate::player::quick(h, &to)) {
+            return Some(a);
+        }
         let d = understand(h, &t, &mut None)?;
         return run(h, d).map(|r| r.unwrap_or_else(|e| e));
     }

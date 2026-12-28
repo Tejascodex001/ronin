@@ -297,6 +297,75 @@ impl Automation {
         }
         Err("Cannot read that window.".into())
     }
+    /// What a terminal says that it shows: the pane with the keyboard, or else the biggest one.
+    pub(super) fn console(&mut self, id: u64) -> Res<String> {
+        let (h, _) = checked_window(id)?;
+        responsive(h)?;
+        let ui = self.automation()?;
+        unsafe {
+            let top = ui.ElementFromHandle(h).map_err(err)?;
+            let texts = ui.CreatePropertyCondition(UIA_IsTextPatternAvailablePropertyId, &true.into()).map_err(err)?;
+            let l = top.FindAll(TreeScope_Subtree, &texts).map_err(err)?;
+            let best = (0..l.Length().unwrap_or(0).min(40)).filter_map(|i| l.GetElement(i).ok()).filter(|e| !e.CurrentIsOffscreen().is_ok_and(|o| o.as_bool()) && !e.CurrentIsPassword().map_or(true, |p| p.as_bool())).max_by_key(|e| {
+                let r = e.CurrentBoundingRectangle().unwrap_or_default();
+                (e.CurrentHasKeyboardFocus().is_ok_and(|f| f.as_bool()), (r.right - r.left) as i64 * (r.bottom - r.top) as i64)
+            });
+            let Some(e) = best else { return Ok(String::new()) };
+            let t = e.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).and_then(|p| p.DocumentRange()?.GetText(-1)).map_err(err)?;
+            // Lines are filled up with blanks to the edge of the window.
+            Ok(String::from_utf16_lossy(&t).trim_end().split('\n').map(str::trim_end).collect::<Vec<_>>().join("\n"))
+        }
+    }
+    /// The page in a browser's window, with all its words and links, also those far out of sight.
+    pub(super) fn page(&mut self, id: u64) -> Res<Page> {
+        let (h, _) = checked_window(id)?;
+        responsive(h)?;
+        let ui = self.automation()?;
+        let start = Instant::now();
+        unsafe {
+            let c = ui.CreateCacheRequest().map_err(err)?;
+            for p in [UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_IsOffscreenPropertyId, UIA_BoundingRectanglePropertyId, UIA_ValueValuePropertyId] {
+                c.AddProperty(p).map_err(err)?;
+            }
+            let any = ui.ControlViewCondition().map_err(err)?;
+            let link = ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &50005i32.into()).map_err(err)?;
+            let said = |e: &IUIAutomationElement| e.GetCachedPropertyValueEx(UIA_ValueValuePropertyId, true).ok().and_then(|v| BSTR::try_from(&v).ok()).map_or(String::new(), |b| String::from_utf16_lossy(&b));
+            // A browser names what is in its pages only once somebody asks, so the first look can come too early.
+            while start.elapsed() < Duration::from_millis(4000) {
+                let (mut best, mut left): (Option<(i64, IUIAutomationElement)>, _) = (None, 800);
+                let mut next = std::collections::VecDeque::from([ui.ElementFromHandleBuildCache(h, &c).map_err(err)?]);
+                while let Some(e) = next.pop_front() {
+                    left -= 1;
+                    if left == 0 {
+                        break;
+                    }
+                    if e.CachedControlType().map_or(0, |t| t.0) == 50030 {
+                        // The page itself is the biggest one, not a panel at its side.
+                        let r = e.CachedBoundingRectangle().unwrap_or_default();
+                        let size = (r.right - r.left) as i64 * (r.bottom - r.top) as i64;
+                        if !e.CachedIsOffscreen().is_ok_and(|o| o.as_bool()) && best.as_ref().is_none_or(|b| b.0 < size) {
+                            best = Some((size, e))
+                        }
+                        continue;
+                    }
+                    if let Ok(l) = e.FindAllBuildCache(TreeScope_Children, &any, &c) {
+                        next.extend((0..l.Length().unwrap_or(0)).filter_map(|i| l.GetElement(i).ok()));
+                    }
+                }
+                let text = best.as_ref().and_then(|(_, e)| e.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).ok()?.DocumentRange().ok()?.GetText(20_000).ok()).map_or(String::new(), |t| String::from_utf16_lossy(&t));
+                let Some((_, e)) = best.filter(|_| text.trim().chars().count() > 0) else {
+                    wait(250);
+                    continue;
+                };
+                let mut p = Page { url: said(&e), title: String::from_utf16_lossy(&e.CachedName().unwrap_or_default()), text, links: vec![] };
+                if let Ok(l) = e.FindAllBuildCache(TreeScope_Subtree, &link, &c) {
+                    p.links = (0..l.Length().unwrap_or(0)).filter_map(|i| l.GetElement(i).ok()).map(|e| (String::from_utf16_lossy(&e.CachedName().unwrap_or_default()), said(&e))).filter(|l| l.1.starts_with("http")).take(400).collect();
+                }
+                return Ok(p);
+            }
+        }
+        Err("This browser doesn't show its page.".into())
+    }
     /// The tabs of the window itself. A page may have some of its own; those are not looked at.
     pub(super) fn tabs(&mut self, id: u64) -> Res<Vec<(Tab, IUIAutomationElement)>> {
         let (h, _) = checked_window(id)?;

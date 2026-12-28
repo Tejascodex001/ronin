@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Never the real address: the port and the key are new with every start.
-const URL: &str = "http://127.0.0.1/ronin";
+pub const URL: &str = "http://127.0.0.1/ronin";
 /// Quiet for so long, and its memory goes back to the rest of the computer.
 const QUIET: u64 = 600;
 const BUILD: &str = "b13747";

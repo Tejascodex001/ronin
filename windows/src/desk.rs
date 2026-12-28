@@ -114,6 +114,15 @@ pub enum Spot {
     Other,
 }
 
+/// A page as the browser shows it, with its longer links.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Page {
+    pub url: String,
+    pub title: String,
+    pub text: String,
+    pub links: Vec<(String, String)>,
+}
+
 /// Why something didn't work, in words the brain can use, such as "That control is gone. Look again."
 pub type Res<T> = Result<T, String>;
 
@@ -183,6 +192,14 @@ pub trait Desk {
     /// Its tabs from left to right, none when it has none.
     fn tabs(&mut self, _win: u64) -> Res<Vec<Tab>> {
         Ok(vec![])
+    }
+    /// The text a terminal shows, the newest at the end. Empty when it says nothing about itself.
+    fn console(&mut self, _win: u64) -> Res<String> {
+        Ok(String::new())
+    }
+    /// The web page in this browser window, all of it, also what is scrolled out of sight.
+    fn page(&mut self, _win: u64) -> Res<Page> {
+        Err("There is no page here.".into())
     }
     /// Goes to the tab in this place, or closes it, without bringing the window forward. Only when it still has this name.
     fn tab(&mut self, _win: u64, _n: usize, _name: &str, _close: bool) -> Res<()> {

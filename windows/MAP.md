@@ -2,7 +2,7 @@
 
 Read from the code of both apps on 28 December 2026.
 **Has**: works on Windows too. **Partly**: something of it is there. **Missing**: not built yet.
-**Other way**: Windows has no such thing, so it needs another road.
+**Other way**: Windows has no such thing, so it needs another road. **Left out**: not wanted any more.
 
 ## Talking to him
 
@@ -17,7 +17,7 @@ Read from the code of both apps on 28 December 2026.
 | Only my voice | Missing | Needs the hearing first and a small voice model |
 | Speaks his answers | Partly | The voice of Windows only |
 | His own voice, metallic edge, a voice server | Missing | The voice model can run on Windows too |
-| Live talk with Gemini, which sees the screen | Missing | Large |
+| Live talk with Gemini, which sees the screen | Left out | Dropped on 27 December 2026: its use runs out after about an hour. On the Mac it is still there, switched off |
 | Correct him while he works | Has | |
 | Side jobs that run beside the main one | Has | Each with its own stop; up to two at once, one with a server of your own; none with the brain on this PC, which does one thing at a time |
 | Stop, and Esc twice | Has | |
@@ -37,7 +37,7 @@ Read from the code of both apps on 28 December 2026.
 | New tab, previous tab, go back | Has | |
 | Show numbers, then say or type one | Has | |
 | Open a page of the system settings by name | Has | |
-| Skip to a time in a video | Missing | Needs the browser link, see below |
+| Skip to a time in a video | Has | YouTube, as on the Mac |
 | Everyday words through the small Ronin Quick model | Has | Ours, a file or a server of yours, or none. The second model, which clicks by itself, is not in the Mac's download either |
 
 ## Using apps
@@ -66,9 +66,9 @@ Read from the code of both apps on 28 December 2026.
 | Read a PDF from the web | Has | Word, Excel and PowerPoint files too |
 | Open a page or a search for you | Has | |
 | Open it in a browser you name, or behind your window | Has | In a browser your tab stays in front too |
-| Read the whole page in your browser, signed in | Partly | Through the window, not the page itself |
+| Read the whole page in your browser, signed in | Has | With its links, also what is scrolled out of sight. Other way: the browser gives it to Windows, so no script and no permission is needed |
 | List tabs, go to one, close one | Has | Also those of Explorer, Notepad and the Terminal. "Go to the Gmail tab" needs no brain |
-| YouTube: go to a time, speed, subtitles | Missing | Other way: Windows browsers can't be asked by script, so by keys or an add-on |
+| YouTube: go to a time, speed, subtitles | Has | By the player's own buttons. A time goes in through the address at the top, so the browser comes forward for a moment. Not tried yet on a real YouTube on Windows |
 | Deep research, several searches at once, a report with links | Has | Up to twelve pages read side by side; links only to pages he really read |
 
 ## Files and documents
@@ -104,7 +104,7 @@ Read from the code of both apps on 28 December 2026.
 | --- | --- | --- |
 | Run commands, and ask before risky ones | Has | |
 | Commands locked in a sandbox, with a gate to the internet | Other way | Windows has nothing as simple. He asks more often instead |
-| Type a command into a terminal you have open | Partly | By typing into the window; none of the Mac's extra checks |
+| Type a command into a terminal you have open | Has | Windows Terminal, PowerShell, WSL and others: he types it, sees that it stands there, and only then presses Enter |
 | Keep a local server running to try something | Has | One that lets other devices in is ended, unless you said it may |
 | Try out a web page, or test a whole site, in a hidden browser | Has | Edge, or Chrome. With real clicks and keys |
 | Try out a phone app | Has | Android only: iPhone simulators need a Mac. Not yet run on a real Windows with the Android tools. Finding out why an app crashed is less complete than on the Mac |
@@ -125,7 +125,7 @@ Read from the code of both apps on 28 December 2026.
 | Look for models near me, also over Tailscale | Has | |
 | Try a brain before using it | Has | |
 | Switch brains by saying so, or for one job only | Has | "Switch to Claude 2", "use DeepSeek for this", "switch back" |
-| Hand hard jobs to a stronger brain | Has | Asks once for programming and once for long jobs, as on the Mac. How well each brain did is not counted |
+| Hand hard jobs to a stronger brain | Has | Asks once for programming and once for long jobs, as on the Mac. One that often fails here at a kind of job counts as weaker for it |
 | A private brain on this device only | Has | A different, small text model that uses his tools |
 | Asking first, set for each brain | Has | In Settings, Safety |
 

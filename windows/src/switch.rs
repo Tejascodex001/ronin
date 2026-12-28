@@ -33,6 +33,13 @@ impl Job {
             _ => Job::Long,
         }
     }
+    pub fn key(self) -> &'static str {
+        match self {
+            Job::Code => "code",
+            Job::Long => "long",
+            Job::Stuck => "stuck",
+        }
+    }
     pub fn says(self) -> &'static str {
         match self {
             Job::Code => "This is a programming job.",
@@ -174,30 +181,88 @@ const LEVELS: [(u8, &str); 5] = [
     (5, r"\b(?:opus|fable)\b|gpt-?5|\bpro\b"),
     (4, r"\b(?:sonnet|codex|chatgpt|deepseek|kimi|glm|coder|large|max|plus)\b"),
 ];
-pub fn level(m: &Mind) -> u8 {
+pub fn level(m: &Mind, job: Job) -> u8 {
     let n = if m.model.is_empty() { &m.kind } else { &m.model };
-    LEVELS.iter().find(|l| has(n, l.1)).map_or(3, |l| l.0)
+    let l = LEVELS.iter().find(|l| has(n, l.1)).map_or(if crate::local::ours(m) { 1 } else { 3 }, |l| l.0);
+    // What happened here says more than a name: often wrong at this kind of job makes it a weaker one for it.
+    if score::weak(m, job) { l - 1 } else { l }
+}
+/// How each one did on this PC. Only counts, nothing of what was said.
+pub mod score {
+    use super::Job;
+    use crate::config::Mind;
+    use serde_json::{json, Value};
+    use std::{path::PathBuf, sync::Mutex, time::Instant};
+    static LAST: Mutex<Option<(String, &'static str, Instant)>> = Mutex::new(None);
+    #[cfg(test)]
+    thread_local! { pub static FILE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) }; }
+    fn file() -> Option<PathBuf> {
+        #[cfg(test)]
+        return FILE.with_borrow(|f| f.clone());
+        #[cfg(not(test))]
+        Some(crate::learn::folder().join("brains.json"))
+    }
+    fn all() -> Value {
+        file().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(|v| v.is_object()).unwrap_or(json!({}))
+    }
+    fn key(m: &Mind) -> &str {
+        if m.model.is_empty() { &m.kind } else { &m.model }
+    }
+    pub(super) fn weak(m: &Mind, job: Job) -> bool {
+        let s = &all()[key(m)][job.key()];
+        let (good, bad) = (s["good"].as_u64().unwrap_or(0), s["bad"].as_u64().unwrap_or(0));
+        good + bad >= 5 && bad * 10 >= (good + bad) * 4
+    }
+    fn put(k: &str, j: &str, f: impl FnOnce(u64, u64, u64) -> (u64, u64, u64)) {
+        let Some(file) = file() else { return };
+        let mut v = all();
+        let s = &v[k][j];
+        let n = |x: &str| s[x].as_u64().unwrap_or(0);
+        let (good, bad, secs) = f(n("good"), n("bad"), n("secs"));
+        v[k][j] = json!({"good": good, "bad": bad, "secs": secs});
+        let _ = file.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(&file, v.to_string());
+    }
+    /// After an answer: whether it ended well, and how long it took. `job` is None for a quick one.
+    pub fn did(m: &Mind, job: Option<Job>, good: bool, secs: u64) {
+        let j = job.map_or("quick", Job::key);
+        *LAST.lock().unwrap() = Some((key(m).into(), j, Instant::now()));
+        put(key(m), j, |g, b, s| if good { (g + 1, b, s + secs) } else { (g, b + 1, s + secs) })
+    }
+    /// "No, that's wrong": the answer before this one was no good after all.
+    pub fn wrong() {
+        let Some((k, j, _)) = LAST.lock().unwrap().take().filter(|l| l.2.elapsed().as_secs() < 120) else { return };
+        put(&k, j, |g, b, s| if g > 0 { (g - 1, b + 1, s) } else { (g, b, s) })
+    }
 }
 /// The one a hard job can go to, and whether you have settled that already. None: this one does it all.
 pub fn stronger(m: &Mind, c: &Config, job: Job) -> Option<(Mind, bool)> {
     let other = |x: &Mind| x.name != m.name || x.model != m.model;
+    if crate::local::ours(m) {
+        return None;
+    }
     match job.who(c) {
         Strong::Never => None,
         Strong::One { name, model } => c.minds.iter().find(|x| x.name == *name).map(|x| Mind { model: model.clone(), ..x.clone() }).filter(other).map(|x| (x, true)),
-        Strong::Ask => above(m, c).into_iter().next().map(|x| (x, false)),
+        Strong::Ask => above(m, c, job).into_iter().next().map(|x| (x, false)),
     }
 }
 /// The stronger ones that could take a job over, the best first. The login that answers now stays, so nobody is asked which one.
-pub fn above(m: &Mind, c: &Config) -> Vec<Mind> {
-    // What stays in your own house is not sent to a company on a guess.
-    if crate::quirks::mine(m) || level(m) >= 4 {
+pub fn above(m: &Mind, c: &Config, job: Job) -> Vec<Mind> {
+    let now = level(m, job);
+    // The brain on this PC is there so that nothing leaves it.
+    if crate::local::ours(m) || now >= 4 {
         return vec![];
     }
     if anthropic(m) {
         return find(&format!("opus on {}", m.name), std::slice::from_ref(m));
     }
-    let mut l: Vec<Mind> = c.minds.iter().filter(|x| !x.off && (x.name != m.name || x.model != m.model) && level(x) >= 4).cloned().collect();
-    l.sort_by_key(|x| std::cmp::Reverse(level(x)));
+    // Each Claude login takes part with the model for coding, and the first of them goes before others that are as good.
+    let coder = if c.coder_model.starts_with("claude") { c.coder_model.clone() } else { Config::default().coder_model };
+    let (claude, rest): (Vec<Mind>, Vec<Mind>) = c.minds.iter().filter(|x| !x.off && !crate::local::ours(x)).cloned().partition(|x| x.kind == "claude");
+    let first = claude.first().map(|x| x.name.clone());
+    let mut l: Vec<Mind> = rest.into_iter().chain(claude.into_iter().map(|x| Mind { model: coder.clone(), ..x })).filter(|x| (x.name != m.name || x.model != m.model) && level(x, job) >= 4).collect();
+    l.sort_by_key(|x| std::cmp::Reverse((level(x, job), first.as_ref() == Some(&x.name))));
     l
 }
 /// "Opus 5.6"
@@ -279,20 +344,42 @@ mod tests {
         assert!(names("I'd like deep seek to answer me", "DeepSeek") && !names("read this page", "DeepSeek") && !names("anything", ""));
     }
     #[test]
+    fn how_they_did_counts() {
+        let dir = std::env::temp_dir().join(format!("ronin-score-{}", std::process::id()));
+        score::FILE.set(Some(dir.join("brains.json")));
+        let l = minds();
+        let m = &l[3];
+        for good in [true, true, true, false, true] {
+            score::did(m, Some(Job::Code), good, 3);
+        }
+        assert_eq!((level(m, Job::Code), level(m, Job::Long)), (4, 4));
+        // The last one was wrong after all: two of five.
+        score::wrong();
+        score::wrong();
+        assert_eq!((level(m, Job::Code), level(m, Job::Long)), (3, 4));
+        score::did(m, None, true, 1);
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("brains.json")).unwrap()).unwrap();
+        assert_eq!(v, serde_json::json!({"chatgpt": {"code": {"good": 3, "bad": 2, "secs": 15}, "quick": {"good": 1, "bad": 0, "secs": 1}}}));
+        score::FILE.set(None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
     fn hard_jobs_go_up_only() {
         let mut c = Config { minds: minds(), ..Default::default() };
         let who = |m: &Mind, c: &Config| stronger(m, c, Job::Long).map(|(x, sure)| (title(&x), sure));
         assert_eq!(who(&c.minds[0], &c), Some(("Claude with Opus".into(), false)));
-        // DeepSeek Flash is a small one, and ChatGPT is the first that can take more.
-        assert_eq!(who(&c.minds[2], &c), Some(("ChatGPT".into(), false)));
+        // DeepSeek Flash is a small one, and Claude with its model for coding is the best there is.
+        assert_eq!(who(&c.minds[2], &c), Some(("Claude with Opus".into(), false)));
         assert_eq!(who(&c.minds[3], &c), None);
-        // Nothing leaves your own computer because of a guess.
-        assert_eq!(who(&c.minds[4], &c), None);
+        // One on a server of yours can be helped too, after you were asked. The one on this PC never sends anything on.
+        assert_eq!(who(&c.minds[4], &c), Some(("Claude with Opus".into(), false)));
+        let own = Mind { url: crate::local::URL.into(), ..c.minds[4].clone() };
+        assert_eq!(who(&own, &c), None);
         c.long = Strong::One { name: "Claude 2".into(), model: "claude-opus-5-6".into() };
         assert_eq!(who(&c.minds[4], &c), Some(("Claude 2 with Opus".into(), true)));
         assert_eq!(Config::from(&c.json()), c);
         // Coding is a choice of its own.
-        assert_eq!(stronger(&c.minds[4], &c, Job::Code), None);
+        assert_eq!(stronger(&c.minds[4], &c, Job::Code).map(|x| x.1), Some(false));
         c.long = Strong::Never;
         assert_eq!(who(&c.minds[0], &c), None);
         assert!(stronger(&c.minds[0], &c, Job::Code).is_some());

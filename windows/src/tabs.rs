@@ -23,7 +23,7 @@ fn name(s: &str) -> String {
 /// All of them, the window in front first.
 fn all(h: &mut Hands) -> Result<Vec<Shown>, String> {
     let mut l = screen::windows(h)?;
-    l.retain(|w| !w.locked && screen::closed(w).is_none() && (browser(&w.exe) || ["explorer.exe", "notepad.exe", "windowsterminal.exe"].contains(&&w.exe[..])));
+    l.retain(|w| !w.locked && (screen::closed(w).is_none() || crate::terminal::is(w)) && (browser(&w.exe) || ["explorer.exe", "notepad.exe", "windowsterminal.exe"].contains(&&w.exe[..])));
     l.sort_by_key(|w| !w.front);
     let mut out = vec![];
     for w in l {
@@ -149,6 +149,33 @@ pub fn act(h: &mut Hands, a: &Args) -> String {
     h.tabs = left;
     r
 }
+pub const HINT: &str = "(This is the user's browser. To know what the page says, call browser_page: it gives all of it with its links at once, also what is out of sight. Use this list only to click and type.)";
+/// The page in front in your browser as you see it, signed in, also what is scrolled out of sight.
+pub fn page(h: &mut Hands) -> String {
+    const CANNOT: &str = "Could not read the browser. No browser is open, or this one can't be asked. Use look_at_screen with the browser's name instead: that works with every browser.";
+    h.front.step("Looking at your browser");
+    let l = match screen::windows(h) {
+        Ok(l) => l,
+        Err(e) => return e,
+    };
+    let Some(w) = l.iter().find(|w| browser(&w.exe) && !w.locked && !w.minimised).or(l.iter().find(|w| browser(&w.exe) && !w.locked)).cloned() else { return CANNOT.into() };
+    if screen::private(&w) && !h.free() {
+        return format!("{} is off limits: it holds passwords or sign-ins. The user must do that part.", w.app);
+    }
+    let Ok(p) = h.desk().and_then(|d| d.page(w.id)) else { return CANNOT.into() };
+    if !p.url.starts_with("http") {
+        return CANNOT.into();
+    }
+    h.know(&p.url);
+    show(&p, has(&h.talk.asked, r"\b(?:show me|scroll|take me|bring me|go to|jump to|where)\b"))
+}
+fn show(p: &crate::desk::Page, sees: bool) -> String {
+    let t = swap(&swap(&p.text.replace(['\u{fffc}', '\r'], "\n"), r"[ \t\u{a0}]*\n[ \t\u{a0}]*", "\n"), r"\n{3,}", "\n\n");
+    let links: Vec<_> = p.links.iter().map(|l| (l.0.trim(), &l.1)).filter(|l| l.0.chars().count() > 14 && l.1.len() < 300).take(30).map(|l| format!("{} -> {}", first(l.0, 110), l.1)).collect();
+    // Read out is not shown.
+    let show = if sees { "\n\n(The user wants to SEE it, so telling is not enough: when it is a part of this page, bring it into view with scroll {\"to\":\"words of its heading\"}.)" } else { "" };
+    format!("{}\n{}\n\n{}\n\nLinks on this page:\n{}{show}", p.url, p.title, first(t.trim(), 7000), links.join("\n"))
+}
 /// Opens a page, and leaves in front what is in front: the window, and in a browser the tab too.
 pub fn behind(h: &mut Hands, open: &dyn Fn() -> Result<(), String>) -> Result<&'static str, String> {
     // You may have asked in Ronin's own window. Then it stays in front, and behind it what you saw there.
@@ -190,6 +217,12 @@ mod tests {
     use super::*;
     fn shown(id: u64, n: usize, name: &str, front: bool) -> Shown {
         Shown { win: Win { id, app: if id == 1 { "Microsoft Edge" } else { "Google Chrome" }.into(), front: id == 1, ..Default::default() }, n, tab: Tab { name: name.into(), front } }
+    }
+    #[test]
+    fn the_page_in_front() {
+        let p = crate::desk::Desk::page(&mut crate::fake::TestDesk::default(), 1).unwrap();
+        assert_eq!(show(&p, false), "https://mail.example/inbox\nInbox\n\nAnn\n\nLunch on Friday?\n\nLinks on this page:\nAnn: Lunch on Friday? -> https://mail.example/1");
+        assert!(show(&p, true).contains("wants to SEE it"));
     }
     #[test]
     fn which_tab_is_meant() {

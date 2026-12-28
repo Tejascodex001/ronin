@@ -478,6 +478,12 @@ impl Desk for WinDesk {
     fn tabs(&mut self, id: u64) -> Res<Vec<Tab>> {
         self.call(Duration::from_millis(2500), move |a| Ok(a.tabs(id)?.into_iter().map(|t| t.0).collect()))
     }
+    fn console(&mut self, id: u64) -> Res<String> {
+        self.call(Duration::from_secs(5), move |a| a.console(id))
+    }
+    fn page(&mut self, id: u64) -> Res<crate::desk::Page> {
+        self.call(Duration::from_secs(9), move |a| a.page(id))
+    }
     fn tab(&mut self, id: u64, n: usize, name: &str, close: bool) -> Res<()> {
         let name = name.to_string();
         self.call(ACT, move |a| a.tab(id, n, &name, close))

@@ -371,12 +371,14 @@ impl Brain {
         }
         let known = self.hands.way.begin(&own(said));
         self.hands.research.begin();
+        let began = Instant::now();
         let a = self.job(said, yours, &(more.to_string() + &known));
         if self.acted {
             self.work = Some((first(said, 300).into(), Instant::now()));
         }
         if a.ok && !self.halted() {
             self.hands.way.end(&a.text);
+            switch::score::did(&self.hands.mind, self.hands.job, !crate::learn::failed(&a.text), began.elapsed().as_secs());
         }
         self.hands.way.rest();
         a
@@ -405,7 +407,7 @@ impl Brain {
             minds.retain(|m| m.name != p.name);
             minds.insert(0, p.clone());
         }
-        (self.hands.next, self.hands.handed) = (None, false);
+        (self.hands.next, self.hands.handed, self.hands.job) = (None, false, None);
         let mut said = said.to_string();
         // Something was done before the job was handed on.
         let mut acted = false;
@@ -836,7 +838,7 @@ impl Brain {
                     self.calm = 0;
                     r += &format!("\n(The app: you have now done exactly this {n} times with the same result. Do something different.)");
                 }
-                if self.did.len() == 8 && !self.hands.handed && !self.hands.picked && self.hands.stay.is_empty() && self.now.iter().all(|m| !text(m).contains("call stronger_brain now")) && kit.iter().any(|t| t.name == "stronger_brain") {
+                if self.did.len() == 8 && !self.hands.handed && !self.hands.picked && self.hands.job.is_none() && c.name != "stronger_brain" && self.now.iter().all(|m| !text(m).contains("call stronger_brain now")) && kit.iter().any(|t| t.name == "stronger_brain") {
                     r += "\n(The app: 8 steps so far. If you are nearly done, go on. If dozens more are to come, or your ways keep failing, call stronger_brain now and say in found what you know.)";
                     self.log("  reminded of the stronger brain");
                 }

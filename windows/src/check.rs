@@ -24,9 +24,9 @@ impl Did {
     }
 }
 /// Tools that change something, or work something out.
-const ACTS: [&str; 26] = ["blender", "test_app", "add_event", "change_event", "add_reminder", "local_server", "test_page", "test_site", "write_sheet", "write_document", "write_slides", "notes_done", "run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
+const ACTS: [&str; 27] = ["terminal_command", "blender", "test_app", "add_event", "change_event", "add_reminder", "local_server", "test_page", "test_site", "write_sheet", "write_document", "write_slides", "notes_done", "run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
 /// Tools that only look. Anything else may have made the change he speaks of.
-const LOOKS: [&str; 24] = ["test_app", "connections", "calendar_events", "find_contact", "recent_work", "gather", "start_research", "point_out", "test_page", "test_site", "read_document", "find_duplicates", "notes_todo", "read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
+const LOOKS: [&str; 25] = ["test_app", "connections", "calendar_events", "find_contact", "recent_work", "gather", "start_research", "point_out", "test_page", "test_site", "read_document", "find_duplicates", "notes_todo", "read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "browser_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
 
 pub fn acted(d: &Did) -> bool {
     d.is(&ACTS) || d.name == "use_connection" && crate::links::acts(d.args["tool"].as_str().unwrap_or(""))
@@ -173,9 +173,9 @@ fn shown(d: &Did) -> bool {
 }
 /// He looked at the window or page, and only told what is there.
 pub fn only(did: &[Did], asked: &str) -> bool {
-    did.iter().any(|d| d.name == "look_at_screen" || d.name == "read_page" && opens(asked)) && !did.iter().any(shown)
+    did.iter().any(|d| ["browser_page", "look_at_screen"].contains(&&d.name[..]) || d.name == "read_page" && opens(asked)) && !did.iter().any(shown)
 }
-pub const UNSEEN: &str = "(The app: the user has not seen that answer yet. They want to SEE it, and you only read it. If it is in this window, bring it into view now with scroll {\"to\":\"words of its heading\"}, and say what is in view. If they asked you to open something and you only read it, open it for them now, a page with open_url. If it was a question for you to answer in words, give the answer again.)";
+pub const UNSEEN: &str = "(The app: the user has not seen that answer yet. They want to SEE it, and you only read the page: browser_page also gives what is far below, out of sight, so \"it is there already\" is no proof. If it is on this page or in this window, bring it into view now, with scroll {\"to\":\"words of its heading\"}, and say what is in view. If they asked you to open something and you only read it, open it for them now, a page with open_url. If it was a question for you to answer in words, give the answer again.)";
 pub const UNPROVEN: &str = "(The app: the user has not seen that answer yet. It says something was changed, but nothing has been changed since they asked: no file, no window, no setting. If they want a change, make it now with the tools and look at the result. If it isn't needed or can't be done, say that plainly.)";
 pub fn fine(s: &str) -> bool {
     has(s.trim(), r#"^["'*(]*ok(?:ay)?["'*).!]*$"#)

@@ -71,6 +71,7 @@ impl Job {
         *self = Job { asked: asked.trim().into(), said: asked.trim().into(), began: Some(Instant::now()), last: self.last.take(), #[cfg(test)] folder: self.folder.take(), ..Default::default() };
         if has(asked, r"^\W*(?:no|wrong|undo|not that|that.?s (?:not|wrong)|that is (?:not|wrong))\b") {
             self.wrong();
+            crate::switch::score::wrong();
         }
         let l: Vec<Way> = fits(asked, &all(&home), &near).into_iter().take(2).collect();
         [taught(&home, asked), self.offer(l)].into_iter().flatten().map(|s| format!("\n{s}")).collect()
@@ -137,7 +138,7 @@ impl Job {
             "side_job" | "stronger_brain" | "wait_for_user" | "ask_user" | "switch_brain" | "remember" | "teach_word" => None,
             _ => {
                 let d = Did { name: name.into(), args: a.0.clone(), result: r.into() };
-                if crate::check::acted(&d) || name == "programs" {
+                if crate::check::acted(&d) || ["programs", "video_player"].contains(&name) {
                     let mut l: Vec<&str> = a.0.as_object().into_iter().flatten().map(|x| &x.0[..]).collect();
                     l.sort();
                     let w = format!("use {name}{}{}", if l.is_empty() { "" } else { " with " }, l.join(", "));

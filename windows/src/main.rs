@@ -44,6 +44,7 @@ mod pc;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod phone;
 mod plan;
+mod player;
 #[cfg(windows)]
 mod probe;
 mod programs;
@@ -62,6 +63,7 @@ mod switch;
 mod tabs;
 mod t3;
 mod talk;
+mod terminal;
 mod terms;
 mod text;
 mod tools;
