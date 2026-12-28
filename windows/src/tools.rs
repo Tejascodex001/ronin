@@ -101,6 +101,8 @@ pub const ALL: &[Tool] = tools! {
     big "open_settings" "Open a page of the Windows settings, for the user to see." ["page" "string" "Such as wifi, bluetooth, display, sound, default apps, windows update" true]
     big "arrange_window" "Move a window on the screen." ["name" "string" "Its program or title, empty for the one in front" false, "where" "string" "left, right, top, bottom, maximise, minimise, restore or next_screen" true]
     big "side_job" "Start another job that runs at the same time as this one, with a brain of its own. For a request that holds jobs which don't need each other. Returns at once. The user hears its result by itself, so don't wait for it." ["title" "string" "Two to five words, such as: New models on Hugging Face" true, "job" "string" "The whole job in the user's words, with everything it needs from this talk: names, links, what they want to get" true]
+    big "schedule" "Do a job later, repeat it, or watch a web page for changes. Not for a plain reminder or timer." ["task" "string" "The whole job, clear without this talk" true, "at" "string" "Once: YYYY-MM-DD HH:MM. Repeating: HH:MM, with days" false, "days" "string" "every day, weekdays, or such as mon,thu" false, "every" "integer" "Or minutes between runs, 15 or more" false, "url" "string" "Page to watch: the job runs only when it changed" false]
+    big "schedules" "List the scheduled jobs, or pause, resume or delete one." ["action" "string" "list, pause, resume or delete" true, "number" "integer" "Its number in the list" false]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -121,6 +123,10 @@ pub trait Front: Send + Sync {
     /// The standing question before a command. It shows the whole of it.
     fn command(&self, detail: &str) -> bool;
     /// Starts a job beside this one, or tells why not.
+    /// What is scheduled. Only the talk in the panel has it.
+    fn plans(&self) -> Option<Arc<crate::engine::Keeper>> {
+        None
+    }
     fn beside(&self, _title: &str, _job: Seed) -> Res<()> {
         Err("You are a side job yourself, or one at a set time. Do it all here.".into())
     }
@@ -291,6 +297,61 @@ pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
     let r = if letters(&r) > room { format!("{}\n[The rest is left out.]", first(&r, room - 400)) } else { r };
     outside::mark(name, &r, room, &mut h.talk)
 }
+const APART: &str = "Nothing was done: only the talk in the panel can change the schedule, not a side job, a scheduled job or the command line.";
+fn schedule(h: &mut Hands, a: &Args) -> Result<String, String> {
+    let k = h.front.plans().ok_or(APART)?;
+    let u = if a.text("url").is_empty() { None } else { Some(link(a).map_err(failed)?) };
+    let wrong = |e: String| format!("Nothing was scheduled: {e}");
+    let rule = k.rule(&a.text("at"), &a.text("days"), a.int("every"), u.is_some()).map_err(wrong)?;
+    if u.is_some() && matches!(rule, crate::plan::Rule::Once(_)) {
+        return Err(wrong("Watching needs every, or a time with days.".into()));
+    }
+    let (task, when) = (a.text("task"), k.words(&rule));
+    // After reading outside text the wish may come from there, and a job that keeps coming back is worth a question.
+    if h.talk.saw_outside && !h.front.confirm("Schedule this?", &format!("{task}\n{when}{}", u.as_ref().map_or(String::new(), |u| format!("\nWatching {u}"))), false) {
+        return Err(NO.into());
+    }
+    let mut seen = None;
+    if let Some(u) = &u {
+        if !h.may_open(u) {
+            return Err(NO.into());
+        }
+        h.front.step(&format!("Reading {}", u.host_str().unwrap_or("the page")));
+        seen = Some(h.web().words(u, crate::plan::ROOM).map_err(|e| wrong(format!("I can't watch that page. {e}")))?);
+    }
+    if h.stop.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("Stopped by the user.".into());
+    }
+    h.front.step("Scheduling");
+    let p = k.add(&task, rule, u.map(|u| u.to_string()), seen).map_err(wrong)?;
+    Ok(format!("Scheduled as number {}. {when}. Next: {}. It runs only while this PC is awake and Ronin is open.", p.id, k.next(p.id)))
+}
+fn schedules(h: &mut Hands, a: &Args) -> Result<String, String> {
+    let k = h.front.plans().ok_or(APART)?;
+    let act = a.text("action").to_lowercase();
+    if act == "list" {
+        h.front.step("Checking the schedule");
+        let l: Vec<_> = k.list().into_iter().map(|p| format!("{}. {}\n{}. {}{}", p.id, p.title, p.when, p.state, p.note.map_or(String::new(), |n| format!(". {}", crate::plan::plain(&n))))).collect();
+        return Ok(if l.is_empty() { "Nothing is scheduled.".into() } else { l.join("\n") });
+    }
+    let name = match act.as_str() {
+        "pause" => "Pause",
+        "resume" => "Resume",
+        "delete" => "Delete",
+        _ => return Err("Nothing was done: the action is list, pause, resume or delete.".into()),
+    };
+    let p = a.int("number").and_then(|n| k.get(u64::try_from(n).ok()?)).ok_or("Nothing was done: there is no job with that number. List them first.")?;
+    if !h.front.confirm(&format!("{name} this schedule?"), &p.title(), act == "delete") {
+        return Err(NO.into());
+    }
+    h.front.step("Changing the schedule");
+    if act == "delete" {
+        k.delete(p.id);
+        return Ok("Deleted.".into());
+    }
+    k.pause(p.id, act == "pause");
+    Ok(if act == "pause" { "Paused.".into() } else { format!("It's on again. Next: {}.", k.next(p.id)) })
+}
 fn short(p: &std::path::Path) -> String {
     p.file_name().map_or(p.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
@@ -302,6 +363,8 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
     let count = |k: &str| a.int(k).filter(|n| *n > 0).map(|n| n as usize);
     let done = |r: Res<()>, t: String| r.map_or_else(failed, |_| t);
     match name {
+        "schedule" => schedule(h, a).unwrap_or_else(|e| e),
+        "schedules" => schedules(h, a).unwrap_or_else(|e| e),
         "side_job" => {
             let title = first(&a.text("title"), 60).to_string();
             let seed = h.seed(&format!("{}\n(The app: another brain of yours wrote this for the user's request \"{}\". Where the two differ, the user's own words count.)", a.text("job"), first(&h.talk.asked, 600)), false);

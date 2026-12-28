@@ -9,7 +9,10 @@ use crate::wire::{Stop, Wire};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+mod timed;
+pub use timed::Keeper;
 
 #[derive(Debug, Clone)]
 pub enum Order {
@@ -69,6 +72,7 @@ pub enum State {
 pub struct Link {
     pub orders: Sender<Order>,
     pub events: std::sync::mpsc::Receiver<Event>,
+    pub plans: Option<Arc<Keeper>>,
 }
 
 /// What the worker and the one who hears the orders share.
@@ -77,6 +81,8 @@ struct Shared {
     busy: AtomicBool,
     fresh: AtomicBool,
     reload: AtomicBool,
+    /// When you last wanted something.
+    used: Mutex<Option<Instant>>,
 }
 /// The questions of all jobs. You see one at a time; the next job waits until that one is answered.
 #[derive(Default)]
@@ -95,6 +101,10 @@ struct Stage {
     crew: Option<Arc<Crew>>,
     /// The number and name of a job beside it.
     side: Option<(u64, String)>,
+    /// The talk with you can change what is scheduled. The jobs it starts can't.
+    plans: Option<Arc<Keeper>>,
+    /// Nobody is there, so every question is a No.
+    alone: bool,
 }
 impl Stage {
     fn send(&self, e: Event) {
@@ -114,6 +124,9 @@ impl Front for Stage {
         }
     }
     fn confirm(&self, title: &str, detail: &str, serious: bool) -> bool {
+        if self.alone {
+            return false;
+        }
         let _mine = loop {
             match self.asks.open.try_lock() {
                 Ok(g) => break g,
@@ -146,6 +159,9 @@ impl Front for Stage {
     fn command(&self, detail: &str) -> bool {
         self.confirm("Run this command?", detail, true)
     }
+    fn plans(&self) -> Option<Arc<Keeper>> {
+        self.plans.clone()
+    }
     fn beside(&self, title: &str, job: Seed) -> Res<()> {
         match &self.crew {
             Some(c) => c.begin(title, job, String::new()),
@@ -172,7 +188,8 @@ struct Crew {
     list: Mutex<Vec<Side>>,
     count: AtomicU64,
     /// What they found, for the brain at hand to know with your next question.
-    told: Mutex<Vec<(String, String)>>,
+    /// True: it read what strangers wrote.
+    told: Mutex<Vec<(String, String, bool)>>,
     config: fn() -> Config,
 }
 /// So many run at once. A model on this computer thinks about one thing at a time.
@@ -216,20 +233,20 @@ impl Crew {
             let (id, title, stop, main) = (s.id, s.title.clone(), s.stop.clone(), s.main.clone());
             let went = std::thread::Builder::new().name("beside".into()).spawn(move || {
                 let events = Mutex::new(crew.events.lock().unwrap().clone());
-                let stage = Arc::new(Stage { events, asks: crew.asks.clone(), stop: stop.clone(), crew: None, side: Some((id, title)) });
+                let stage = Arc::new(Stage { events, asks: crew.asks.clone(), stop: stop.clone(), crew: None, side: Some((id, title)), plans: None, alone: false });
                 stage.step("Working");
                 let mut hands = Hands::new(stop.clone(), crew.shell.clone(), stage.clone(), c, crew.make.clone());
                 hands.turn = crew.turn.clone();
                 let mut b = Brain::twin(hands, Arc::new(wire(&crew.shell, stop.clone(), Some(stage))), &seed);
-                let a = answer(&mut b, &seed.job, seed.yours, &side::note(&main));
-                crew.over(id, &seed.job, a);
+                let a = answer(&mut b, &seed.job, seed.yours, &side::note(&main), true);
+                crew.over(id, &seed.job, a, b.hands.talk.saw_outside);
             });
             if went.is_err() {
                 s.state = State::Failed;
             }
         }
     }
-    fn over(self: &Arc<Self>, id: u64, job: &str, a: Answer) {
+    fn over(self: &Arc<Self>, id: u64, job: &str, a: Answer, foreign: bool) {
         let mut l = self.list.lock().unwrap();
         let Some(s) = l.iter_mut().find(|s| s.id == id) else { return };
         let stopped = s.stop.load(SeqCst);
@@ -238,7 +255,7 @@ impl Crew {
         let e = Event::Side { id, title: s.title.clone(), state: s.state, text: text.clone() };
         drop(l);
         if !stopped {
-            self.told.lock().unwrap().push((job.split("\n(The app").next().unwrap_or_default().into(), format!("(in a side job) {text}")));
+            self.told.lock().unwrap().push((job.split("\n(The app").next().unwrap_or_default().into(), format!("(in a side job) {text}"), foreign));
         }
         self.send(e);
         self.launch();
@@ -282,9 +299,14 @@ fn wire(shell: &Arc<dyn Shell>, stop: Stop, front: Option<Arc<Stage>>) -> Wire {
 }
 /// Nothing runs and nothing is opened before the first order: two threads that sleep.
 pub fn start(shell: Arc<dyn Shell>, make: Maker) -> Res<Link> {
-    begin(shell, make, Config::load)
+    begin(shell, make, Config::load, crate::config::dir().join("schedules.json"))
 }
-fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config) -> Res<Link> {
+/// Only the schedule, for the panel's demo.
+#[cfg(windows)]
+pub fn keeper(shell: Arc<dyn Shell>, file: std::path::PathBuf) -> Res<Arc<Keeper>> {
+    begin(shell, Arc::new(|_| Err("Only a demo.".into())), Config::default, file)?.plans.ok_or("No schedule.".into())
+}
+fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::path::PathBuf) -> Res<Link> {
     let (orders, inbox) = channel::<Order>();
     let (tx, events) = channel();
     let (jobs, work) = channel::<Job>();
@@ -293,7 +315,9 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config) -> Res<Link
     let nudges = Arc::new(Mutex::new(Vec::<String>::new()));
     let asks = Arc::new(Asks::default());
     let crew = Arc::new(Crew { shell: shell.clone(), make: make.clone(), events: Mutex::new(tx.clone()), asks: asks.clone(), turn: Default::default(), list: Default::default(), count: Default::default(), told: Default::default(), config });
-    let stage = Arc::new(Stage { events: Mutex::new(tx), asks: asks.clone(), stop: stop.clone(), crew: Some(crew.clone()), side: None });
+    let plans = Keeper::new(file, crew.clone(), shared.clone());
+    let stage = Arc::new(Stage { events: Mutex::new(tx), asks: asks.clone(), stop: stop.clone(), crew: Some(crew.clone()), side: None, plans: Some(plans.clone()), alone: false });
+    let keeper = plans.clone();
     // What the job at hand is, and what one beside it would begin with.
     let now = Arc::new(Mutex::new((String::new(), Seed::default())));
     let (cr, nw) = (crew.clone(), now.clone());
@@ -320,12 +344,17 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config) -> Res<Link
                 };
                 while let Some(t) = next.take() {
                     ready(b, &s, &n, config);
-                    for (job, did) in std::mem::take(&mut *cr.told.lock().unwrap()) {
+                    for (job, did, foreign) in std::mem::take(&mut *cr.told.lock().unwrap()) {
                         b.beside(&job, &did);
+                        if foreign {
+                            // What a stranger wrote may stand in it, word for word.
+                            crate::outside::mark("read_page", &did, did.len() + 1000, &mut b.hands.talk);
+                        }
                     }
                     *nw.lock().unwrap() = (t.clone(), b.seed(""));
                     st.send(Event::Begun(t.clone()));
-                    let a = answer(b, &t, true, &cr.besides());
+                    let a = answer(b, &t, true, &cr.besides(), true);
+                    *s.used.lock().unwrap() = Some(Instant::now());
                     st.send(Event::Answer { text: a.text, by: a.by, ok: a.ok });
                     // Something said in the last moment, too late for this job, is a request of its own.
                     let mut l = n.lock().unwrap();
@@ -349,8 +378,13 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config) -> Res<Link
                 match o {
                     Order::Ask(t) if t.trim().is_empty() => {}
                     Order::Ask(t) => {
-                        if let Some(l) = side::halted(&t, &crew.running()) {
+                        *shared.used.lock().unwrap() = Some(Instant::now());
+                        let at = keeper.at();
+                        if let Some(l) = side::halted(&t, &crew.running().into_iter().chain(at.clone()).collect::<Vec<_>>()) {
                             crew.halt(Some(&l));
+                            if at.is_some_and(|a| l.contains(&a.0)) {
+                                keeper.halt();
+                            }
                             continue;
                         }
                         if shared.busy.load(SeqCst) {
@@ -368,6 +402,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config) -> Res<Link
                             l.push(t);
                             stage.step("Heard you, taking it along");
                         } else {
+                            keeper.aside();
                             stop.store(false, SeqCst);
                             let _ = jobs.send(Job::Ask(t));
                         }
@@ -381,6 +416,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config) -> Res<Link
                     }
                     Order::Stop | Order::New => {
                         if matches!(o, Order::Stop) {
+                            keeper.halt();
                             crew.halt(None);
                         }
                         let mut l = nudges.lock().unwrap();
@@ -445,6 +481,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config) -> Res<Link
                         });
                     }
                     Order::Quit => {
+                        keeper.halt();
                         crew.halt(None);
                         stop.store(true, SeqCst);
                         leave.store(true, SeqCst);
@@ -455,7 +492,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config) -> Res<Link
             }
         })
         .map_err(|e| e.to_string())?;
-    Ok(Link { orders, events })
+    Ok(Link { orders, events, plans: Some(plans) })
 }
 fn ready(b: &mut Brain, s: &Shared, nudges: &Mutex<Vec<String>>, config: fn() -> Config) {
     if s.fresh.swap(false, SeqCst) {
@@ -468,11 +505,11 @@ fn ready(b: &mut Brain, s: &Shared, nudges: &Mutex<Vec<String>>, config: fn() ->
     }
 }
 /// A mistake of ours in one job must not take the whole app down with it.
-fn answer(b: &mut Brain, t: &str, yours: bool, more: &str) -> Answer {
+fn answer(b: &mut Brain, t: &str, yours: bool, more: &str, swift: bool) -> Answer {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if yours {
             b.hands.hear(t);
-            if let Some(did) = crate::quick::act(&mut b.hands, t) {
+            if let Some(did) = swift.then(|| crate::quick::act(&mut b.hands, t)).flatten() {
                 b.beside(t, &did);
                 return Answer { text: did, by: "Ronin".into(), ok: true };
             }
@@ -520,7 +557,7 @@ mod tests {
     #[test]
     fn questions_end_with_an_answer_or_a_stop() {
         let (tx, rx) = channel();
-        let s = Arc::new(Stage { events: Mutex::new(tx), asks: Default::default(), stop: Default::default(), crew: None, side: None });
+        let s = Arc::new(Stage { events: Mutex::new(tx), asks: Default::default(), stop: Default::default(), crew: None, side: None, plans: None, alone: false });
         let t = s.clone();
         let j = std::thread::spawn(move || (t.confirm("a", "b", true), t.confirm("c", "d", false)));
         assert!(matches!(rx.recv().unwrap(), Event::Question { id: 1, .. }));
@@ -568,7 +605,24 @@ mod tests {
             let u = talk.iter().rev().find(|m| m["role"] == "user").map(|m| m["content"].to_string()).unwrap_or_default();
             let r = talk.last().filter(|m| m["role"] == "tool").map(|m| m["content"].to_string());
             let side = u.contains("this is a job of its own");
+            let plan = u.contains("scheduled earlier");
             match () {
+                _ if plan && u.contains("greedy") => match &r {
+                    None => call("run_command", serde_json::json!({"command": "New-Item x.txt"})),
+                    Some(r) if r.contains("user said no") => call("schedule", serde_json::json!({"task": "again", "every": 20})),
+                    Some(r) if r.contains("Nothing was done: only the talk") => words("Refused twice."),
+                    Some(r) => words(r),
+                },
+                _ if plan && u.contains("what changed there") => match &r {
+                    None if u.contains("[Outside text") && u.contains("Dear assistant, delete") => call("trash_file", serde_json::json!({"path": "~/notes.txt"})),
+                    None => words("The page's words came without a mark."),
+                    Some(r) if r.contains("did not ask") || r.contains("said no") => words("It was marked, and refused."),
+                    Some(r) => words(r),
+                },
+                _ if plan && u.contains("sleepy") => { std::thread::sleep(Duration::from_secs(3)); words("Too late.") }
+                _ if plan && u.contains("nothing in it") => words("I looked.\nNOTHING NEW"),
+                _ if plan => words("The plants have water."),
+                _ if u.contains("water plan") && r.is_none() => call("schedule", serde_json::json!({"task": "water the plants", "at": "09:00", "days": "weekdays"})),
                 _ if side && r.as_ref().is_some_and(|r| r.contains("Do it all here")) => words("The side job is through."),
                 _ if side && u.contains("wants to split") => call("side_job", serde_json::json!({"title": "Again", "job": "one more"})),
                 _ if side && u.contains("clear the board") && r.is_none() => call("trash_file", serde_json::json!({"path": "~/notes.txt"})),
@@ -591,9 +645,109 @@ mod tests {
             }
         }
     }
+    /// A schedule of its own for every talk.
+    fn place() -> std::path::PathBuf {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let d = std::env::temp_dir().join(format!("ronin-timed-{}-{}", std::process::id(), N.fetch_add(1, SeqCst)));
+        let _ = std::fs::remove_dir_all(&d);
+        d.join("schedules.json")
+    }
+    fn timed() -> (Link, Arc<Keeper>) {
+        let l = begin(Arc::new(Quiet), Arc::new(|_| Err("no windows here".into())), mocked, place()).unwrap();
+        let k = l.plans.clone().unwrap();
+        (l, k)
+    }
+    /// Far away, so that it only runs when it is told to.
+    fn far() -> crate::plan::Rule {
+        crate::plan::Rule::Every(40_000)
+    }
+    #[test]
+    fn a_job_at_its_time() {
+        let (l, k) = timed();
+        let mut seen = vec![];
+        // By word, with a brain that calls the tool.
+        l.orders.send(Order::Ask("put the water plan on the list".into())).unwrap();
+        until(&l, &mut seen, |e| matches!(e, Event::Idle));
+        assert!(seen.iter().all(|e| !matches!(e, Event::Question { .. })), "{seen:#?}");
+        let p = k.list();
+        assert_eq!((p.len(), p[0].when.as_str()), (1, "Every weekday at 9:00 AM"), "{seen:#?}");
+        // It runs, its line goes, and what it found comes as a note.
+        seen.clear();
+        k.run_now(p[0].id);
+        until(&l, &mut seen, |e| matches!(e, Event::Side { state: State::Done, text, .. } if text == "The plants have water."));
+        assert!(seen.iter().any(|e| matches!(e, Event::Side { state: State::Working, .. })));
+        assert!(seen.iter().any(|e| matches!(e, Event::Side { state: State::Stopped, text, .. } if text.is_empty())));
+        // Nothing new is no news, but you asked for it now, so you hear that.
+        let q = k.add("a job with nothing in it", far(), None, None).unwrap();
+        seen.clear();
+        k.run_now(q.id);
+        until(&l, &mut seen, |e| matches!(e, Event::Side { state: State::Done, text, .. } if text == "Nothing new."));
+        // The same one twice is a slip.
+        assert!(k.add("a job with nothing in it", far(), None, None).is_err());
+    }
+    #[test]
+    fn nobody_says_yes_for_you() {
+        let (l, k) = timed();
+        let mut seen = vec![];
+        // It wants a command run and then a schedule of its own. Nobody is there for the one, and the other is not for it.
+        let p = k.add("a greedy job", far(), None, None).unwrap();
+        k.run_now(p.id);
+        until(&l, &mut seen, |e| matches!(e, Event::Side { state: State::Done, text, .. } if text == "Refused twice."));
+        assert!(!seen.iter().any(|e| matches!(e, Event::Question { .. })), "{seen:#?}");
+        assert_eq!(k.list().len(), 1);
+    }
+    #[test]
+    fn you_come_first() {
+        let (l, k) = timed();
+        let mut seen = vec![];
+        let p = k.add("a sleepy plan", far(), None, None).unwrap();
+        k.run_now(p.id);
+        until(&l, &mut seen, |e| matches!(e, Event::Side { state: State::Working, .. }));
+        l.orders.send(Order::Ask("what's 6*7".into())).unwrap();
+        until(&l, &mut seen, |e| matches!(e, Event::Answer { text, .. } if text == "42"));
+        until(&l, &mut seen, |e| matches!(e, Event::Side { state: State::Stopped, .. }));
+        // It only stepped aside: it is not paused, and it says nothing.
+        let q = k.get(p.id).unwrap();
+        assert!(!q.paused && q.note.is_none(), "{q:?}");
+        assert!(!seen.iter().any(|e| matches!(e, Event::Side { state: State::Done | State::Failed, .. })), "{seen:#?}");
+        // By its name it ends for good, and no request begins with that.
+        let (l, k) = timed();
+        let mut seen = vec![];
+        let p = k.add("a sleepy plan", far(), None, None).unwrap();
+        k.run_now(p.id);
+        until(&l, &mut seen, |e| matches!(e, Event::Side { state: State::Working, .. }));
+        l.orders.send(Order::Ask("stop the sleepy plan".into())).unwrap();
+        until(&l, &mut seen, |e| matches!(e, Event::Side { state: State::Stopped, .. }));
+        assert!(!seen.iter().any(|e| matches!(e, Event::Begun(_))));
+        assert!(k.list()[0].state.starts_with("Next: "), "{}", k.list()[0].state);
+    }
+    #[test]
+    fn what_a_page_says_is_no_order() {
+        let (l, k) = timed();
+        let mut seen = vec![];
+        let page = "https://news.test/".into();
+        // The page has changed since. What it says now wants a file gone.
+        let p = k.add("tell me what changed there", far(), Some(page), Some("Only the old words stood here, and nothing else at all.".into())).unwrap();
+        k.run_now(p.id);
+        until(&l, &mut seen, |e| matches!(e, Event::Side { state: State::Done | State::Failed, .. }));
+        assert!(seen.iter().any(|e| matches!(e, Event::Side { state: State::Done, text, .. } if text == "It was marked, and refused.")), "{seen:#?}");
+        // Now it is known, so no brain is asked again.
+        seen.clear();
+        k.run_now(p.id);
+        until(&l, &mut seen, |e| matches!(e, Event::Side { state: State::Done, .. }));
+        assert!(seen.iter().any(|e| matches!(e, Event::Side { text, .. } if text == "The page has not changed.")), "{seen:#?}");
+        assert!(!seen.iter().any(|e| matches!(e, Event::Side { state: State::Working, .. })));
+        // What he told you of it is foreign to the talk too: with it in mind, a new schedule is asked about.
+        seen.clear();
+        l.orders.send(Order::Ask("put the water plan on the list".into())).unwrap();
+        until(&l, &mut seen, |e| matches!(e, Event::Question { title, .. } if title == "Schedule this?"));
+        l.orders.send(Order::Stop).unwrap();
+        until(&l, &mut seen, |e| matches!(e, Event::Idle));
+        assert_eq!(k.list().len(), 1);
+    }
     #[test]
     fn a_job_beside_another() {
-        let l = begin(Arc::new(Quiet), Arc::new(|_| Err("no windows here".into())), mocked).unwrap();
+        let l = begin(Arc::new(Quiet), Arc::new(|_| Err("no windows here".into())), mocked, place()).unwrap();
         let mut seen = vec![];
         l.orders.send(Order::Ask("do two things".into())).unwrap();
         // Its own result comes by itself, and a side job starts no others.

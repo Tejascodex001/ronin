@@ -203,6 +203,10 @@ impl Brain {
         self.doors.clear();
         self.warmed = None;
     }
+    /// Something was done for the last request, not only thought about.
+    pub fn acted(&self) -> bool {
+        self.acted
+    }
     fn halted(&self) -> bool {
         self.stop.load(SeqCst)
     }

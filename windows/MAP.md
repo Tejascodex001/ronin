@@ -96,7 +96,7 @@ Read from the code of both apps on 28 December 2026.
 | Take a note, remember a fact | Has | |
 | See and forget single remembered facts in Settings | Missing | Simple; today it is a text file |
 | To-dos in Obsidian notes | Missing | Simple, it only reads and writes text files |
-| Jobs at a set time, repeated jobs, watching a page | Missing | Medium |
+| Jobs at a set time, repeated jobs, watching a page | Has | |
 
 ## Code and other agents
 

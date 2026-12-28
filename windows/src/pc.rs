@@ -33,6 +33,51 @@ pub fn now() -> Pc {
 pub fn now() -> Pc {
     Pc { cores: cores(), ..Default::default() }
 }
+/// Seconds since 1970.
+pub fn unix() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+/// How many seconds the clock on the wall is ahead of the one in Greenwich at this moment, summer time included.
+#[cfg(windows)]
+pub fn zone(t: i64) -> i64 {
+    use crate::plan::{date, days};
+    use windows::Win32::{Foundation::SYSTEMTIME, System::Time::SystemTimeToTzSpecificLocalTimeEx};
+    let (day, s) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+    let (y, m, d) = date(day);
+    let u = SYSTEMTIME { wYear: y.clamp(1601, 9999) as u16, wMonth: m as u16, wDay: d as u16, wHour: (s / 3600) as u16, wMinute: (s / 60 % 60) as u16, wSecond: (s % 60) as u16, ..Default::default() };
+    let mut l = SYSTEMTIME::default();
+    if unsafe { SystemTimeToTzSpecificLocalTimeEx(None, &u, &mut l) }.is_err() {
+        return 0;
+    }
+    let at = |x: &SYSTEMTIME| days(x.wYear as i64, x.wMonth as i64, x.wDay as i64) * 86_400 + x.wHour as i64 * 3600 + x.wMinute as i64 * 60 + x.wSecond as i64;
+    at(&l) - at(&u)
+}
+#[cfg(not(windows))]
+pub fn zone(t: i64) -> i64 {
+    unsafe {
+        let mut l: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut l).is_null() { 0 } else { l.tm_gmtoff as i64 }
+    }
+}
+/// Windows itself says that there is no internet. Asked only when something went wrong, and from a thread of its own, for the one who asks may need the other kind of COM.
+#[cfg(windows)]
+pub fn offline() -> bool {
+    use windows::Win32::{Networking::NetworkListManager::*, System::Com::*};
+    std::thread::spawn(|| unsafe {
+        if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
+            return false;
+        }
+        let on = CoCreateInstance::<_, INetworkListManager>(&NetworkListManager, None, CLSCTX_ALL).and_then(|m| m.IsConnectedToInternet());
+        CoUninitialize();
+        on.is_ok_and(|b| !b.as_bool())
+    })
+    .join()
+    .unwrap_or(false)
+}
+#[cfg(not(windows))]
+pub fn offline() -> bool {
+    false
+}
 /// Real cores: the second half of a hyperthreaded one only slows a model down.
 #[cfg(windows)]
 fn cores() -> usize {

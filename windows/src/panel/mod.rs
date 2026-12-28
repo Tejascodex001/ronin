@@ -2,11 +2,11 @@
 use crate::{
     config::{Config, Mind},
     desk::{Res, Shell},
-    engine::{State, Event, Link, Order},
+    engine::{Event, Keeper, Link, Order, State},
     win::{self, WinShell},
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     sync::{
         atomic::Ordering,
         mpsc::{self, Sender},
@@ -34,6 +34,7 @@ use windows::{
     },
 };
 mod geometry;
+mod planned;
 mod settings;
 mod words;
 const CLASS: PCWSTR = w!("RoninPanel");
@@ -44,6 +45,7 @@ const TOGGLE: u32 = WM_APP + 4;
 const OPEN: u32 = WM_APP + 5;
 const LAYOUT: u32 = WM_APP + 6;
 const THEME: u32 = WM_APP + 7;
+const AGAIN: usize = 1;
 const ASK: i32 = 10;
 const SEND: i32 = 11;
 const STOP: i32 = 12;
@@ -56,6 +58,8 @@ const ANSWER: i32 = 18;
 const QUIT: i32 = 19;
 const SHOW: i32 = 20;
 thread_local! {
+    /// What came while a menu, a box or a moving window had the queue.
+    static LATE: RefCell<Vec<(u32, usize)>> = const { RefCell::new(vec![]) };
     static CONTRAST: Cell<bool> = const { Cell::new(false) };
     static COLORS:Cell<(COLORREF,COLORREF,HBRUSH)>=Cell::default();
 }
@@ -310,6 +314,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             _ => {}
         },
+        // Only the loop in `run` can do these. One that has the queue for a while, such as a menu's, hands them here.
+        WAKE | ACTION | TOGGLE | OPEN | LAYOUT | THEME => {
+            LATE.with_borrow_mut(|l| {
+                if !l.contains(&(m, w.0)) {
+                    l.push((m, w.0))
+                }
+            });
+            SetTimer(Some(h), AGAIN, 30, None);
+        }
         _ => return DefWindowProcW(h, m, w, l),
     }
     LRESULT(0)
@@ -396,6 +409,7 @@ struct Panel {
     fetch_note: String,
     config: Config,
     step: String,
+    plans: Option<std::sync::Arc<Keeper>>,
 }
 impl Panel {
     /// Something can be stopped: his job, or one beside it.
@@ -417,12 +431,17 @@ impl Panel {
     }
     fn beside(&mut self, id: u64, title: String, state: State, text: String) {
         let was = self.busy();
+        // A job at its time that ended without a word leaves nothing behind.
+        let gone = state == State::Stopped && text.is_empty();
         let new = Beside { id, title, state, text };
         let over = !new.on();
         match self.sides.iter_mut().find(|b| b.id == id) {
             Some(b) if b.state == new.state && b.text == new.text => return,
             Some(b) => *b = new,
             None => self.sides.push(new),
+        }
+        if gone {
+            self.sides.retain(|b| b.id != id);
         }
         self.listen();
         if was != self.busy() && self.settings.is_none() {
@@ -435,7 +454,7 @@ impl Panel {
         if self.settings.is_none() && self.question.is_none() {
             self.draw_body();
         }
-        if over {
+        if over && !gone {
             let b = self.sides.iter().find(|b| b.id == id).unwrap();
             if b.state != State::Stopped {
                 if self.config.speak && !self.working {
@@ -932,6 +951,7 @@ pub fn run(link: Link) -> Res<()> {
             let _ = SetPropW(h, w!("RoninReady"), Some(HANDLE(1 as _)));
         }
         let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
+        let plans = link.plans.clone();
         let (orders, events) = forward(link, h);
         let hidden = std::env::args().any(|a| a == "--hidden") && key.is_ok();
         let mut panel = Panel {
@@ -951,6 +971,7 @@ pub fn run(link: Link) -> Res<()> {
             fetching: false,
             fetch_note: String::new(),
             escape: None,
+            plans,
         };
         let mut ready = false;
         let mut init = |p: &mut Panel| -> Res<()> {
@@ -1005,9 +1026,17 @@ pub fn run(link: Link) -> Res<()> {
             if msg.hwnd == h {
                 match m {
                     WAKE => {
-                        if let Ok(e) = events.try_recv() {
+                        // All there are: some of their knocks may have gone unheard.
+                        while let Ok(e) = events.try_recv() {
                             init(&mut panel)?;
                             panel.event(e)
+                        }
+                        continue;
+                    }
+                    WM_TIMER if msg.wParam.0 == AGAIN => {
+                        let _ = KillTimer(Some(h), AGAIN);
+                        for (m, w) in LATE.take() {
+                            post(h, m, w)
                         }
                         continue;
                     }
@@ -1135,6 +1164,17 @@ pub fn demo() -> Res<()> {
                     let _ = tx.send(Event::Answer { text: "That came through.".into(), by: "Ronin".into(), ok: true });
                     let _ = tx.send(Event::Idle);
                 }
+                Order::Ask(s) if s == "in a moment" => {
+                    let _ = tx.send(Event::Begun(s));
+                    let tx = tx.clone();
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_millis(900));
+                        for t in ["Nearly.", "It came."] {
+                            let _ = tx.send(Event::Answer { text: t.into(), by: "Ronin".into(), ok: true });
+                        }
+                        let _ = tx.send(Event::Idle);
+                    });
+                }
                 Order::Ask(s) => {
                     let _ = tx.send(Event::Begun(s.clone()));
                     let _ = tx.send(Event::Step("Reading".into()));
@@ -1165,7 +1205,7 @@ pub fn demo() -> Res<()> {
                     });
                 }
                 Order::Stop => {
-                    let _ = tx.send(side(State::Stopped, ""));
+                    let _ = tx.send(side(State::Stopped, "Stopped."));
                     let _ = tx.send(Event::Over(1));
                     let _ = tx.send(Event::Idle);
                 }
@@ -1174,5 +1214,12 @@ pub fn demo() -> Res<()> {
             }
         }
     });
-    run(Link { orders, events })
+    // A real list, in a file of its own, with one job that is far away.
+    let file = std::env::temp_dir().join(format!("ronin-demo-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let plans = crate::engine::keeper(std::sync::Arc::new(WinShell::new()), file.clone())?;
+    plans.add("water the plants", plans.rule("09:00", "", None, false)?, None, None)?;
+    let r = run(Link { orders, events, plans: Some(plans) });
+    let _ = std::fs::remove_file(file);
+    r
 }

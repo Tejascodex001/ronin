@@ -445,14 +445,16 @@ impl Desk for WinDesk {
                     || (!before.iter().any(|v| v.id == w.id)
                         && w.title.to_lowercase().contains(&name.to_lowercase()))
             }) {
-                // A new window fills up bit by bit: it is ready once two looks are alike.
-                let (mut last, there) = (0, Instant::now());
-                while !w.locked && there.elapsed().as_secs() < 2 {
-                    let n = self.look(w.id).map(|l| l.items.len()).unwrap_or(0);
-                    if n > 0 && n == last {
+                // A new window fills up bit by bit: it is whole once it stays the same and
+                // something in it has the keyboard, or once it has been still for a while.
+                let (mut last, mut still, there) = (0, Instant::now(), Instant::now());
+                while !w.locked && there.elapsed().as_millis() < 2500 {
+                    let (n, held) = self.look(w.id).map_or((0, false), |l| (l.items.len(), l.items.iter().any(|i| i.focused && i.writes)));
+                    if n == 0 || n != last {
+                        (last, still) = (n, Instant::now());
+                    } else if held || still.elapsed().as_millis() > 800 {
                         break;
                     }
-                    last = n;
                     wait(150);
                 }
                 return Ok(w);

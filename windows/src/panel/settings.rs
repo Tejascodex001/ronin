@@ -56,6 +56,7 @@ const TRY: i32 = 45;
 const SAVE: i32 = 46;
 const BACK: i32 = 47;
 const FETCH: i32 = 49;
+const PLANS: i32 = 56;
 pub(super) const NOTE: i32 = 48;
 
 pub(super) struct Editor {
@@ -64,7 +65,7 @@ pub(super) struct Editor {
     index: usize,
 }
 pub(super) fn is_button(id: i32) -> bool {
-    matches!(id, UP | DOWN | REMOVE | FETCH | ADD | BACK | TRY | SAVE)
+    matches!(id, UP | DOWN | REMOVE | FETCH | PLANS | ADD | BACK | TRY | SAVE)
 }
 fn append(c: HWND, s: &str) {
     send(c, CB_ADDSTRING, 0, HSTRING::from(s).as_ptr() as _);
@@ -219,6 +220,7 @@ pub(super) fn layout(h: HWND, w: i32, b: i32, editor: &Editor) {
     for (i, id) in [BACK, TRY, SAVE].into_iter().enumerate() {
         place(h, id, w - 346 + 110 * i as i32, r.buttons, 106, 34)
     }
+    place(h, PLANS, 18, r.buttons, 106, 34);
 }
 impl Panel {
     pub(super) fn fetched(&mut self, text: String, done: bool) {
@@ -312,6 +314,7 @@ impl Panel {
             WS_TABSTOP.0 | WS_VSCROLL.0 | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32,
         )?;
         label(ctrl(h, NOTE), "Status");
+        button(h, PLANS, "S&chedule")?;
         button(h, BACK, "Cancel")?;
         button(h, TRY, "Save + &try")?;
         button(h, SAVE, "&Save")?;
@@ -330,7 +333,7 @@ impl Panel {
         if self.settings.take().is_none() {
             return;
         }
-        for id in LIST..=55 {
+        for id in LIST..=PLANS {
             unsafe {
                 if let Ok(c) = GetDlgItem(Some(self.h), id) {
                     let _ = DestroyWindow(c);
@@ -345,6 +348,10 @@ impl Panel {
         let h = self.h;
         if id == BACK {
             self.leave_settings();
+            return Ok(());
+        }
+        if id == PLANS {
+            self.planned(ctrl(h, PLANS));
             return Ok(());
         }
         let Some(e) = &mut self.settings else {

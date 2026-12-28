@@ -86,6 +86,14 @@ fn own(arg: &str) -> Res<Program> {
         &[arg],
     )
 }
+/// The way he opens it himself: what he gets to see first already has the place to write in.
+fn opened(d: &mut WinDesk) -> Res<()> {
+    let w = d.open_app("Notepad")?;
+    let l = d.look(w.id)?;
+    let r = item(&l, |i| matches!(i.kind.as_str(), "field" | "document")).map(|_| ());
+    let _ = d.close(w.id);
+    r
+}
 fn pad(d: &mut WinDesk) -> Res<()> {
     let _pad = launch("notepad.exe", &[])?;
     let h = find(d, "Notepad")?;
@@ -451,6 +459,7 @@ pub fn run() -> Res<()> {
         );
     };
     test("Notepad", &mut || pad(&mut d));
+    test("Notepad opened by name", &mut || opened(&mut d));
     test("typing stopped", &mut || stopped(&mut d));
     test("Calculator", &mut || calculator(&mut d));
     for name in [
@@ -629,6 +638,17 @@ fn panel(d: &mut WinDesk) -> Res<()> {
         item(&l, |i| i.name == "Send")?;
     }
     ensure(answer(id)?.contains("Slow one"), "The side job left the panel.")?;
+    // An answer that comes while a menu is open.
+    let l = d.look(id)?;
+    d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "in a moment", true)?;
+    d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
+    unsafe {
+        let _ = PostMessageW(Some(HWND(id as _)), WM_APP + 2, WPARAM(0), LPARAM(WM_CONTEXTMENU as _));
+    }
+    popup(d, id)?;
+    pause(1300);
+    d.system("esc")?;
+    wait("It came.")?;
     std::fs::write("panel-side.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
     let l = d.look(id)?;
     d.press(id, item(&l, |i| i.name == "Stop")?, Press::Once)?;
@@ -640,6 +660,14 @@ fn panel(d: &mut WinDesk) -> Res<()> {
     let settings = d.look(id)?;
     item(&settings, |i| i.password)?;
     item(&settings, |i| i.name == "Save")?;
+    // The jobs at set times, in a menu.
+    d.press(id, item(&settings, |i| i.name == "Schedule")?, Press::Once)?;
+    let m = popup(d, id)?;
+    item(&d.look(m)?, |i| i.name.contains("water the plants"))?;
+    std::fs::write("panel-plans.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
+    d.system("esc")?;
+    pause(200);
+    let settings = d.look(id)?;
     d.press(id, item(&settings, |i| i.name == "Cancel")?, Press::Once)?;
     pause(100);
     d.keys(id, "esc")?;
@@ -663,6 +691,18 @@ fn panel(d: &mut WinDesk) -> Res<()> {
         pause(60)
     }
     Err("Second start did not show the first panel.".into())
+}
+/// The menu that a program has open.
+fn popup(d: &mut WinDesk, id: u64) -> Res<u64> {
+    let start = Instant::now();
+    loop {
+        let of = |w: u64| unsafe { GetWindowThreadProcessId(HWND(w as _), None) };
+        if let Some(w) = d.windows()?.into_iter().find(|w| w.id != id && w.title.is_empty() && of(w.id) == of(id)) {
+            return Ok(w.id);
+        }
+        ensure(start.elapsed().as_secs() < 3, "The menu never opened.")?;
+        pause(60)
+    }
 }
 fn cpu(h: HANDLE) -> Res<u64> {
     use windows::Win32::System::Threading::GetProcessTimes;

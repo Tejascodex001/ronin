@@ -138,6 +138,19 @@ impl Web {
         }
         Ok(format!("{title}\n\n{}{l}", part(&t, from, room.saturating_sub(letters(&l) + letters(&title) + 80))))
     }
+    /// Only its words, to compare with those of another day. Links often carry a number that is new each time.
+    pub fn words(&self, u: &Url, room: usize) -> Result<String, String> {
+        const NONE: &str = "The page gave no text that I can compare.";
+        let g = self.get(u, 3_000_000, 12)?;
+        let t = if g.kind.contains("html") {
+            text(&g.text)
+        } else if ["text", "json", "xml"].iter().any(|k| g.kind.contains(k)) {
+            g.text
+        } else {
+            return Err(NONE.into());
+        };
+        if letters(t.trim()) < 40 { Err(NONE.into()) } else { Ok(first(&t, room).to_string()) }
+    }
 }
 fn part(t: &str, from: usize, room: usize) -> String {
     let rest: String = t.chars().skip(from).collect();

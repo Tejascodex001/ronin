@@ -18,6 +18,7 @@ mod local;
 mod outside;
 mod paths;
 mod pc;
+mod plan;
 #[cfg(windows)]
 mod probe;
 mod quick;
