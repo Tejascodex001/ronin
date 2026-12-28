@@ -149,6 +149,13 @@ mod tests {
             assert!(matches!(verdict(c), Verdict::Ask(_)), "{c}");
         }
     }
+    /// Quotes, escapes and new lines don't hide a command that needs a yes either.
+    #[test]
+    fn asks_in_disguise() {
+        for c in ["g`it pu`sh", "\"git\" 'push'", "& ('win'+'get') install foo", "git `\n push", "'sch'+'tasks' /create /tn x", "re\"g\" add HKCU\\Software\\x /v a", "n^pm publish"] {
+            assert!(matches!(verdict(c), Verdict::Ask(_)), "{c}");
+        }
+    }
     #[test]
     fn ordinary() {
         for c in ["git commit -m 'stop the shutdown and format C: bug'", "npm test", "python build.py", "Get-ChildItem | Format-Table", "ls -Format", "echo formatting done", "cargo build --release", "dotnet run", "git status", "Get-Content notes.txt", "curl https://example.com -o a.html"] {
@@ -173,6 +180,17 @@ mod tests {
             assert!(runs(Path::new(f)), "{f}");
         }
         assert!(!runs(Path::new("a.pdf")) && !runs(Path::new("exe")));
+    }
+    #[test]
+    fn guard_boundaries_and_rules() {
+        assert_eq!(verdict(&"a".repeat(60_000)), Verdict::Run);
+        assert!(matches!(verdict(&"a".repeat(60_001)), Verdict::Block(_)));
+        assert!(matches!(verdict("pip install --break-system-packages foo"), Verdict::Block(_)));
+        assert!(matches!(verdict("/bin/rm"), Verdict::Block(_)));
+        assert!(matches!(verdict("git config core.hooksPath .hooks"), Verdict::Ask(_)));
+        assert!(matches!(verdict("netsh interface ip set address Eth static 1.2.3.4"), Verdict::Ask(_)));
+        assert!(reads(&format!("ls {}", "a".repeat(397))));
+        assert!(!reads(&format!("ls {}", "a".repeat(398))));
     }
 }
 

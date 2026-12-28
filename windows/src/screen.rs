@@ -755,4 +755,66 @@ mod tests {
         assert!(closed(&w("cmd.exe")).is_some() && closed(&w("notepad.exe")).is_none());
         assert!(command_like(&w("explorer.exe"), "cmd /c whoami") && !command_like(&w("notepad.exe"), "cmd /c whoami"));
     }
+    #[test]
+    fn confirms_risky_grave_keys_password_and_quit() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+        use std::sync::Arc;
+        struct AskCount { allow: AtomicBool, count: AtomicUsize }
+        impl crate::tools::Front for AskCount {
+            fn step(&self, _: &str) {}
+            fn words(&self, _: &str) {}
+            fn confirm(&self, _: &str, _: &str, _: bool) -> bool {
+                self.count.fetch_add(1, SeqCst);
+                self.allow.load(SeqCst)
+            }
+            fn command(&self, _: &str) -> bool { false }
+        }
+        let front = Arc::new(AskCount { allow: AtomicBool::new(false), count: AtomicUsize::new(0) });
+        let mut h = Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), front.clone(), Default::default(), Box::new(|| Ok(Box::new(crate::fake::TestDesk::default()))));
+        let notepad = Win { id: 1, app: "Notepad".into(), exe: "notepad.exe".into(), ..Default::default() };
+        let bold = it("button", "Bold");
+        let unnamed = it("button", "");
+        let del = it("button", "Delete");
+        assert!(!risky(&h, &notepad, &bold));
+        h.config.careful = true;
+        assert!(risky(&h, &notepad, &bold));
+        h.config.careful = false;
+        assert!(risky(&h, &notepad, &unnamed));
+        h.talk.say("delete the file");
+        assert!(risky(&h, &notepad, &del));
+
+        // Grave actions are not remembered in `yes`.
+        front.allow.store(true, SeqCst);
+        assert!(hold(&mut h, "t", "d", "delete"));
+        assert!(hold(&mut h, "t", "d", "delete"));
+        assert_eq!(front.count.load(SeqCst), 2);
+        front.allow.store(false, SeqCst);
+        // A no is a no, also for someone who wants to be asked about everything.
+        h.config.careful = true;
+        assert!(!hold(&mut h, "t", "d", "press Bold"));
+        assert_eq!(front.count.load(SeqCst), 3);
+        h.config.careful = false;
+
+        // Look at fake TestDesk (non-editor window with focused field + password field).
+        let _ = look(&mut h, &Args(serde_json::json!({})));
+        let pw_num = h.screen.seen[&1].at.iter().find(|(_, &k)| h.screen.seen[&1].look.items[k].password).map(|(&n, _)| n).unwrap();
+        assert_eq!(type_in(&mut h, &Args(serde_json::json!({"item": pw_num, "text": "pw"})), true), Err(SECRET.into()));
+        assert!(keys(&mut h, "Win+R", true).unwrap_err().contains("don't use those keys"));
+
+        // Enter with non-empty text in a non-editor window asks to confirm.
+        h.screen.seen.get_mut(&1).unwrap().look.items[0].value = "hello".into();
+        h.screen.yes.clear();
+        assert_eq!(keys(&mut h, "enter", true), Err(NO.into()));
+
+        // Delete on a non-writing focused control asks to confirm.
+        h.screen.seen.get_mut(&1).unwrap().look.items[0].focused = false;
+        h.screen.seen.get_mut(&1).unwrap().look.items[1].focused = true;
+        h.screen.yes.clear();
+        assert_eq!(keys(&mut h, "delete", true), Err(NO.into()));
+
+        // quit_app asks when the user did not ask to close.
+        h.talk.say("open chrome");
+        h.screen.yes.clear();
+        assert_eq!(quit_app(&mut h, "Test"), NO);
+    }
 }

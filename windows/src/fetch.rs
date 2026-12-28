@@ -571,4 +571,78 @@ mod tests {
         }
         fs::remove_dir_all(dir).unwrap()
     }
+    #[test]
+    fn guards_download_and_zip() {
+        let dir = temp();
+        // space() requires 1 GB reserve beyond the requested size.
+        let free = platform::free(&dir).unwrap();
+        assert!(space(&dir, free).is_err());
+        // https-only outside loopback test server.
+        let plain = File { url: "http://example.invalid/f", size: 3, sha256: "" };
+        assert!(get(&plain, &dir.join("x"), &Stop::default(), &mut |_| {}).unwrap_err().contains("secure"));
+        // Oversized partial file is discarded.
+        let p = dir.join("over");
+        let part = dir.join("over.part");
+        fs::write(&part, b"abcd").unwrap();
+        let f = serve(vec![]);
+        assert!(get(&f, &p, &Stop::default(), &mut |_| {}).is_err() && !part.exists());
+        // Bad Content-Range on 206 is rejected and discarded.
+        fs::write(&part, b"a").unwrap();
+        let f = serve(vec![(true, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Length: 2\r\nConnection: close\r\n\r\nbc")]);
+        assert!(get(&f, &p, &Stop::default(), &mut |_| {}).is_err() && !part.exists());
+        // Mismatched Content-Length on 200 is rejected and discarded.
+        let f = serve(vec![(false, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabc")]);
+        assert!(get(&f, &p, &Stop::default(), &mut |_| {}).is_err() && !part.exists());
+        // Oversized streamed body without Content-Length is rejected before reporting > size.
+        let mut max_seen = 0;
+        let f = serve(vec![(false, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabcd")]);
+        assert!(get(&f, &p, &Stop::default(), &mut |n| max_seen = max_seen.max(n)).is_err() && !part.exists());
+        assert!(max_seen <= 3);
+
+        let zip = dir.join("bad.zip");
+        let out = dir.join("out");
+        // Entry count > 8192 rejected with BAD (not EOF).
+        let mut eocd = [0u8; 22];
+        eocd[..4].copy_from_slice(b"PK\x05\x06");
+        eocd[8..10].copy_from_slice(&8193u16.to_le_bytes());
+        eocd[10..12].copy_from_slice(&8193u16.to_le_bytes());
+        fs::write(&zip, eocd).unwrap();
+        assert_eq!(unzip(&zip, &out, &|_| true), Err(BAD.into()));
+        // Encrypted entry rejected.
+        let mut enc = archive("a", false, false);
+        let cd = enc.len() - 22 - 47;
+        enc[cd + 8] |= 1;
+        fs::write(&zip, &enc).unwrap();
+        assert!(unzip(&zip, &out, &|_| true).is_err());
+        // Bad CRC rejected and extracted file removed.
+        let mut bad_crc = archive("a", false, false);
+        let cd = bad_crc.len() - 22 - 47;
+        bad_crc[cd + 16] ^= 0xff;
+        fs::write(&zip, &bad_crc).unwrap();
+        assert!(unzip(&zip, &out, &|_| true).is_err() && !out.join("a").exists());
+        // Local name mismatch rejected.
+        let mut mismatch = archive("a", false, false);
+        mismatch[30] = b'b';
+        fs::write(&zip, &mismatch).unwrap();
+        assert!(unzip(&zip, &out, &|_| true).is_err());
+        // Total uncompressed size > 2 GiB rejected before extraction (even when want is false).
+        let mut cds = vec![];
+        for i in 0..3u8 {
+            let mut c = [0u8; 46];
+            c[..4].copy_from_slice(b"PK\x01\x02");
+            c[24..28].copy_from_slice(&900_000_000u32.to_le_bytes());
+            c[28] = 1;
+            cds.extend_from_slice(&c);
+            cds.push(b'a' + i);
+        }
+        let mut e = [0u8; 22];
+        e[..4].copy_from_slice(b"PK\x05\x06");
+        e[8..10].copy_from_slice(&3u16.to_le_bytes());
+        e[10..12].copy_from_slice(&3u16.to_le_bytes());
+        e[12..16].copy_from_slice(&(cds.len() as u32).to_le_bytes());
+        cds.extend_from_slice(&e);
+        fs::write(&zip, cds).unwrap();
+        assert_eq!(unzip(&zip, &out, &|_| false), Err(BAD.into()));
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

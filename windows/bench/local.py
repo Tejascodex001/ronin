@@ -36,6 +36,7 @@ def ask(what, extra):
 print('cores', os.cpu_count())
 o = run('get it', ['--get-brain'], wait=900)
 bad += 'Ok(())' not in o
+ask('first request after getting it, 2 threads', '-t 2 -tb 2')
 # Two threads: about what an old laptop has. The machine's processor is still a server's.
 for f in read.glob('*') if read.is_dir() else []:
     f.unlink()

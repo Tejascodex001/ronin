@@ -240,7 +240,11 @@ pub fn start(shell: Arc<dyn Shell>, make: Maker) -> Res<Link> {
                             // Started once, so a part that is missing on this computer is known now and not at the first request.
                             let r = local::get(&leave, &mut tell).and_then(|_| {
                                 tell("Trying it out".into());
-                                local::door(&leave, None, &|_| {}).map(|_| ()).map_err(|e| e.say())
+                                local::door(&leave, None, &|_| {}).map_err(|e| e.say())?;
+                                // Read now and kept on the disk, so not even the first request waits for it.
+                                tell("Getting ready for the first request".into());
+                                crate::brain::first_read(&leave);
+                                Ok(())
                             });
                             let (text, ok) = match r {
                                 Ok(_) => ("The brain on this PC is ready.".into(), true),

@@ -189,9 +189,22 @@ mod tests {
     }
     #[test]
     fn knows_a_claim() {
-        assert!(claims("Fixed the typo.") && claims("I've moved it.") && !claims("There is no typo in it, so I left it as it is."));
+        assert!(claims("Fixed the typo.") && claims("I've moved it.") && !claims("There is no typo in it, so I left it as it is.") && !claims("I've fixed nothing."));
         assert!(wants("Fix the typo in ~/a.txt") && !wants("Why was the bridge moved?") && !wants("Write a short poem about rain"));
         assert!(fine("OK.") && fine("**OK**") && !fine("OK, but one thing"));
         assert!(sees("open the article") && !sees("show me how to do it"));
+    }
+    #[test]
+    fn due_redirect_and_scroll() {
+        let ok_cmd = did("run_command", json!({"command": "npm test"}), "ok");
+        let bad_cmd = did("run_command", json!({"command": "npm test"}), "Exit code 1\nboom");
+        assert!(!due(&[ok_cmd.clone()], &"a".repeat(160)));
+        assert!(due(&[ok_cmd], &"a".repeat(161)));
+        assert!(due(&[bad_cmd], "hi"));
+        assert!(!made(&did("run_command", json!({"command": "grep foo a.txt > /dev/null"}), "ok")));
+        let look = did("look_at_screen", json!({}), "App: X");
+        let scroll = did("scroll", json!({}), "Scrolled.");
+        assert!(only(&[look.clone()], "scroll down"));
+        assert!(!only(&[look, scroll], "scroll down"));
     }
 }

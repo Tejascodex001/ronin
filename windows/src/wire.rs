@@ -942,6 +942,71 @@ mod review {
         let w = Wire::new(Stop::default(), Box::new(|_| Some("abc12".into())), true);
         assert!(!w.scrub("invalid abc12", &local::mind()).contains("abc12"));
     }
+
+    #[test]
+    fn headers_status_and_stream_guards() {
+        let w = Wire::new(Stop::default(), Box::new(|_| Some("secret".into())), true);
+        let http_m = Mind { name: "x".into(), url: "http://example.com/v1".into(), model: "m".into(), kind: "openai".into() };
+        let ftp_m = Mind { url: "ftp://example.com/v1".into(), ..http_m.clone() };
+        let w_nokey = Wire::new(Stop::default(), Box::new(|_| None), true);
+        assert!(matches!(w.headers(&http_m), Err(Trouble::BadAddress(_))));
+        assert!(matches!(w_nokey.headers(&ftp_m), Err(Trouble::BadAddress(_))));
+        assert!(!Trouble::Declined(http_m.clone()).pass_on());
+        assert!(spent("quota exceeded"));
+        assert!(Trouble::Status(429, "quota exceeded".into(), http_m).say().contains("used up"));
+
+        let ask = Ask { system: "", talk: &[], tools: &[&READY], quiet: false, words: 20, effort: "", patience: 0, ponder: 0.0 };
+        // Error object inside SSE stream fails with Trouble::Status.
+        let err_sse = "data: {\"error\":{\"code\":429,\"message\":\"slow down\"}}\n\ndata: [DONE]\n\n";
+        let r = ureq::http::Response::new(ureq::Body::builder().data(err_sse));
+        assert!(matches!(w.listen(r, &local::mind(), &ask, 0.0, &mut |_| {}), Err(Halt::Bad(Trouble::Status(429, _, _)))));
+
+        // Truncated (finish_reason=length) tool call args are not mended.
+        let trunc = format!("data: {}\n\n", json!({"choices":[{"finish_reason":"length","delta":{"tool_calls":[{"index":0,"function":{"name":"ready","arguments":"{\"a\":1"}}]}}]}));
+        let r = ureq::http::Response::new(ureq::Body::builder().data(trunc));
+        let rep = w.listen(r, &local::mind(), &ask, 0.0, &mut |_| {}).ok().unwrap();
+        assert_eq!(rep.calls[0].args, "{\"a\":1");
+
+        // Markup tool call is ignored when ask.quiet is true.
+        let quiet_ask = Ask { quiet: true, ..ask.clone() };
+        let mu = format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices":[{"delta":{"content":"<tool_call>{\"name\":\"ready\",\"arguments\":{}}</tool_call>"}}]}));
+        let r = ureq::http::Response::new(ureq::Body::builder().data(mu));
+        let rep = w.listen(r, &local::mind(), &quiet_ask, 0.0, &mut |_| {}).ok().unwrap();
+        assert!(rep.calls.is_empty());
+
+        // Stream over 64 MB is aborted.
+        struct Flood(usize);
+        impl std::io::Read for Flood {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 == 0 { return Ok(0); }
+                let n = buf.len().min(self.0);
+                buf[..n].fill(b'\n');
+                self.0 -= n;
+                Ok(n)
+            }
+        }
+        let r = ureq::http::Response::new(ureq::Body::builder().reader(Flood(65_000_000)));
+        assert!(matches!(w.listen(r, &local::mind(), &ask, 0.0, &mut |_| {}), Err(Halt::Bad(Trouble::Line(_, msg))) if msg.contains("far too much")));
+    }
+
+    #[test]
+    fn proxy_only_for_remote_https() {
+        if std::env::var_os("RONIN_TEST_WIRE_PROXY").is_none() {
+            let ok = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "wire::review::proxy_only_for_remote_https"])
+                .env("RONIN_TEST_WIRE_PROXY", "1")
+                .env("HTTPS_PROXY", "http://127.0.0.1:9")
+                .env("HTTP_PROXY", "http://127.0.0.1:9")
+                .env_remove("NO_PROXY").env_remove("no_proxy")
+                .status().unwrap().success();
+            assert!(ok);
+            return;
+        }
+        let m = |url: &str| Mind { name: "x".into(), url: url.into(), model: "m".into(), kind: "openai".into() };
+        assert!(Wire::proxy(&m("http://api.example.com/v1")).is_none());
+        assert!(Wire::proxy(&m("https://127.0.0.1:8443/v1")).is_none());
+        assert!(Wire::proxy(&m("https://api.example.com/v1")).is_some());
+    }
 }
 
 #[test]

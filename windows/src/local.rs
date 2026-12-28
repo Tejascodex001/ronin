@@ -85,10 +85,10 @@ impl Kind {
 pub(crate) fn choose(memory: u64, cores: usize) -> Option<usize> {
     KINDS.iter().position(|k| memory >= k.needs.0 && cores >= k.needs.1)
 }
-// The packed 2B server uses about 2 GiB resident. Leave another GiB for other programs.
-// Always spare the extra half GiB on 4 GiB machines, even just after boot.
+// The packed 2B server uses about 2 GiB resident, half a GiB more than the lean one, which answered as fast on a
+// PC with two threads (bench/lowend.py). So up to 8 GiB he is always lean; above, when less than 3 GiB are free.
 fn thrifty(total: u64, free: u64) -> bool {
-    total != 0 && (total <= 4 * GB || free < 3 * GB)
+    total != 0 && (total <= 8 * GB || free < 3 * GB)
 }
 fn kind() -> Option<&'static Kind> {
     if let Some(k) = KINDS.iter().find(|k| k.here()) {
@@ -443,8 +443,8 @@ mod tests {
     }
     #[test]
     fn memory_limits() {
-        for (total, always, known) in [(0, false, false), (1, true, true), (4 * GB - 1, true, true),
-            (4 * GB, true, true), (4 * GB + 1, false, true), (u64::MAX, false, true)] {
+        for (total, always, known) in [(0, false, false), (1, true, true), (8 * GB - 1, true, true),
+            (8 * GB, true, true), (8 * GB + 1, false, true), (u64::MAX, false, true)] {
             for (free, low) in [(0, true), (3 * GB - 1, true), (3 * GB, false), (3 * GB + 1, false), (u64::MAX, false)] {
                 assert_eq!(thrifty(total, free), always || known && low, "{total} {free}");
             }

@@ -73,7 +73,12 @@ pub fn run() -> bool {
     if has("--get-brain") {
         let t = std::time::Instant::now();
         println!("{:?}", crate::local::offer());
-        println!("{:?}  ({:.1?})", crate::local::get(&Default::default(), &mut |t| println!("  step: {t}")), t.elapsed());
+        let got = crate::local::get(&Default::default(), &mut |t| println!("  step: {t}"));
+        if got.is_ok() {
+            crate::brain::first_read(&Default::default());
+            crate::local::end();
+        }
+        println!("{got:?}  ({:.1?})", t.elapsed());
     }
     for i in (0..args.len()).filter(|&i| args[i] == "--guard" && i + 1 < args.len()) {
         let c = &args[i + 1];

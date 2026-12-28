@@ -27,6 +27,8 @@ const OLD: [char; 32] = [
 fn decode(b: &[u8]) -> Option<(String, Kind)> {
     let wide = |b: &[u8], f: fn([u8; 2]) -> u16| String::from_utf16(&b.chunks_exact(2).map(|c| f([c[0], c[1]])).collect::<Vec<_>>()).ok();
     match b {
+        // Half a letter at the end: writing it back would lose it.
+        [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..] if b.len() % 2 == 1 => None,
         [0xEF, 0xBB, 0xBF, r @ ..] => std::str::from_utf8(r).ok().map(|s| (s.to_string(), Kind::Marked)),
         [0xFF, 0xFE, r @ ..] => wide(r, u16::from_le_bytes).map(|s| (s, Kind::Wide)),
         [0xFE, 0xFF, r @ ..] => wide(r, u16::from_be_bytes).map(|s| (s, Kind::WideBig)),
@@ -536,6 +538,7 @@ mod tests {
             assert_eq!(encode(&s, k), b);
         }
         assert!(decode(b"a\0b").is_none());
+        assert!(decode(&[0xFF, 0xFE, b'a', 0, b'x']).is_none() && decode(&[0xFE, 0xFF, 0]).is_none());
         assert_eq!(encode("日", Kind::Old)[..3], [0xEF, 0xBB, 0xBF]);
     }
     #[test]
@@ -544,5 +547,79 @@ mod tests {
         let long = vec!["x".repeat(100); 1000].join("\n");
         assert!(lines(&long, 1, None).contains("[Read on with from 223.]"), "{}", crate::text::last(&lines(&long, 1, None), 60));
         assert!(near("one\n  let total = price * 2;\nend", "let total = price * 3;").contains("lines 1 to 3"));
+    }
+    #[test]
+    fn guards_keep_and_walk() {
+        if std::env::var_os("RONIN_TEST_FILES").is_none() {
+            let root = std::env::temp_dir().join(format!("ronin-files-{}", std::process::id()));
+            let home = root.join("home");
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&home).unwrap();
+            let ok = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "files::tests::guards_keep_and_walk"])
+                .env("RONIN_TEST_FILES", "1").env("HOME", &home).env("USERPROFILE", &home)
+                .status().unwrap().success();
+            let _ = std::fs::remove_dir_all(&root);
+            assert!(ok);
+            return;
+        }
+        struct Bin(std::sync::atomic::AtomicUsize);
+        impl Shell for Bin {
+            fn open_url(&self, _: &str) -> crate::desk::Res<()> { Ok(()) }
+            fn open_file(&self, _: &Path) -> crate::desk::Res<()> { Ok(()) }
+            fn trash(&self, p: &Path) -> crate::desk::Res<()> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = std::fs::remove_file(p);
+                Ok(())
+            }
+            fn clipboard(&self) -> crate::desk::Res<String> { Ok(String::new()) }
+            fn set_clipboard(&self, _: &str) -> crate::desk::Res<()> { Ok(()) }
+            fn volume(&self) -> crate::desk::Res<(u32, bool)> { Ok((50, false)) }
+            fn set_volume(&self, _: Option<u32>, _: Option<bool>) -> crate::desk::Res<()> { Ok(()) }
+            fn media(&self, _: &str) -> crate::desk::Res<()> { Ok(()) }
+            fn notify(&self, _: &str, _: &str) {}
+            fn key(&self, _: &str) -> Option<String> { None }
+            fn set_key(&self, _: &str, _: Option<&str>) -> crate::desk::Res<()> { Ok(()) }
+        }
+        let home = paths::home();
+        let work = home.join("work");
+        let desk = home.join("Desktop");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&desk).unwrap();
+        let shell = Bin(std::sync::atomic::AtomicUsize::new(0));
+        let secret_file = work.join("id_rsa");
+        std::fs::write(&secret_file, "secret").unwrap();
+        assert_eq!(read(&secret_file, 1, None), LOCKED);
+        let huge = work.join("huge.txt");
+        std::fs::File::create(&huge).unwrap().set_len(BIGGEST + 1).unwrap();
+        assert!(read(&huge, 1, None).contains("too big to read"));
+        let mut kept = HashSet::new();
+        assert_eq!(write(&home.join(".bashrc"), "x", false, &mut kept, &shell), SETTINGS);
+        assert!(write(&work.join("fake.pdf"), "hi", false, &mut kept, &shell).contains("no real .pdf file"));
+        assert!(!work.join("fake.pdf").exists());
+        let note = work.join("note.txt");
+        std::fs::write(&note, "dup\ndup\n").unwrap();
+        assert!(edit(&note, "dup", "one", false, &mut kept, &shell).contains("there 2 times"));
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), "dup\ndup\n");
+        let r = write(&note, "new\n", false, &mut kept, &shell);
+        assert!(r.contains("Recycle Bin"), "{r}");
+        assert_eq!(shell.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let sub = work.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert!(movefile(&work, &sub.join("into")).contains("can't go into itself"));
+        let other = work.join("other.txt");
+        std::fs::write(&other, "keep").unwrap();
+        assert!(movefile(&note, &other).contains("Something is already at"));
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep");
+        assert!(trash(&desk, &shell).contains("main folder"));
+        assert!(find("id_rsa", &work).starts_with("Nothing called"));
+        #[cfg(unix)]
+        {
+            let target_dir = home.join("ext");
+            std::fs::create_dir_all(&target_dir).unwrap();
+            std::fs::write(target_dir.join("needle.txt"), "x").unwrap();
+            std::os::unix::fs::symlink(&target_dir, work.join("lnk")).unwrap();
+            assert!(find("needle", &work).starts_with("Nothing called"));
+        }
     }
 }

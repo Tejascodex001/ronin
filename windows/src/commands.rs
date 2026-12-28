@@ -156,3 +156,46 @@ fn review_cancelled_before_launch() {
     stop.store(true, SeqCst);
     assert!(run("echo hello", Path::new("no-such-folder"), 60, &stop, &|_| {}).starts_with("Stopped"));
 }
+
+#[test]
+fn limits_and_stop_during_run() {
+    let dir = std::env::temp_dir();
+    assert!(run(&"a".repeat(24_001), &dir, 10, &Stop::default(), &|_| {}).starts_with("Nothing was done: that command is too long"));
+    let missing = dir.join(format!("ronin-no-such-{}", std::process::id()));
+    assert!(run("echo hi", &missing, 10, &Stop::default(), &|_| {}).starts_with("Nothing was done: there is no folder"));
+    let stop = Stop::default();
+    let s2 = stop.clone();
+    let t0 = Instant::now();
+    let th = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        s2.store(true, SeqCst);
+    });
+    let res = run(if cfg!(windows) { "Start-Sleep 30" } else { "sleep 30" }, &dir, 10, &stop, &|_| {});
+    th.join().unwrap();
+    assert!(res.starts_with("Stopped after the user asked"), "{res}");
+    assert!(t0.elapsed().as_secs() < 5);
+    #[cfg(not(windows))]
+    {
+        let out = run("head -c 15000 /dev/zero | tr '\\0' a", &dir, 10, &Stop::default(), &|_| {});
+        assert!(out.starts_with("[The first part is left out.]"), "{}", out.len());
+    }
+    let buf = Arc::new(Mutex::new(vec![]));
+    let data = vec![b'x'; 2_050_000];
+    drain(std::io::Cursor::new(data), Arc::downgrade(&buf)).join().unwrap();
+    assert!(buf.lock().unwrap().len() < 2_000_000);
+}
+
+#[test]
+fn strips_ronin_env() {
+    if std::env::var_os("RONIN_TEST_ENV_STRIP").is_none() {
+        let ok = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "commands::strips_ronin_env"])
+            .env("RONIN_TEST_ENV_STRIP", "1").env("RONIN_SECRET", "hunter2")
+            .status().unwrap().success();
+        assert!(ok);
+        return;
+    }
+    let cmd = if cfg!(windows) { "echo $env:RONIN_SECRET" } else { "printf '%s' \"$RONIN_SECRET\"" };
+    let out = run(cmd, &std::env::temp_dir(), 10, &Stop::default(), &|_| {});
+    assert!(!out.contains("hunter2"), "{out}");
+}

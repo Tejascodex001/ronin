@@ -76,7 +76,7 @@ Kani v0.69.0 installed and ran on this Mac (`aarch64-apple-darwin`). CBMC handle
 - **Notes on existing tests in `src/local.rs`:**
   - `adds_is_right_for_every_short_list` states the exact right contract for `adds`, though `adds` compares 64-bit hashes (`DefaultHasher`), not raw JSON values.
   - `a_model_that_fits` only sampled memory in `0.5 GiB` steps up to `19.5 GiB` and cores `0..12` (now superseded by the Kani proof over all `u64` and `usize`). It also checks `sha256.len() == 64` without checking that every char is hex.
-  - Minor message mismatch: `local.rs:109` and `local.rs:115` say `(it needs 4 GB)`, while `KINDS[1].needs.0` is `7 * GB / 2` (`3.5 GiB`).
+  - The message says a brain needs 4 GB while the rule asks for 3.5 GiB: a PC sold with 4 GB reports a little less, so that is on purpose.
 
 ## Kani Verification Status
 
@@ -95,3 +95,12 @@ Kani v0.69.0 installed and ran on this Mac (`aarch64-apple-darwin`). CBMC handle
 All 16 real bugs reported in the first pass were fixed by the parent and converted to passing regression tests with near-variant checks (and the 1 `quick::note` probe was confirmed intentional by design and replaced). One more was found in the second pass and is fixed too:
 
 1. `screen::command_like`: `ms-msdt:/id PCWDiagnostic` in the Explorer's address bar got past the check.
+
+## Do the Tests Notice Faults?
+
+A test that never fails proves nothing, so faults were planted in the code on purpose, one at a time.
+
+- 109 small faults in the safety rules and the main decisions: 106 made a test fail. Two of the others change nothing a user could notice. One (a link that leads to a network path) can only be tested on Windows and has no test yet.
+- 12 more faults, chosen by someone who had not written the tests: 9 were noticed at first. Tests were added for the other 3, and now all 12 are noticed.
+
+This is a sample too: it shows that the tests look closely, not that no fault is left.

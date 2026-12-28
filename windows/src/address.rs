@@ -55,7 +55,7 @@ pub fn tidy(raw: &str) -> Option<String> {
         return None;
     }
     if !has(&s, "^[a-z]+://") {
-        let out = place(&format!("http://{s}")) == Some(Place::Outside) && !s.contains(':');
+        let out = place(&format!("http://{s}")) == Some(Place::Outside) && (!s.contains(':') || has(&s, "^[^/]+:443(?:/|$)"));
         s = format!("{}{s}", if out { "https://" } else { "http://" });
     }
     let u = url::Url::parse(&s).ok()?;
@@ -82,7 +82,7 @@ mod tests {
     }
     #[test]
     fn tidies() {
-        for (a, b) in [("api.openai.com", Some("https://api.openai.com/v1")), ("localhost:11434", Some("http://localhost:11434/v1")), ("https://x.com/v1/chat/completions/", Some("https://x.com/v1")), ("https://a:b@x.com", None), ("", None), ("192.168.1.5:8080/", Some("http://192.168.1.5:8080/v1"))] {
+        for (a, b) in [("api.openai.com", Some("https://api.openai.com/v1")), ("localhost:11434", Some("http://localhost:11434/v1")), ("https://x.com/v1/chat/completions/", Some("https://x.com/v1")), ("https://a:b@x.com", None), ("", None), ("192.168.1.5:8080/", Some("http://192.168.1.5:8080/v1")), ("api.openai.com:443", Some("https://api.openai.com:443/v1")), ("shop.local:4430", Some("http://shop.local:4430/v1"))] {
             assert_eq!(tidy(a).as_deref(), b, "{a}");
         }
     }

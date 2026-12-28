@@ -237,7 +237,7 @@ class SoakBrain:
                 ms = body.get('messages', [])
                 u = max(i for i, m in enumerate(ms) if m.get('role') == 'user' and not str(m.get('content', '')).startswith('(The app'))
                 user_text = str(ms[u].get('content', ''))
-                m = re.search(r'\[(SOAK-\d{3}-[a-z]+)\]', user_text)
+                m = re.search(r'\[(SOAK-\d{3,}-[a-z]+)\]', user_text)
                 if not m or m.group(1) not in parent.scripts:
                     return self.send_bytes(200, sse_bytes(f'SCRIPT BROKE: unknown tag in {user_text[:120]!r}'), 'text/event-stream')
                 tag = m.group(1)

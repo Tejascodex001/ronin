@@ -302,4 +302,39 @@ mod tests {
             assert_eq!(maths(q), None, "{q}");
         }
     }
+    #[test]
+    fn limits_and_close_guards() {
+        assert_eq!(maths(&format!("1+{}1", "-".repeat(205))), None);
+        assert_eq!(remind("remind me in 1441 minutes to pay"), None);
+        assert!(remind("remind me in 1440 minutes to pay").is_some());
+        let mut h = hands();
+        assert_eq!(act(&mut h, &format!("note that {}", "a".repeat(111))), None);
+        struct TwoDesk(Vec<crate::desk::Win>);
+        impl crate::desk::Desk for TwoDesk {
+            fn windows(&mut self) -> crate::desk::Res<Vec<crate::desk::Win>> { Ok(self.0.clone()) }
+            fn look(&mut self, _: u64) -> crate::desk::Res<crate::desk::Look> { Err("no".into()) }
+            fn picture(&mut self, _: u64, _: u32) -> crate::desk::Res<Vec<u8>> { Err("no".into()) }
+            fn press(&mut self, _: u64, _: u32, _: crate::desk::Press) -> crate::desk::Res<bool> { Ok(false) }
+            fn press_at(&mut self, _: u64, _: i32, _: i32, _: crate::desk::Press) -> crate::desk::Res<bool> { Ok(false) }
+            fn write(&mut self, _: u64, _: u32, _: &str, _: bool) -> crate::desk::Res<String> { Err("no".into()) }
+            fn type_text(&mut self, _: u64, _: &str) -> crate::desk::Res<()> { Ok(()) }
+            fn keys(&mut self, _: u64, _: &str) -> crate::desk::Res<()> { Ok(()) }
+            fn scroll(&mut self, _: u64, _: Option<u32>, _: crate::desk::Way, _: u32) -> crate::desk::Res<()> { Ok(()) }
+            fn drag(&mut self, _: u64, _: (i32, i32), _: (i32, i32)) -> crate::desk::Res<()> { Ok(()) }
+            fn front(&mut self, _: u64) -> crate::desk::Res<()> { Ok(()) }
+            fn close(&mut self, _: u64) -> crate::desk::Res<()> { Ok(()) }
+            fn apps(&mut self) -> crate::desk::Res<Vec<String>> { Ok(vec![]) }
+            fn open_app(&mut self, _: &str) -> crate::desk::Res<crate::desk::Win> { Err("no".into()) }
+            fn user_busy(&mut self) -> bool { false }
+        }
+        use std::sync::Arc;
+        let wins = vec![
+            crate::desk::Win { id: 1, app: "Dup".into(), exe: "a.exe".into(), ..Default::default() },
+            crate::desk::Win { id: 2, app: "Dup".into(), exe: "b.exe".into(), ..Default::default() },
+            crate::desk::Win { id: 3, app: "Admin".into(), exe: "admin.exe".into(), locked: true, ..Default::default() },
+        ];
+        let mut h = Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Box::new(move || Ok(Box::new(TwoDesk(wins.clone())))));
+        assert_eq!(act(&mut h, "close Dup"), None);
+        assert_eq!(act(&mut h, "close Admin"), None);
+    }
 }

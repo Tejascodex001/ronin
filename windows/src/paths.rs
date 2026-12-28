@@ -183,3 +183,45 @@ fn review_invalid_profile_is_not_missing() {
         assert_eq!(own_home(&me.parent().unwrap().join(suffix), &me), None);
     }
 }
+
+#[test]
+fn tidy_keeps_root() {
+    assert_eq!(tidy(Path::new("/../a")), PathBuf::from("/a"));
+}
+
+#[test]
+fn may_change_blocks_links_hidden_ps_and_library() {
+    if std::env::var_os("RONIN_TEST_MAY_CHANGE").is_none() {
+        let root = std::env::temp_dir().join(format!("ronin-maychange-{}", std::process::id()));
+        let home = root.join("home");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&home).unwrap();
+        let ok = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "paths::may_change_blocks_links_hidden_ps_and_library"])
+            .env("RONIN_TEST_MAY_CHANGE", "1").env("HOME", &home).env("USERPROFILE", &home)
+            .status().unwrap().success();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(ok);
+        return;
+    }
+    let home = home();
+    let work = home.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let secret_file = work.join("id_rsa");
+    std::fs::write(&secret_file, "key").unwrap();
+    assert!(may_change(&work.join("ok.txt")));
+    assert!(!may_change(&home.join(".bashrc")));
+    assert!(!may_change(&home.join("work/WindowsPowerShell/profile.ps1")));
+    assert!(!may_change(&home.join("Library/LaunchAgents/x.plist")));
+    #[cfg(unix)]
+    {
+        let link = work.join("innocent.txt");
+        std::os::unix::fs::symlink(&secret_file, &link).unwrap();
+        assert!(!may_change(&link));
+        // A name that speaks of passwords is enough, wherever the link leads.
+        std::fs::write(work.join("plain.txt"), "x").unwrap();
+        let link = work.join("passwords.txt");
+        std::os::unix::fs::symlink(work.join("plain.txt"), &link).unwrap();
+        assert!(!may_change(&link));
+    }
+}
