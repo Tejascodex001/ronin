@@ -39,9 +39,16 @@ fn find(d: &mut WinDesk, name: &str) -> Res<u64> {
 }
 fn look(d: &mut WinDesk, h: u64, label: &str) -> Res<Look> {
     let start = Instant::now();
-    let l = d
-        .look(h)
-        .map_err(|e| format!("look {label}  {:.2?}  {e}", start.elapsed()))?;
+    // As patient as the core is with a window that is still starting.
+    let l = loop {
+        match d.look(h) {
+            Err(e) if start.elapsed().as_secs() < 6 => {
+                println!("look {label}  {:.2?}  {e}", start.elapsed());
+                pause(250)
+            }
+            r => break r.map_err(|e| format!("look {label}  {:.2?}  {e}", start.elapsed()))?,
+        }
+    };
     println!(
         "look {label}  {:.2?}  {} items  cut={}",
         start.elapsed(),

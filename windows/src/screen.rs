@@ -250,6 +250,19 @@ pub(crate) fn touch(h: &mut Hands, id: u64, i: &Item, how: Press) -> Result<bool
 }
 /// Fresh eyes on a window; answers with the old look.
 pub(crate) fn again(h: &mut Hands, id: u64) -> Result<Option<Seen>, String> {
+    let t0 = Instant::now();
+    loop {
+        match once(h, id) {
+            Err(e) if slow(&e) && t0.elapsed().as_secs() < 6 && !stopped(h) => rest(h, 250),
+            r => return r,
+        }
+    }
+}
+/// Busy, but not gone: opening something for the first time on a slow disk takes a few seconds.
+fn slow(e: &str) -> bool {
+    ["not responding", "took too long", "still busy"].iter().any(|w| e.contains(w))
+}
+fn once(h: &mut Hands, id: u64) -> Result<Option<Seen>, String> {
     let mut look = h.desk()?.look(id)?;
     if silent(&look) {
         // A window that can't be read this way stays as it is.
@@ -333,10 +346,10 @@ fn after(h: &mut Hands, id: u64, did: &str) -> String {
             _ if gone => return format!("{did} The window is closed now."),
             _ => id,
         };
-        let old = match again(h, to) {
+        let old = match once(h, to) {
             Ok(o) => o,
-            // Busy with what it was just told, such as opening a dialog for the first time on a slow disk. What comes of it is what matters.
-            Err(e) if e.contains("not responding") && t0.elapsed().as_secs() < 8 => {
+            // Busy with what it was just told. What comes of it is what matters.
+            Err(e) if slow(&e) && t0.elapsed().as_secs() < 10 => {
                 waits.push(250);
                 continue;
             }

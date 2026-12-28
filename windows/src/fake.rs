@@ -86,12 +86,14 @@ pub struct TestDesk {
     sent: u32,
     numbers: bool,
     silent: bool,
+    /// So many looks fail, because the window is still starting.
+    busy: u32,
 }
 impl TestDesk {
     /// It names nothing, and only its picture has words.
     #[cfg(test)]
     pub fn silent() -> Self {
-        TestDesk { silent: true, ..Default::default() }
+        TestDesk { silent: true, busy: 4, ..Default::default() }
     }
     fn win() -> Win {
         Win { id: 1, app: "Test".into(), exe: "test.exe".into(), title: "Test".into(), front: true, ..Default::default() }
@@ -102,6 +104,10 @@ impl Desk for TestDesk {
         Ok(vec![Self::win()])
     }
     fn look(&mut self, _: u64) -> Res<Look> {
+        if self.busy > 0 {
+            self.busy -= 1;
+            return Err(if self.busy % 2 == 0 { "That window is not responding." } else { "The last window is still busy. Try again shortly." }.into());
+        }
         if self.silent {
             let items = vec![Item { id: 1, kind: "button".into(), name: "Close".into(), enabled: true, works: true, at: (300, 0, 40, 20), ..Default::default() }];
             return Ok(Look { win: Self::win(), url: None, items, cut: false });
