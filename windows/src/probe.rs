@@ -1,104 +1,413 @@
-//! The smallest proof that Ronin can work a real window: read its controls, type into one, press another.
-use std::time::{Duration, Instant};
-use windows::core::{Interface, BSTR};
-use windows::Win32::Foundation::{HWND, LPARAM};
-use windows::Win32::System::Com::*;
-use windows::Win32::UI::Accessibility::*;
-use windows::Win32::UI::WindowsAndMessaging::*;
+//! Use the same desk and shell as the core. Only the test windows know Win32 controls.
+use crate::{
+    desk::*,
+    win::{self, WinDesk, WinShell},
+};
+use std::{
+    process::{Child, Command},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+use windows::{
+    core::{w, HSTRING},
+    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+};
 
-type R<T> = Result<T, Box<dyn std::error::Error>>;
-
-struct Item {
-    kind: i32,
-    name: String,
-    el: IUIAutomationElement,
+fn pause(ms: u64) {
+    sleep(Duration::from_millis(ms))
 }
-
-unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
-    let list = &mut *(l.0 as *mut Vec<(isize, String)>);
-    if IsWindowVisible(h).as_bool() {
-        let mut b = [0u16; 512];
-        let n = GetWindowTextW(h, &mut b);
-        if n > 0 {
-            list.push((h.0 as isize, String::from_utf16_lossy(&b[..n as usize])));
-        }
-    }
-    true.into()
-}
-
-fn windows_open() -> Vec<(isize, String)> {
-    let mut v: Vec<(isize, String)> = vec![];
-    unsafe { let _ = EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize)); }
-    v
-}
-
-fn find(word: &str) -> R<HWND> {
-    let end = Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Some(w) = windows_open().into_iter().find(|w| w.1.to_lowercase().contains(word)) {
-            println!("window: {}", w.1);
-            return Ok(HWND(w.0 as *mut _));
-        }
-        if Instant::now() > end {
-            return Err(format!("no window with '{word}'. Open: {:?}", windows_open()).into());
-        }
-        std::thread::sleep(Duration::from_millis(200));
+fn ensure(ok: bool, why: &str) -> Res<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err(why.into())
     }
 }
-
-unsafe fn read(ui: &IUIAutomation, h: HWND) -> R<Vec<Item>> {
-    let c = ui.CreateCacheRequest()?;
-    c.AddProperty(UIA_ControlTypePropertyId)?;
-    c.AddProperty(UIA_NamePropertyId)?;
-    let all = ui.ElementFromHandle(h)?.FindAllBuildCache(TreeScope_Descendants, &ui.ControlViewCondition()?, &c)?;
-    let mut v = vec![];
-    for i in 0..all.Length()? {
-        let el = all.GetElement(i)?;
-        v.push(Item { kind: el.CachedControlType()?.0, name: String::from_utf16_lossy(&el.CachedName()?), el });
-    }
-    Ok(v)
-}
-
-pub fn run() -> R<()> {
-    unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-        println!("windows open at start: {:?}", windows_open());
-        let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
-
-        let mut pad = std::process::Command::new("notepad.exe").spawn()?;
-        let h = find("notepad")?;
-        std::thread::sleep(Duration::from_millis(800));
-        let t = Instant::now();
-        let l = read(&ui, h)?;
-        println!("notepad: {} controls in {:?}", l.len(), t.elapsed());
-        for i in &l { println!("  {} {:?}", i.kind, i.name); }
-        let page = l.iter().find(|i| i.kind == UIA_DocumentControlTypeId.0 || i.kind == UIA_EditControlTypeId.0).ok_or("no text field")?;
-        let v: IUIAutomationValuePattern = page.el.GetCurrentPattern(UIA_ValuePatternId)?.cast()?;
-        v.SetValue(&BSTR::from("Hello from Ronin"))?;
-        let got = String::from_utf16_lossy(&v.CurrentValue()?);
-        println!("typed: {got:?}");
-        if got.trim_end() != "Hello from Ronin" { return Err("the text did not arrive".into()); }
-        let _ = pad.kill();
-
-        let _calc = std::process::Command::new("calc.exe").spawn()?;
-        let h = find("calculator")?;
-        std::thread::sleep(Duration::from_millis(1500));
-        let t = Instant::now();
-        let l = read(&ui, h)?;
-        println!("calculator: {} controls in {:?}", l.len(), t.elapsed());
-        for name in ["Seven", "Plus", "Five", "Equals"] {
-            let b = l.iter().find(|i| i.name == name || i.name == match name { "Seven" => "7", "Plus" => "Add", "Five" => "5", x => x });
-            let b = b.ok_or_else(|| format!("no button {name}: {:?}", l.iter().map(|i| &i.name).collect::<Vec<_>>()))?;
-            let p: IUIAutomationInvokePattern = b.el.GetCurrentPattern(UIA_InvokePatternId)?.cast()?;
-            p.Invoke()?;
+fn find(d: &mut WinDesk, name: &str) -> Res<u64> {
+    let start = Instant::now();
+    while start.elapsed().as_secs() < 12 {
+        if let Some(w) = d
+            .windows()?
+            .iter()
+            .find(|w| w.title.to_lowercase().contains(&name.to_lowercase()))
+        {
+            return Ok(w.id);
         }
-        std::thread::sleep(Duration::from_millis(500));
-        let l = read(&ui, h)?;
-        let shown = l.iter().any(|i| i.name.trim() == "12" || i.name.contains("is 12"));
-        println!("7 + 5 = 12 on the display: {shown}");
-        let _ = PostMessageW(Some(h), WM_CLOSE, Default::default(), Default::default());
-        if !shown { return Err(format!("calculator does not show 12: {:?}", l.iter().map(|i| &i.name).collect::<Vec<_>>()).into()); }
+        pause(120)
     }
-    println!("probe passed");
+    Err(format!("Could not find {name}."))
+}
+fn look(d: &mut WinDesk, h: u64, label: &str) -> Res<Look> {
+    let start = Instant::now();
+    let l = d.look(h)?;
+    println!(
+        "look {label}  {:.2?}  {} items  cut={}",
+        start.elapsed(),
+        l.items.len(),
+        l.cut
+    );
+    ensure(
+        !l.items.is_empty() && l.items.len() <= 400,
+        "Unexpected item count.",
+    )?;
+    Ok(l)
+}
+fn item(l: &Look, f: impl Fn(&Item) -> bool) -> Res<u32> {
+    l.items
+        .iter()
+        .find(|i| f(i))
+        .map(|i| i.id)
+        .ok_or("Missing control.".into())
+}
+struct Program(Child);
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+fn launch(name: &str, args: &[&str]) -> Res<Program> {
+    Command::new(name)
+        .args(args)
+        .spawn()
+        .map(Program)
+        .map_err(|_| "Could not start the test program.".into())
+}
+fn own(arg: &str) -> Res<Program> {
+    launch(
+        std::env::current_exe()
+            .map_err(|_| "No program.")?
+            .to_str()
+            .ok_or("Bad name.")?,
+        &[arg],
+    )
+}
+fn pad(d: &mut WinDesk) -> Res<()> {
+    let _pad = launch("notepad.exe", &[])?;
+    let h = find(d, "Notepad")?;
+    pause(700);
+    let l = look(d, h, "Notepad")?;
+    let field = item(&l, |i| matches!(i.kind.as_str(), "field" | "document"))?;
+    ensure(
+        d.write(h, field, "Hello", true)?.trim_end() == "Hello",
+        "Cannot write.",
+    )?;
+    ensure(
+        d.write(h, field, " Ronin", false)?.trim_end() == "Hello Ronin",
+        "Cannot append.",
+    )
+}
+fn calculator(d: &mut WinDesk) -> Res<()> {
+    let _calc = launch("calc.exe", &[])?;
+    let h = find(d, "Calculator")?;
+    pause(1500);
+    let l = look(d, h, "Calculator")?;
+    for (a, b) in [
+        ("Seven", "7"),
+        ("Plus", "Add"),
+        ("Five", "5"),
+        ("Equals", "="),
+    ] {
+        d.press(h, item(&l, |i| i.name == a || i.name == b)?, Press::Once)?;
+    }
+    pause(500);
+    let answer = d
+        .look(h)?
+        .items
+        .iter()
+        .any(|i| i.name.trim() == "12" || i.name.contains("is 12"));
+    d.close(h)?;
+    ensure(answer, "Calculator did not show 12.")
+}
+unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        WM_COMMAND if w.0 == 42 => {
+            MessageBoxW(Some(h), w!("Ready"), w!("Probe dialog"), MB_OK);
+            LRESULT(0)
+        }
+        WM_APP => {
+            pause(15000);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(h, m, w, l),
+    }
+}
+pub unsafe fn fixture() -> windows::core::Result<()> {
+    let class = w!("RoninFixture");
+    let instance = windows::Win32::System::LibraryLoader::GetModuleHandleW(None)?.into();
+    RegisterClassW(&WNDCLASSW {
+        hInstance: instance,
+        lpszClassName: class,
+        lpfnWndProc: Some(proc),
+        ..Default::default()
+    });
+    let menu = CreateMenu()?;
+    let file = CreatePopupMenu()?;
+    AppendMenuW(file, MF_STRING, 42, w!("Open dialog"))?;
+    AppendMenuW(menu, MF_POPUP, file.0 as _, w!("&File"))?;
+    let h = CreateWindowExW(
+        Default::default(),
+        class,
+        w!("Probe controls"),
+        WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+        50,
+        50,
+        520,
+        470,
+        None,
+        Some(menu),
+        Some(instance),
+        None,
+    )?;
+    let child = |c, t, style, y, height| {
+        CreateWindowExW(
+            Default::default(),
+            c,
+            t,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(style),
+            20,
+            y,
+            310,
+            height,
+            Some(h),
+            None,
+            Some(instance),
+            None,
+        )
+    };
+    child(w!("BUTTON"), w!("Remember"), BS_AUTOCHECKBOX as _, 10, 32)?;
+    child(w!("EDIT"), w!(""), ES_PASSWORD as _, 55, 32)?;
+    let combo = child(w!("COMBOBOX"), w!(""), CBS_DROPDOWNLIST as _, 105, 150)?;
+    let list = child(
+        w!("LISTBOX"),
+        w!(""),
+        WS_VSCROLL.0 | LBS_NOTIFY as u32,
+        165,
+        180,
+    )?;
+    for i in 0..60 {
+        let name = HSTRING::from(format!("Choice {i}"));
+        let p = Some(LPARAM(name.as_ptr() as _));
+        if i < 3 {
+            SendMessageW(combo, CB_ADDSTRING, None, p);
+        }
+        SendMessageW(list, LB_ADDSTRING, None, p);
+    }
+    let mut msg = MSG::default();
+    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+        let _ = TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
     Ok(())
+}
+fn controls(d: &mut WinDesk, test: &str) -> Res<()> {
+    let _host = own("--fixture")?;
+    let h = find(d, "Probe controls")?;
+    pause(250);
+    let l = d.look(h)?;
+    match test {
+        "checkbox" => {
+            let i = item(&l, |i| i.kind == "checkbox")?;
+            d.press(h, i, Press::Once)?;
+            pause(120);
+            item(&d.look(h)?, |i| i.kind == "checkbox" && i.state == "on")?;
+        }
+        "combo" => {
+            let i = item(&l, |i| i.kind == "combo")?;
+            d.press(h, i, Press::Once)?;
+            pause(150);
+            item(&d.look(h)?, |i| i.kind == "combo" && i.state == "open")?;
+        }
+        "scroll" => {
+            item(&l, |i| i.name == "Choice 0")?;
+            d.scroll(h, None, Way::Bottom, 1)?;
+            pause(160);
+            item(&d.look(h)?, |i| i.name == "Choice 59")?;
+        }
+        "menu" | "dialog" => {
+            d.keys(h, "alt+f")?;
+            pause(240);
+            let menu=d.windows()?.into_iter().find(|w|unsafe{GetWindowThreadProcessId(HWND(w.id as _),None)==GetWindowThreadProcessId(HWND(h as _),None)}&&w.id!=h&&w.title.is_empty());
+            let m = menu.map_or(h, |w| w.id);
+            let cmd = item(&d.look(m)?, |i| i.name.contains("Open dialog"))?;
+            if test == "dialog" {
+                d.press(m, cmd, Press::Once)?;
+                let dialog = find(d, "Probe dialog")?;
+                let ok = item(&d.look(dialog)?, |i| i.name == "OK")?;
+                d.press(dialog, ok, Press::Once)?;
+                pause(200);
+                ensure(
+                    !d.windows()?.iter().any(|w| w.id == dialog),
+                    "Dialog is still open.",
+                )?;
+            }
+        }
+        "password and picture" => {
+            let i = item(&l, |i| i.password)?;
+            let secret = "test-only-marker";
+            ensure(
+                d.write(h, i, secret, true)?.is_empty(),
+                "Password returned.",
+            )?;
+            let l = d.look(h)?;
+            ensure(
+                !l.items
+                    .iter()
+                    .any(|i| i.name.contains(secret) || i.value.contains(secret)),
+                "Password visible.",
+            )?;
+            let (x, y, w, hgt) = l
+                .items
+                .iter()
+                .find(|i| i.password)
+                .ok_or("Password missing.")?
+                .at;
+            let mut r = RECT::default();
+            unsafe { GetWindowRect(HWND(h as _), &mut r).map_err(|_| "No bounds.")? }
+            let image = image::load_from_memory(&d.picture(h, 2000)?)
+                .map_err(|_| "No PNG.")?
+                .to_rgb8();
+            ensure(
+                w > 0
+                    && hgt > 0
+                    && (0..w).all(|a| {
+                        (0..hgt).all(|b| {
+                            image
+                                .get_pixel_checked((x - r.left + a) as _, (y - r.top + b) as _)
+                                .is_some_and(|p| p.0 == [0; 3])
+                        })
+                    }),
+                "Password not covered.",
+            )?;
+            let small =
+                image::load_from_memory(&d.picture(h, 200)?).map_err(|_| "No thumbnail.")?;
+            ensure(small.width().max(small.height()) == 200, "Wrong size.")?;
+        }
+        "hung window" => {
+            unsafe {
+                PostMessageW(Some(HWND(h as _)), WM_APP, WPARAM(0), LPARAM(0))
+                    .map_err(|_| "Cannot stall the window.")?
+            }
+            pause(100);
+            let start = Instant::now();
+            ensure(
+                d.look(h).is_err() && start.elapsed().as_secs() < 3,
+                "Hung window blocked the desk.",
+            )?;
+        }
+        _ => return Err("Unknown check.".into()),
+    }
+    Ok(())
+}
+fn recycle(s: &WinShell) -> Res<()> {
+    let name = format!("ronin-recycle-{}.txt", std::process::id());
+    let file = std::env::temp_dir().join(&name);
+    std::fs::write(&file, "restore this").map_err(|_| "Cannot make a file.")?;
+    s.trash(&file)?;
+    ensure(!file.exists(), "File still present.")?;
+    let result=Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command",
+        "$bin=(New-Object -ComObject Shell.Application).Namespace(10);$file=$bin.Items()|Where-Object {$_.Name -eq $env:TEST_FILE -or $_.Name -eq [IO.Path]::GetFileNameWithoutExtension($env:TEST_FILE)}|Select-Object -First 1;if(!$file){exit 2};$file.InvokeVerb('undelete')"])
+        .env("TEST_FILE",name).output().map_err(|_|"Cannot open the bin.")?;
+    ensure(result.status.success(), "Not in the Recycle Bin.")?;
+    for _ in 0..40 {
+        if std::fs::read_to_string(&file).is_ok_and(|s| s == "restore this") {
+            let _ = std::fs::remove_file(file);
+            return Ok(());
+        }
+        pause(100)
+    }
+    Err("Could not restore the file.".into())
+}
+fn edge(d: &mut WinDesk) -> Res<()> {
+    let path = std::env::temp_dir().join("ronin-proof.html");
+    std::fs::write(
+        &path,
+        "<title>Probe page</title><button>Read this page</button>",
+    )
+    .map_err(|_| "Cannot make a page.")?;
+    let exe = std::env::var("ProgramFiles(x86)").map_err(|_| "No Edge.")?
+        + "\\Microsoft\\Edge\\Application\\msedge.exe";
+    let _edge = launch(
+        &exe,
+        &[
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--force-renderer-accessibility",
+            "--new-window",
+            path.to_str().ok_or("Bad path.")?,
+        ],
+    )?;
+    let h = find(d, "Probe page")?;
+    pause(900);
+    let l = look(d, h, "Edge")?;
+    item(&l, |i| i.kind == "button" && i.name == "Read this page")?;
+    d.close(h)?;
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+fn shortcut() -> Res<()> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _key = win::hotkey("ctrl+alt+f8", move || {
+        let _ = tx.send(());
+    })?;
+    ensure(
+        win::hotkey("ctrl+alt+f8", || {}).is_err(),
+        "Duplicate shortcut accepted.",
+    )?;
+    let _host = own("--fixture")?;
+    let mut d = WinDesk::new();
+    let h = find(&mut d, "Probe controls")?;
+    d.keys(h, "ctrl+alt+f8")?;
+    rx.recv_timeout(Duration::from_secs(2))
+        .map_err(|_| "Shortcut never fired.".into())
+}
+pub fn run() -> Res<()> {
+    let mut d = WinDesk::new();
+    let s = WinShell::new();
+    let mut failed = 0;
+    let mut test = |label: &str, f: &mut dyn FnMut() -> Res<()>| {
+        let start = Instant::now();
+        let r = f();
+        if r.is_err() {
+            failed += 1
+        }
+        println!(
+            "{label}  {:.2?}  {}",
+            start.elapsed(),
+            r.err().unwrap_or("ok".into())
+        );
+    };
+    test("Notepad", &mut || pad(&mut d));
+    test("Calculator", &mut || calculator(&mut d));
+    for name in [
+        "checkbox",
+        "combo",
+        "scroll",
+        "password and picture",
+        "menu",
+        "dialog",
+        "hung window",
+    ] {
+        test(name, &mut || controls(&mut d, name))
+    }
+    test("recycle and restore", &mut || recycle(&s));
+    test("clipboard", &mut || {
+        s.set_clipboard("Ronin 🍃")?;
+        ensure(s.clipboard()? == "Ronin 🍃", "Wrong text.")
+    });
+    test("Credential Manager", &mut || {
+        let name = format!("probe-{}", std::process::id());
+        let v = "temporary test value";
+        s.set_key(&name, Some(v))?;
+        let ok = s.key(&name).as_deref() == Some(v);
+        s.set_key(&name, None)?;
+        ensure(ok && s.key(&name).is_none(), "Key round trip failed.")
+    });
+    test("hotkey", &mut shortcut);
+    test("Edge", &mut || edge(&mut d));
+    ensure(failed == 0, &format!("{failed} checks failed."))
 }

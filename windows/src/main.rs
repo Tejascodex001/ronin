@@ -3,6 +3,8 @@ mod probe;
 
 fn main() {
     #[cfg(windows)]
+    if std::env::args().nth(1).as_deref()==Some("--fixture"){std::process::exit(if unsafe{probe::fixture()}.is_ok(){0}else{1});}
+    #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("--probe") {
         std::process::exit(match probe::run() {
             Ok(()) => 0,
