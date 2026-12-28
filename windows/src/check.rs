@@ -80,6 +80,26 @@ pub fn look(asked: &str, did: &[Did]) -> String {
         first(asked, 2000)
     )
 }
+/// The last thing he tried to do was refused or failed, in the app's own words.
+pub fn undone(did: &[Did]) -> Option<String> {
+    let d = did.iter().rev().find(|d| acted(d))?;
+    let file = d.is(&["write_file", "edit_file", "move_file", "trash_file", "make_folder", "take_note"]);
+    let there = has(&d.result, r"\b(?:already|the same)\b");
+    (d.refused() || file && !made(d) && !there || !open(std::slice::from_ref(d)).is_empty()).then(|| first(d.result.lines().next().unwrap_or(""), 160).to_string())
+}
+/// Said to him when he calls it done all the same.
+pub fn untrue(why: &str) -> String {
+    format!("(The app: the user has not seen that answer. It says it is done, but your last step did NOT work: \"{why}\" If the user said no, say that you left it. Otherwise do it another way now with a tool, or say plainly that it did not work.)")
+}
+/// What the user gets when he says it a second time.
+pub fn truth(why: &str) -> String {
+    format!("That did not work. The last step answered: {why}")
+}
+/// The user speaks of getting rid of something, and not of leaving it alone.
+pub fn bins(asked: &str) -> bool {
+    const BIN: &str = r"(?:delet|remov|trash|bin\b|recycle|throw|toss|discard|get(?:ting)? rid|clean|clear|tidy|wip(?:e|ing)|eras|dispos|empty|dedup|duplicat)";
+    has(asked, &format!(r"\b{BIN}")) && !has(asked, &format!(r"\b(?:do not|don['’]?t|never|without|not)\s+(?:\w+\s+){{0,2}}{BIN}"))
+}
 pub fn made(d: &Did) -> bool {
     if d.is(&LOOKS) || d.refused() {
         return false;
@@ -150,6 +170,22 @@ mod tests {
         assert_eq!(open(&[bad.clone(), ran("dir")]).len(), 1);
         assert!(open(&[bad, ran("npm test")]).is_empty());
         assert!(open(&[did("run_command", json!({"command": "findstr x a.txt"}), "Exit code 1")]).is_empty());
+    }
+    #[test]
+    fn knows_when_it_did_not_work() {
+        let no = did("write_file", json!({"path": "C:/Users/Ronin/a.txt"}), tools::SETTINGS);
+        let yes = did("write_file", json!({"path": "~/a.txt"}), "Saved ~/a.txt");
+        assert!(undone(&[no.clone()]).is_some() && undone(&[no.clone(), yes.clone()]).is_none() && undone(&[yes.clone(), no.clone()]).is_some());
+        assert!(undone(&[no, did("read_file", json!({}), "text")]).is_some() && undone(&[]).is_none());
+        assert!(undone(&[did("write_file", json!({}), "It is there already")]).is_none());
+        assert!(undone(&[did("run_command", json!({"command": "npm test"}), "Exit code 1\nboom")]).is_some());
+        assert!(undone(&[did("trash_file", json!({}), tools::NO)]).is_some());
+        assert!(claims("I've saved the note \"Shopping with milk and eggs\" to your file system.") && claims("I've written a note titled \"shopping\"."));
+    }
+    #[test]
+    fn knows_who_wants_it_gone() {
+        assert!(["delete old.txt", "put a.txt in the bin", "Tidy up my Downloads", "throw it away", "Please get rid of the copies"].iter().all(|s| bins(s)));
+        assert!(!["summarise a.txt", "sort my photos, but don't delete anything", "never remove a file", "put it together without deleting any of them", "open the binder"].iter().any(|s| bins(s)));
     }
     #[test]
     fn knows_a_claim() {

@@ -110,10 +110,18 @@ pub fn offer() -> Res<String> {
     let have = if server().is_file() { 0 } else { ENGINE.size };
     Ok(format!("{:.1} GB", (k.file.size + have) as f64 / 1e9))
 }
+// The installer, remover and server all share the same files, even across instances.
+fn exclusive() -> Res<std::fs::File> {
+    let lock = std::fs::File::options().create(true).write(true).truncate(false)
+        .open(dir().with_extension("lock")).map_err(|e| e.to_string())?;
+    lock.try_lock().map_err(|_| "Another Ronin is using the brain on this PC.")?;
+    Ok(lock)
+}
 /// Fetches what is missing and gets it ready. What is here already is not fetched again.
 pub fn get(stop: &Stop, tell: &mut dyn FnMut(String)) -> Res<()> {
     let k = kind().ok_or("This PC has too little memory for a brain of its own (it needs 4 GB).")?;
     std::fs::create_dir_all(dir()).map_err(|e| format!("I can't make the folder for it: {e}"))?;
+    let _lock = exclusive()?;
     if !server().is_file() {
         tell("Getting the engine".into());
         let (zip, new) = (dir().join("engine.zip"), dir().join("engine.new"));
@@ -143,6 +151,10 @@ pub fn get(stop: &Stop, tell: &mut dyn FnMut(String)) -> Res<()> {
 /// Takes all of it off the computer.
 pub fn remove() -> Res<()> {
     end();
+    if !dir().try_exists().map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    let _lock = exclusive()?;
     match std::fs::remove_dir_all(dir()) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("I can't remove all of it: {e}")),
         _ => Ok(()),
@@ -151,12 +163,15 @@ pub fn remove() -> Res<()> {
 
 struct Live {
     served: Served,
+    _lock: std::fs::File,
     url: String,
     key: String,
     used: Instant,
     /// What the server has read and still knows: a mark for the tools, then one for each message.
     held: Vec<u64>,
 }
+// The server has one slot. Preparing it and reading its answer are one operation.
+pub(crate) static SLOT: Mutex<()> = Mutex::new(());
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
 
 pub fn end() {
@@ -241,7 +256,14 @@ impl Live {
         }
         // Without the file it only takes longer the next time.
         if crate::pc::now().disk_free > GB || !cfg!(windows) {
-            let _ = self.post(a, "/slots/0?action=save", &json!({"filename": name}));
+            // Only publish a complete slot. A crash during save leaves an ignored temporary file.
+            let temp = format!("{name}.part");
+            let saved = self.post(a, "/slots/0?action=save", &json!({"filename": temp}));
+            if saved.is_ok_and(|r| r["n_saved"].as_u64() > Some(0)
+                && std::fs::metadata(d.join(&temp)).is_ok_and(|f| f.len() > 0 && Some(f.len()) == r["n_written"].as_u64())) {
+                let _ = std::fs::rename(d.join(&temp), d.join(name));
+            }
+            let _ = std::fs::remove_file(d.join(temp));
         }
         Ok(())
     }
@@ -264,13 +286,16 @@ pub fn door(stop: &Stop, ask: Option<&Value>, tell: &dyn Fn(&str)) -> Result<(St
             }
         }
     };
+    if stop.load(SeqCst) {
+        return Err(Trouble::Stopped);
+    }
     if g.as_mut().is_some_and(|l| !l.served.alive()) {
         *g = None;
     }
     let a = wire::agent(stop, 0);
     if g.is_none() {
         *g = Some(start(stop, &a, tell)?);
-        watch();
+        watch(g.as_ref().unwrap().key.clone());
     }
     let l = g.as_mut().expect("just started");
     l.used = Instant::now();
@@ -282,7 +307,10 @@ pub fn door(stop: &Stop, ask: Option<&Value>, tell: &dyn Fn(&str)) -> Result<(St
 }
 /// Reads the instructions and the talk so far, while nobody waits.
 pub fn warm(stop: &Stop, b: &Value) {
-    let _ = door(stop, None, &|_| {});
+    let Ok(_slot) = SLOT.try_lock() else { return };
+    if door(stop, None, &|_| {}).is_err() {
+        return;
+    }
     let Ok(mut g) = LIVE.lock() else { return };
     let (Some(l), a) = (g.as_mut(), wire::agent(stop, 0)) else { return };
     let (talk, new) = (b["messages"].as_array().cloned().unwrap_or_default(), marks(b));
@@ -302,6 +330,7 @@ fn start(stop: &Stop, a: &ureq::Agent, tell: &dyn Fn(&str)) -> Result<Live, Trou
     if !installed() {
         return Err(gone("The brain on this PC isn't here yet. Get it in Settings."));
     }
+    let _lock = exclusive().map_err(gone)?;
     let k = kind().ok_or_else(|| gone("The brain on this PC isn't here yet. Get it in Settings."))?;
     tell("Waking up the brain on this PC");
     let read = dir().join("read");
@@ -312,10 +341,10 @@ fn start(stop: &Stop, a: &ureq::Agent, tell: &dyn Fn(&str)) -> Result<Live, Trou
     // all others: on a computer with much to do, four wrote 14 times as fast as eight.
     let cores = crate::pc::now().cores.clamp(1, 8);
     let (cores, few) = (cores.to_string(), cores.min(4).to_string());
-    let port = port.to_string();
+    let port_text = port.to_string();
     let (model, slots) = (k.path().to_string_lossy().into_owned(), read.to_string_lossy().into_owned());
     let mut args: Vec<String> = [
-        "-m", &model, "-a", k.model, "--host", "127.0.0.1", "--port", &port, "--device", "none", "-ngl", "0", "-t", &few, "-tb", &cores, "-c", ROOM, "-np", "1",
+        "-m", &model, "-a", k.model, "--host", "127.0.0.1", "--port", &port_text, "--device", "none", "-ngl", "0", "-t", &few, "-tb", &cores, "-c", ROOM, "-np", "1",
         // Small bites, so a stop is heard soon; few snapshots, no second store in memory.
         "-ub", "256", "-ctxcp", "4", "-cram", "0", "--no-ui", "--reasoning", "off", "--offline", "--slot-save-path", &slots,
     ].map(String::from).into();
@@ -323,7 +352,7 @@ fn start(stop: &Stop, a: &ureq::Agent, tell: &dyn Fn(&str)) -> Result<Live, Trou
         args.extend(x.split_whitespace().map(String::from));
     }
     let served = Served::start(&server(), &args, &[("LLAMA_API_KEY", &key)]).map_err(gone)?;
-    let mut l = Live { served, url, key, used: Instant::now(), held: vec![] };
+    let mut l = Live { served, _lock, url, key, used: Instant::now(), held: vec![] };
     let t = Instant::now();
     let health = l.url.replace("/v1", "/health");
     loop {
@@ -331,6 +360,9 @@ fn start(stop: &Stop, a: &ureq::Agent, tell: &dyn Fn(&str)) -> Result<Live, Trou
             return Err(Trouble::Stopped);
         }
         if a.get(&health).config().timeout_global(Some(Duration::from_secs(5))).build().call().is_ok_and(|r| r.status().is_success()) {
+            if !l.served.listens(port) {
+                return Err(gone("Another program answered on the local brain’s port. Try again."));
+            }
             return Ok(l);
         }
         if !l.served.alive() {
@@ -344,12 +376,16 @@ fn start(stop: &Stop, a: &ureq::Agent, tell: &dyn Fn(&str)) -> Result<Live, Trou
     }
 }
 /// One thread that sleeps, only while the server runs.
-fn watch() {
+fn watch(key: String) {
     let quiet = std::env::var("RONIN_QUIET").ok().filter(|_| crate::config::testing()).and_then(|q| q.parse().ok()).unwrap_or(QUIET);
     let _ = std::thread::Builder::new().stack_size(256 << 10).spawn(move || loop {
         std::thread::sleep(Duration::from_secs(quiet.clamp(1, 30)));
+        let Ok(_slot) = SLOT.try_lock() else { continue };
         let Ok(mut g) = LIVE.lock() else { return };
         let Some(l) = g.as_mut() else { return };
+        if l.key != key {
+            return;
+        }
         if !l.served.alive() {
             *g = None;
             return;
@@ -416,4 +452,75 @@ mod tests {
         assert!(ours(&m) && crate::quirks::here(&m) && crate::brain::slim(&m));
         assert_ne!(secret(), secret());
     }
+}
+
+#[test]
+fn review_stopped_before_start() {
+    let stop = Stop::default();
+    stop.store(true, SeqCst);
+    assert!(matches!(door(&stop, None, &|_| {}), Err(Trouble::Stopped)));
+}
+
+#[test]
+fn review_saved_state() {
+    use std::io::{BufRead, BufReader, Write};
+    // Give this test its own trial directory without changing the environment of other tests.
+    if std::env::var_os("RONIN_TEST_SLOTS").is_none() {
+        let root = std::env::temp_dir().join(format!("ronin-slots-{}", secret()));
+        std::fs::create_dir(&root).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "local::review_saved_state", "--nocapture"])
+            .env("RONIN_TEST_SLOTS", "1").env("RONIN_TRIAL", &root)
+            .env_remove("ALL_PROXY").env_remove("all_proxy").env_remove("http_proxy").env_remove("HTTP_PROXY")
+            .env("NO_PROXY", "*").status().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(status.success());
+        return;
+    }
+    assert!(crate::config::trial().is_some_and(|d| d.parent() == Some(std::env::temp_dir().as_path()) && d.file_name().unwrap().to_string_lossy().starts_with("ronin-slots-")));
+    let d = dir().join("read");
+    std::fs::create_dir_all(&d).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let folder = d.clone();
+    let server = std::thread::spawn(move || {
+        for body in [r#"{"prompt":"prefixQQRONINQQ"}"#, "{}", "{"] {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut length = 0;
+            for line in reader.by_ref().lines().map(Result::unwrap) {
+                if line.is_empty() { break; }
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length: ") {
+                    length = n.parse().unwrap();
+                }
+            }
+            let mut bytes = vec![0; length];
+            reader.read_exact(&mut bytes).unwrap();
+            let request: Value = serde_json::from_slice(&bytes).unwrap();
+            if let Some(name) = request["filename"].as_str() {
+                std::fs::write(folder.join(name), b"partial").unwrap();
+            }
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let served = Served::start(&std::env::current_exe().unwrap(), &["--help".into()], &[]).unwrap();
+    let _lock = exclusive().unwrap();
+    let mut live = Live { served, _lock, url, key: secret(), used: Instant::now(), held: vec![] };
+    live.instructions(&wire::agent(&Stop::default(), 0), &json!({}), &[], &|_| {}).unwrap();
+    server.join().unwrap();
+    assert!(exclusive().is_err());
+    assert!(remove().is_err(), "a second process can remove a running engine");
+    assert_eq!(std::fs::read_dir(d).unwrap().count(), 0);
+}
+
+#[test]
+fn review_wrong_process() {
+    // A healthy reply from a different listener cannot establish ownership of the port.
+    let mut served = Served::start(&std::env::current_exe().unwrap(), &["--help".into()], &[]).unwrap();
+    let start = Instant::now();
+    while served.alive() && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!served.listens(1234));
 }

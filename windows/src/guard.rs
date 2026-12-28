@@ -23,7 +23,7 @@ const BLOCKED: &[(&str, &str)] = &[
     (r"\bvssadmin\b|\bwbadmin\b|\bwmic\b.*shadowcopy|win32_shadowcopy|\b(disable|clear)-computerrestore\b|\bclear-recyclebin\b|\$recycle\.bin", "it deletes backups or the Recycle Bin"),
     (r"@(shutdown|reboot|halt|logoff)(\.exe)?\b|\b(stop|restart)-computer\b|\b(stop-process|spps|kill|taskkill)\b.*\b(csrss|wininit|winlogon|lsass|services|smss|svchost|dwm|explorer)\b|:\(\)\s*\{|\bkill\s+(-\S+\s+)*-?1(\s|$)", "it can take the whole device down"),
     (r"/dev/(tcp|udp)/|\b(nc|ncat|netcat)(\.exe)?\b.*\s-\w*[ec]\b|@(masscan|zmap|hydra|medusa|hashcat|john|aircrack\S*|msfconsole|msfvenom|sqlmap|nikto|ettercap|bettercap|arpspoof|mitmproxy|slowloris|hping3?)(\.exe)?\b|\b(mimikatz|sekurlsa|rubeus|sharphound|bloodhound|lazagne|procdump|nanodump|comsvcs(\.dll)?)\b|net\.sockets\.tcpclient|\bminidump\b", "it is an attack or spying tool"),
-    (r"[/\\]\.(ssh|gnupg|aws|azure|kube)\b|\bkeychain\b|login data|cookies\.(sqlite|binarycookies)|[/\\]user data[/\\]|\blogins\.json|\bkey4\.db|[/\\]secrets?[/\\]|(^|[\s/\\'\x22])\.env(?!\.(example|sample|template))\b|[/\\]\.(npmrc|netrc|pypirc|git-credentials|docker[/\\]config|codex[/\\]auth|claude[/\\]\.cred|\w+_history)|\b_netrc\b|\bconsolehost_history|\bgh\s+auth\s+token\b|\bcmdkey\b|\bvaultcmd\b|\bpasswordvault\b|\bcredread\b|\bget-credential\b|convertfrom-securestring|protecteddata|[/\\]microsoft[/\\](credentials|protect|vault)|\bsystem32[/\\]config\b|\bhk(lm|ey_local_machine)\S*[/\\](sam|security)\b|\bwlan\b.*\bkey\s*=\s*clear|\blibrary[/\\]messages\b|\bget-clipboard\b.*\|\s*\S*(curl|irm|iwr|invoke-)", "it touches passwords, keys or private messages"),
+    (r"(^|[\s/\\'\x22])\.(ssh|gnupg|aws|azure|kube)\b|\bkeychain\b|login data|cookies\.(sqlite|binarycookies)|[/\\]user data[/\\]|\blogins\.json|\bkey4\.db|[/\\]secrets?[/\\]|(^|[\s/\\'\x22])\.env(?!\.(example|sample|template))\b|(^|[\s/\\'\x22])\.(npmrc|netrc|pypirc|git-credentials|docker[/\\]config|codex[/\\]auth|claude[/\\]\.cred|\w+_history)|\b_netrc\b|\bconsolehost_history|\bgh\s+auth\s+token\b|\bcmdkey\b|\bvaultcmd\b|\bpasswordvault\b|\bcredread\b|\bget-credential\b|convertfrom-securestring|protecteddata|[/\\]microsoft[/\\](credentials|protect|vault)|\bsystem32[/\\]config\b|\bhk(lm|ey_local_machine)\S*[/\\](sam|security)\b|\bwlan\b.*\bkey\s*=\s*clear|\blibrary[/\\]messages\b|\bget-clipboard\b.*\|\s*\S*(curl|irm|iwr|invoke-)", "it touches passwords, keys or private messages"),
     (r"\bsendkeys\b|\bkeybd_event\b|\bmouse_event\b|\bsendinput\b|\bsetcursorpos\b|\bpostmessage\w?\b|\b(pyautogui|pynput|autohotkey|nircmd|cliclick|cgevent\w*|axuielement)\b|system ?events.*\b(keystroke|key ?code|click)\b", "it would click or type outside my rules. Use look_at_screen, click, type_text and press_key instead"),
     (r"\b(iex|invoke-expression)\b|(?<![\w-])-e(?:nc?|c|ncod\w*)?\s+['\x22]?[a-z0-9+/=]{16,}|\[scriptblock\]\s*::\s*create|\bfrombase64string\b|\badd-type\b|\breflection\.assembly\b|@(mshta|regsvr32|rundll32|cmstp|installutil|msbuild|bitsadmin|certutil|odbcconf|forfiles)(\.exe)?\b.*(https?:|\.dll|\.sct|\.hta|/c\b|-urlcache|-decode)", "it hides what it really runs. Write the command itself"),
     (r"\bfind\b.*-delete|\brobocopy\b.*[/-](mir|purge|move|mov)\b|\brsync\b.*--delete|shutil\.rmtree|os\.(remove|unlink|rmdir)|\bunlink\b|\bshred\b|\bsdelete\b|/bin/rm\b|@(rm|del|erase|rd|rmdir|ri)(\.exe)?\s|\bremove-item\b|\bclear-content\b|\[(system\.)?io\.(file|directory)\]::delete|\.delete\(\s*\)", "it deletes for good. Use trash_file, which moves things to the Recycle Bin"),
@@ -97,12 +97,12 @@ pub fn reads(c: &str) -> bool {
     if !plain || c.len() > 400 || trips(c, r#"(?<![\s"'][a-z]):|:(?![/\\])|(^|[\s"',=:])[/\\]{2}|[/\\]\.\.?[/\\].*:"#) || verdict(c) != Verdict::Run {
         return false;
     }
-    if c.matches('"').count() % 2 != 0 || c.matches('\'').count() % 2 != 0 || trips(c, r#""[^"]*\|[^"]*"|'[^']*\|[^']*'"#) {
+    if c.split('|').any(|c| c.matches('"').count() % 2 != 0 || c.matches('\'').count() % 2 != 0) {
         return false;
     }
     // Only options known to be harmless, written out in full: PowerShell takes "-Comp evil" for "-ComputerName evil", and tasklist "/s evil" asks another computer.
     const OPTIONS: &[&str] = &[
-        "recurse", "first", "last", "skip", "descending", "ascending", "filter", "include", "exclude", "path", "literalpath", "name", "id", "file", "directory", "force", "hidden", "depth", "property", "expandproperty", "unique", "sum", "average", "maximum", "minimum", "line", "word",
+        "attributes", "erroraction", "recurse", "first", "last", "skip", "descending", "ascending", "filter", "include", "exclude", "path", "literalpath", "name", "id", "file", "directory", "force", "hidden", "depth", "property", "expandproperty", "unique", "sum", "average", "maximum", "minimum", "line", "word",
         "character", "format", "autosize", "wrap", "pattern", "simplematch", "casesensitive", "notmatch", "listavailable",
     ];
     if c.split_whitespace().map(|w| w.trim_matches(['"', '\''])).any(|w| {
@@ -122,7 +122,7 @@ pub fn reads(c: &str) -> bool {
 
 /// Files that run code when opened. The user opens those.
 pub fn runs(p: &Path) -> bool {
-    const L: &str = " exe msi msp msix msixbundle appx appxbundle appinstaller bat cmd com scr pif ps1 psm1 psd1 vbs vbe js jse wsf wsh hta cpl msc reg lnk url scf inf jar application gadget settingcontent-ms diagcab chm iso img vhd vhdx py pyw pyz rdp library-ms search-ms xll docm xlsm pptm dotm command tool sh zsh bash terminal pkg mpkg scpt workflow dmg ";
+    const L: &str = " exe msi msp msix msixbundle appx appxbundle appinstaller bat cmd com scr pif ps1 psm1 psd1 vbs vbe js jse wsf wsh wsc sct vbscript psc1 mst wsb xbap hta cpl msc reg lnk url scf inf jar application gadget settingcontent-ms diagcab chm iso img vhd vhdx py pyw pyz rdp library-ms search-ms xll xlam xlsb xltm ppsm potm docm xlsm pptm dotm command tool sh zsh bash terminal pkg mpkg scpt workflow dmg ";
     let n = p.file_name().map_or(String::new(), |n| n.to_string_lossy().to_lowercase());
     let n = n.rsplit(['/', '\\']).next().unwrap_or("");
     let n = n.split(':').next().unwrap_or("").trim_end_matches(['.', ' ']);
@@ -173,5 +173,32 @@ mod tests {
             assert!(runs(Path::new(f)), "{f}");
         }
         assert!(!runs(Path::new("a.pdf")) && !runs(Path::new("exe")));
+    }
+}
+
+#[test]
+fn review_quoted_pipeline() {
+    assert!(reads(r#"Get-ChildItem "C:\Program Files" | Select-Object "Name""#));
+    assert!(!reads(r#"ls "foo|bar""#));
+}
+
+#[test]
+fn review_script_associations() {
+    for n in ["run.wsc", "run.wsf", "run.vbs", "run.mst", "run.xlam", "run.xlsb", "run.ppsm", "run.potm", "run.xltm", "run.sct", "run.vbscript", "run.psc1"] {
+        assert!(runs(Path::new(n)), "{n}");
+    }
+}
+
+#[test]
+fn review_relative_private_dirs() {
+    for c in [r"ls .ssh", r"Get-Item .aws\credentials", r"ls .codex\auth.json"] {
+        assert!(!reads(c), "{c}");
+    }
+}
+
+#[test]
+fn review_plain_listing_flags() {
+    for c in ["Get-ChildItem -File -Name", "Get-Process | Select-Object -First 3", "Get-ChildItem | Format-Table -AutoSize", "Get-ChildItem -Attributes Directory", "Get-ChildItem -ErrorAction SilentlyContinue"] {
+        assert!(reads(c), "{c}");
     }
 }

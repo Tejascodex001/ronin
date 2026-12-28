@@ -10,7 +10,7 @@ use crate::talk::Talk;
 use crate::text::{first, has, letters, Args};
 use crate::web::{self, Web};
 use crate::wire::Stop;
-use crate::{commands, files, paths};
+use crate::{check, commands, files, paths};
 use std::collections::HashSet;
 use std::io::Write;
 use std::sync::Arc;
@@ -30,7 +30,17 @@ pub struct Tool {
 }
 impl Tool {
     fn shape(&self) -> Value {
-        let p: Map<String, Value> = self.needs.iter().map(|(n, t, a, _)| (n.to_string(), if *t == "strings" { json!({"type": "array", "items": {"type": "string"}, "description": a}) } else if *t == "steps" { json!({"type": "array", "items": {"type": "object"}, "description": a}) } else { json!({"type": t, "description": a}) })).collect();
+        let p: Map<String, Value> = self.needs.iter().map(|(n, t, a, _)| {
+            let mut field = match *t {
+                "strings" => json!({"type": "array", "items": {"type": "string"}}),
+                "steps" => json!({"type": "array", "items": {"type": "object"}}),
+                _ => json!({"type": t}),
+            };
+            if !a.is_empty() {
+                field["description"] = json!(a);
+            }
+            (n.to_string(), field)
+        }).collect();
         json!({"type": "object", "properties": p, "required": self.needs.iter().filter(|n| n.3).map(|n| n.0).collect::<Vec<_>>()})
     }
     pub fn openai(&self) -> Value {
@@ -333,6 +343,10 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             files::movefile(&at("from"), &at("to"))
         }
         "trash_file" => {
+            // It can be taken out of the bin again, so nobody is asked twice. But the idea has to be the user's.
+            if !check::bins(&h.talk.asked) && !front.confirm("Put this into the Recycle Bin?", &format!("You didn't ask for this.\n\n{}", at("path").display()), false) {
+                return NO.into();
+            }
             front.step(&format!("Putting {} into the Recycle Bin", short(&at("path"))));
             files::trash(&at("path"), &*shell)
         }
@@ -473,4 +487,20 @@ pub fn timer(shell: Arc<dyn Shell>, minutes: f64, label: &str) -> String {
     let s = s.as_secs();
     let t = [(s / 3600, "hour"), (s % 3600 / 60, "minute"), (s % 60, "second")].iter().filter(|x| x.0 > 0).map(|(n, w)| format!("{n} {w}{}", if *n == 1 { "" } else { "s" })).collect::<Vec<_>>().join(" ");
     format!("The timer runs for {t}. It needs Ronin to stay open.")
+}
+
+
+#[test]
+fn compact_schemas_preserve_parameters() {
+    for t in ALL {
+        let schema = t.shape();
+        assert_eq!(schema["properties"].as_object().unwrap().len(), t.needs.len());
+        for &(key, kind, description, required) in t.needs {
+            let field = &schema["properties"][key];
+            assert_eq!(field["type"], if matches!(kind, "steps" | "strings") { "array" } else { kind });
+            assert_eq!(field["description"].as_str().unwrap_or_default(), description);
+            assert_eq!(schema["required"].as_array().unwrap().contains(&json!(key)), required);
+            assert_ne!(field["description"], "");
+        }
+    }
 }

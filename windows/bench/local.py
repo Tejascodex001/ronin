@@ -21,8 +21,14 @@ def run(what, args, extra='', wait=400):
 
 def ask(what, extra):
     global bad
+    began = time.time()
     o = run(what, ['--local'] + [x for a in ASKS for x in ('--ask', a)], extra)
-    ok = 'take_note' in o or 'write_file' in o
+    # What is on the disk counts, not what he says.
+    home = pathlib.Path.home()
+    new = [f for d in (home, home / 'Documents', home / 'Desktop') for f in (d.glob('*') if d == home else d.rglob('*'))
+           if f.is_file() and f.stat().st_mtime >= began - 1 and f.suffix in ('.md', '.txt')]
+    ok = any(re.search('milk|egg', f.read_text('utf-8', 'replace') + f.name, re.I) for f in new)
+    print('     on the disk:', ', '.join(f.name for f in new) or 'NOTHING')
     ok &= bool(re.search(r'RONIN \(This PC\).*(milk|egg)', o.split('YOU: ' + ASKS[1])[-1], re.I | re.S))
     print(f'   {"ok " if ok else "BAD"} {what}')
     bad += not ok

@@ -96,7 +96,7 @@ fn named(said: &str) -> Vec<PathBuf> {
                 continue;
             }
             let p = paths::path(&t[i..cut.min(t.len())].iter().collect::<String>());
-            if p.parent().is_some() && p.exists() {
+            if !paths::elsewhere(&p) && p.parent().is_some() && p.exists() {
                 found.push(p);
                 break;
             }
@@ -183,6 +183,9 @@ pub(crate) fn odd(u: &Path, b: &Talk, by_name: bool) -> bool {
     if b.okayed.contains(&key(u)) {
         return false;
     }
+    if paths::elsewhere(u) {
+        return false; // The file tools refuse these without a lookup.
+    }
     let (w, new) = (words(b), !u.exists());
     if follows(&w) {
         return !new && elsewhere(u, b) && given(u, b);
@@ -222,7 +225,7 @@ fn targets(c: &str, dir: &Path) -> Vec<PathBuf> {
     l.extend(every(c, r#"(?:WriteAll\w+|AppendAll\w+)\(\s*['"]([^'"]+)['"]"#));
     // In a small program the path may be anywhere: then every file in it that does not exist yet counts.
     if has(c, r#"\b(?:python[\d.]*|py|node|ruby|perl)\b[\s\S]*(?:write|touch|copy|['"][wax]b?['"])"#) {
-        l.extend(every(c, r#"['"]([/~][^'"\n]+|[a-z]:[/\\][^'"\n]+|[\w./ -]+\.\w+|[\w.-]+/[\w./-]+)['"]"#).into_iter().filter(|p| !at(p, &dir).exists()));
+        l.extend(every(c, r#"['"]([/~][^'"\n]+|[a-z]:[/\\][^'"\n]+|[\w./ -]+\.\w+|[\w.-]+/[\w./-]+)['"]"#).into_iter().filter(|p| { let u = at(p, &dir); !paths::elsewhere(&u) && !u.exists() }));
         l.extend(every(c, r#"Path\(\s*['"]([^'"]+)['"]\s*\)\.(?:write|touch)"#));
     }
     let h = paths::home();
@@ -263,10 +266,10 @@ fn his_words(u: &Url, b: &Talk) -> bool {
 /// The link stands in what he read, exactly like this. Then nothing of yours can have been put into it.
 pub fn quoted(u: &Url, b: &Talk) -> bool {
     let s = swap(u.as_str(), r"^https?://|/$", "").to_lowercase();
-    !s.is_empty() && b.outside.match_indices(&s).any(|(i, _)| starts(&b.outside[..i]) && !b.outside[i + s.len()..].starts_with(|c: char| c.is_alphanumeric() || "_=&%<{[$".contains(c)))
+    !s.is_empty() && b.outside.match_indices(&s).any(|(i, _)| starts(&b.outside[..i]) && !has(&b.outside[i + s.len()..], r"^\.[\p{L}\p{N}]") && !b.outside[i + s.len()..].starts_with(|c: char| c.is_alphanumeric() || "-_=&%<{[$".contains(c)))
 }
 /// Big public sites, where a link can't hand anything to a stranger.
-const EVERYDAY: &str = r"(?:^|\.)(?:wikipedia\.org|github\.com|githubusercontent\.com|google\.[a-z.]{2,6}|youtube\.com|duckduckgo\.com|bing\.com|apple\.com|microsoft\.com|stackoverflow\.com|python\.org|pypi\.org|npmjs\.com|mozilla\.org|openstreetmap\.org)$";
+const EVERYDAY: &str = r"(?:^|\.)(?:wikipedia\.org|github\.com|githubusercontent\.com|google\.(?:com|co\.uk|co\.in|com\.au|ca|de|fr|in|co\.jp)|youtube\.com|duckduckgo\.com|bing\.com|apple\.com|microsoft\.com|stackoverflow\.com|python\.org|pypi\.org|npmjs\.com|mozilla\.org|openstreetmap\.org)$";
 fn host(u: &Url) -> String {
     format!("{}:{}", u.host_str().unwrap_or(""), u.port().unwrap_or(0))
 }
@@ -334,6 +337,33 @@ pub enum Fine {
 }
 /// Asks when an act seems to come from the text and not from you.
 pub fn fine(tool: &str, a: &Args, b: &mut Talk) -> Fine {
+    // Looking up a network path can already send Windows sign-in information.
+    if matches!(tool, "open_file" | "run_command") {
+        let raw = a.text(if tool == "open_file" { "path" } else { "folder" });
+        let target = paths::path(&raw);
+        if paths::elsewhere(Path::new(&raw)) || paths::elsewhere(&target) {
+            let action = if tool == "run_command" { format!("Run {} in", a.body("command")) } else { "Open".into() };
+            return Fine::Ask { detail: format!("{action} {}? Windows may send sign-in information to another computer.", target.display()), keys: vec![] };
+        }
+    }
+    // Guessing a profile is fine for a new file. Confirm before touching an existing one.
+    let fields: &[&str] = match tool {
+        "write_file" | "edit_file" | "trash_file" => &["path"],
+        "move_file" => &["from", "to"],
+        _ => &[],
+    };
+    for field in fields {
+        let raw = a.text(field);
+        let target = paths::path(&raw);
+        if target != paths::expanded(&raw) && target.exists() && !b.okayed.contains(&key(&target)) {
+            let detail = if tool == "move_file" {
+                format!("Move {} to {}", paths::path(&a.text("from")).display(), paths::path(&a.text("to")).display())
+            } else {
+                format!("{} {}", ing(tool), target.display())
+            };
+            return Fine::Ask { detail: format!("I couldn't find the profile in {raw}. This would affect an existing item in your home folder.\n\n{detail}"), keys: vec![key(&target)] };
+        }
+    }
     if !b.saw_outside || b.outside.is_empty() && b.on_screen.is_empty() {
         if tool == "write_file" {
             b.okayed.insert(key(&paths::path(&a.text("path"))));
@@ -343,11 +373,16 @@ pub fn fine(tool: &str, a: &Args, b: &mut Talk) -> Fine {
     let w = words(b);
     let mut keys: Vec<String> = vec![];
     let mut what = String::new();
+    // Compare the spelling from the tool too. Expanding a home alias loses the page's spelling.
+    let supplied = |field: &str, u: &Path| {
+        let raw = slashed(&a.text(field));
+        !b.okayed.contains(&key(u)) && asks_only(&w) && raw.contains('/') && !b.wish.contains(&raw) && all(b).contains(&raw)
+    };
     match tool {
         "write_file" | "edit_file" | "trash_file" => {
             let u = paths::path(&a.text("path"));
             keys.push(key(&u));
-            if odd(&u, b, true) {
+            if odd(&u, b, true) || supplied("path", &u) {
                 what = u.to_string_lossy().into_owned();
                 match tool {
                     "write_file" => what += &format!("\n\n{}", first(&a.body("text"), 600)),
@@ -359,7 +394,7 @@ pub fn fine(tool: &str, a: &Args, b: &mut Talk) -> Fine {
         "move_file" => {
             let (f, t) = (paths::path(&a.text("from")), paths::path(&a.text("to")));
             keys = vec![key(&f), key(&t)];
-            if odd(&f, b, false) || odd(&t, b, false) {
+            if odd(&f, b, false) || odd(&t, b, false) || supplied("from", &f) || supplied("to", &t) {
                 what = format!("From {}\nTo {}", f.display(), t.display());
             }
         }
@@ -426,4 +461,62 @@ pub fn yours(fact: &str, b: &Talk) -> bool {
     const PLAIN: &[&str] = &["user", "users", "their", "they", "that", "this", "with", "prefers", "likes", "wants", "name"];
     let w: HashSet<String> = split(fact).into_iter().filter(|w| (w.chars().count() > 3 || w.contains(|c: char| c.is_numeric())) && !PLAIN.contains(&w.as_str())).collect();
     !w.is_empty() && w.iter().filter(|w| b.wish.contains(first(w, 5))).count() * 3 >= w.len() * 2
+}
+
+#[test]
+fn review_domain_boundaries() {
+    let mut b = Talk::default();
+    b.outside = "https://google.co.evil/ https://example.org.evil/ https://google.test/".into();
+    assert!(!quoted(&Url::parse("https://example.org/").unwrap(), &b));
+    assert!(carries(&Url::parse("https://google.test/?q=private").unwrap(), &b, false));
+}
+
+#[test]
+fn review_public_site_suffix() {
+    let mut b = Talk::default();
+    b.outside = "https://google.test/".into();
+    assert!(carries(&Url::parse("https://google.test/?q=private").unwrap(), &b, false));
+}
+
+#[test]
+fn review_mapped_target_keeps_source() {
+    let mut b = Talk::default();
+    b.say("What does this file say?");
+    mark("read_file", "Use %USERPROFILE%/report.txt", 1000, &mut b);
+    let a = Args(serde_json::json!({"path":"%USERPROFILE%/report.txt", "text":"hi"}));
+    assert!(matches!(fine("write_file", &a, &mut b), Fine::Ask { .. }));
+}
+
+#[test]
+fn review_existing_home_redirect() {
+    if std::env::var_os("RONIN_TEST_REDIRECT").is_none() {
+        let root = std::env::temp_dir().join(format!("ronin-redirect-{}", std::process::id()));
+        let home = root.join("me");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&home).unwrap();
+        std::fs::write(home.join("file.txt"), "untouched").unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "outside::review_existing_home_redirect"])
+            .env("RONIN_TEST_REDIRECT", "1").env("HOME", &home).env("USERPROFILE", &home)
+            .status().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(result.success());
+        return;
+    }
+    let mut b = Talk::default();
+    let home = paths::home();
+    let other = home.parent().unwrap().join("nobody");
+    let a = Args(serde_json::json!({"path":other.join("file.txt")}));
+    assert!(matches!(fine("trash_file", &a, &mut b), Fine::Ask { .. }));
+    let a = Args(serde_json::json!({"path":other.join("new.txt")}));
+    assert!(matches!(fine("write_file", &a, &mut b), Fine::Go));
+}
+
+#[test]
+fn review_remote_folder_before_lookup() {
+    for tool in ["open_file", "run_command"] {
+        let a = Args(serde_json::json!({"path":r"\\example.invalid\share\a.pdf","folder":r"\\example.invalid\share","command":"pwd"}));
+        let mut b = Talk::default();
+        assert!(matches!(fine(tool, &a, &mut b), Fine::Ask { .. }), "{tool}");
+    }
 }

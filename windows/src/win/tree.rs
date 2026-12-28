@@ -1,4 +1,5 @@
 use super::*;
+use windows::Win32::System::Variant::{VT_BOOL, VT_I4};
 
 fn kind(t: i32) -> &'static str {
     match t {
@@ -36,6 +37,8 @@ unsafe fn cache(
         c.SetTreeFilter(&controls)?;
     }
     for p in [
+        UIA_IsInvokePatternAvailablePropertyId,
+        UIA_IsScrollPatternAvailablePropertyId,
         UIA_ControlTypePropertyId,
         UIA_NamePropertyId,
         UIA_IsPasswordPropertyId,
@@ -51,17 +54,14 @@ unsafe fn cache(
     ] {
         c.AddProperty(p)?;
     }
-    for p in [
-        UIA_ValuePatternId,
-        UIA_TogglePatternId,
-        UIA_SelectionItemPatternId,
-        UIA_ExpandCollapsePatternId,
-        UIA_InvokePatternId,
-        UIA_ScrollPatternId,
-    ] {
-        c.AddPattern(p)?;
-    }
+    // Only Value needs a pattern object (distinguish missing from read-only).
+    // State comes from the properties already in the same subtree snapshot.
+    c.AddPattern(UIA_ValuePatternId)?;
     Ok(c)
+}
+unsafe fn flag(el: &IUIAutomationElement, id: UIA_PROPERTY_ID) -> bool {
+    el.GetCachedPropertyValueEx(id, true)
+        .is_ok_and(|v| v.vt() == VT_BOOL && bool::try_from(&v) == Ok(true))
 }
 unsafe fn describe_item(el: &IUIAutomationElement, depth: u16) -> Item {
     let kind = kind(el.CachedControlType().map_or(-1, |t| t.0));
@@ -86,29 +86,26 @@ unsafe fn describe_item(el: &IUIAutomationElement, depth: u16) -> Item {
     let writes = v.as_ref().map_or(kind == "field", |v| {
         v.CachedIsReadOnly().is_ok_and(|r| !r.as_bool())
     });
-    let state = if let Ok(t) = el
-        .GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
-        .and_then(|v| v.CachedToggleState())
-    {
-        match t.0 {
+    // Suppress UIA defaults: an unsupported toggle must not appear as Off.
+    let state_code = |id| {
+        el.GetCachedPropertyValueEx(id, true)
+            .ok()
+            .filter(|v| v.vt() == VT_I4)
+            .and_then(|v| i32::try_from(&v).ok())
+    };
+    let state = if let Some(t) = state_code(UIA_ToggleToggleStatePropertyId) {
+        match t {
             0 => "off",
             1 => "on",
             _ => "mixed",
         }
-    } else if let Ok(t) = el
-        .GetCachedPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
-        .and_then(|v| v.CachedExpandCollapseState())
-    {
-        match t.0 {
+    } else if let Some(t) = state_code(UIA_ExpandCollapseExpandCollapseStatePropertyId) {
+        match t {
             0 => "closed",
             1 | 2 => "open",
             _ => "",
         }
-    } else if el
-        .GetCachedPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
-        .and_then(|v| v.CachedIsSelected())
-        .is_ok_and(|v| v.as_bool())
-    {
+    } else if flag(el, UIA_SelectionItemIsSelectedPropertyId) {
         "selected"
     } else {
         ""
@@ -118,8 +115,8 @@ unsafe fn describe_item(el: &IUIAutomationElement, depth: u16) -> Item {
     let works = enabled
         && (writes
             || !matches!(kind, "text" | "image" | "group")
-            || el.GetCachedPattern(UIA_InvokePatternId).is_ok()
-            || el.GetCachedPattern(UIA_ScrollPatternId).is_ok());
+            || flag(el, UIA_IsInvokePatternAvailablePropertyId)
+            || flag(el, UIA_IsScrollPatternAvailablePropertyId));
     Item {
         kind: kind.into(),
         name,
@@ -162,7 +159,7 @@ unsafe fn value(el: &IUIAutomationElement) -> Res<String> {
 }
 impl Automation {
     pub(super) fn read(&mut self, id: u64, save: bool) -> Res<Look> {
-        let h = check(id)?;
+        let (h, win) = checked_window(id)?;
         if save {
             self.trees.remove(&id);
         }
@@ -170,8 +167,13 @@ impl Automation {
         let start = Instant::now();
         self.trees.retain(|&w, _| pid(hwnd(w)) != 0);
         let ui = self.automation()?;
-        let win = describe(h);
-        let c = unsafe { cache(&ui, win.exe == "explorer.exe").map_err(err)? };
+        // Reuse only request definitions. Every read still fetches fresh controls.
+        let explorer = win.exe == "explorer.exe";
+        let request = &mut self.requests[explorer as usize];
+        if request.is_none() {
+            *request = Some(unsafe { cache(&ui, explorer).map_err(err)? });
+        }
+        let c = request.as_ref().unwrap();
         let chrome = class(h).starts_with("Chrome_WidgetWin");
         for attempt in 0..3 {
             let mut look = Look {
@@ -189,7 +191,7 @@ impl Automation {
                     break;
                 }
                 // Explorer can replace its view while a folder is opening.
-                let mut top = unsafe { ui.ElementFromHandleBuildCache(root, &c) };
+                let mut top = unsafe { ui.ElementFromHandleBuildCache(root, c) };
                 for _ in 0..2 {
                     if !top
                         .as_ref()
@@ -200,7 +202,7 @@ impl Automation {
                         break;
                     }
                     wait(90);
-                    top = unsafe { ui.ElementFromHandleBuildCache(root, &c) };
+                    top = unsafe { ui.ElementFromHandleBuildCache(root, c) };
                 }
                 let top = match top {
                     Ok(v) => v,
@@ -210,9 +212,15 @@ impl Automation {
                     }
                     Err(e) => return Err(err(e)),
                 };
-                let mut todo = vec![(top, 0u16)];
+                // Keep one cursor per ancestor. Don't fetch thousands of siblings
+                // that the item or time limit will discard.
+                enum Visit {
+                    Root(IUIAutomationElement),
+                    Children(IUIAutomationElementArray, std::ops::Range<i32>),
+                }
+                let mut todo = vec![(Visit::Root(top), 0u16)];
                 let mut visited = 0;
-                while let Some((el, depth)) = todo.pop() {
+                while let Some((visit, depth)) = todo.pop() {
                     visited += 1;
                     if look.items.len() >= 400
                         || start.elapsed() > Duration::from_millis(2350)
@@ -223,6 +231,20 @@ impl Automation {
                         break;
                     }
                     unsafe {
+                        let el = match visit {
+                            Visit::Root(el) => el,
+                            Visit::Children(children, mut indices) => {
+                                let child = children.GetElement(indices.next().unwrap());
+                                if !indices.is_empty() {
+                                    todo.push((Visit::Children(children, indices), depth));
+                                }
+                                let Ok(child) = child else {
+                                    look.cut = true;
+                                    continue;
+                                };
+                                child
+                            }
+                        };
                         if depth > 0 && el.CachedIsOffscreen().is_ok_and(|v| v.as_bool()) {
                             continue;
                         }
@@ -253,11 +275,8 @@ impl Automation {
                             if n > 2000 {
                                 look.cut = true
                             }
-                            for i in (0..n.min(2000)).rev() {
-                                match children.GetElement(i) {
-                                    Ok(child) => todo.push((child, depth + 1)),
-                                    Err(_) => look.cut = true,
-                                }
+                            if n > 0 {
+                                todo.push((Visit::Children(children, 0..n.min(2000)), depth + 1));
                             }
                         }
                     }
@@ -384,7 +403,7 @@ impl Automation {
             Some(i) => Some(self.element(id, i)?),
             None => self.trees.get(&id).and_then(|t| {
                 t.iter()
-                    .filter(|(_, e)| unsafe { e.GetCachedPattern(UIA_ScrollPatternId).is_ok() })
+                    .filter(|(_, e)| unsafe { flag(e, UIA_IsScrollPatternAvailablePropertyId) })
                     .min_by_key(|(i, _)| *i)
                     .map(|(_, e)| e.clone())
             }),

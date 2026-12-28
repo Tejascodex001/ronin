@@ -53,8 +53,8 @@ pub struct Seen {
     pub(crate) next: u32,
     lines: Vec<String>,
 }
-fn known(i: &Item) -> (String, String, bool) {
-    (i.kind.clone(), i.name.clone(), i.writes)
+fn known(i: &Item) -> (&str, &str, bool) {
+    (&i.kind, &i.name, i.writes)
 }
 impl Seen {
     pub(crate) fn new(look: Look, old: Option<&Seen>) -> Seen {
@@ -79,6 +79,15 @@ impl Seen {
                 s.at.insert(n, k);
             }
             s.nums.push(n);
+            // Some providers repeat a row's full label as its first text child.
+            // Keep the raw tree for hit testing and safety, and every numbered control.
+            if n == 0 && i.kind == "text" && i.state.is_empty() && !i.password
+                && (i.value.is_empty() || i.value == i.name) && !i.name.is_empty()
+                && i.name.len() <= 160 && k > 0 && s.nums[k - 1] != 0
+                && i.depth > look.items[k - 1].depth && i.name == look.items[k - 1].name
+            {
+                continue;
+            }
             s.lines.push(line(i, n));
         }
         s.look = look;
@@ -97,7 +106,7 @@ impl Seen {
         for (k, l) in self.lines.iter().enumerate() {
             let n = letters(l) + 1;
             if n > left {
-                out += &format!("\n[{} more things are left out. Scroll, or name what you look for in find.]", self.lines.len() - k);
+                out += &format!("\n[{} omitted. Scroll or use find.]", self.lines.len() - k);
                 return out;
             }
             left -= n;
@@ -105,7 +114,7 @@ impl Seen {
             out += l;
         }
         if self.look.cut {
-            out += "\n[There is more in this window. Scroll to see it.]";
+            out += "\n[Scroll for more.]";
         }
         out
     }
@@ -132,9 +141,9 @@ fn line(i: &Item, n: u32) -> String {
         s += &format!(" [{}]", i.state);
     }
     if i.focused && i.writes {
-        s += " [the cursor is here]";
+        s += " [cursor]";
     }
-    if !i.enabled && i.works {
+    if !i.enabled && (i.works || i.writes || !matches!(i.kind.as_str(), "text" | "group" | "image" | "document")) {
         s += " [greyed out]";
     }
     s
@@ -428,8 +437,8 @@ fn filled(s: &Seen) -> String {
 pub(crate) fn command_like(w: &Win, t: &str) -> bool {
     let t = t.trim();
     // An open folder is fine. A file that runs is not, though it exists, and another computer is not even asked whether it does.
-    let (there, p) = (has(t, r"^[/\\]{2}|^file:"), std::path::Path::new(t));
-    w.exe.eq_ignore_ascii_case("explorer.exe") && (there || !crate::paths::path(t).is_dir()) && (there || crate::guard::runs(p) || has(t, r"^\S*(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|msiexec|wsl|bash|wt|conhost)(\.exe)?\b|\.(exe|bat|cmd|ps1|vbs|js|msi|scr|com|hta|lnk)\b|^[\w.+-]+:(?![/\\])|\s[/-]\w"))
+    let (there, p) = (has(t, r"^[/\\]{2}|^file:|^[a-z][a-z0-9.+-]+:"), std::path::Path::new(t));
+    w.exe.eq_ignore_ascii_case("explorer.exe") && (there || !crate::paths::path(t).is_dir()) && (there || crate::guard::runs(p) || has(t, r"^\S*(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|msiexec|wsl|bash|wt|conhost)(\.exe)?\b|\.(exe|bat|cmd|ps1|vbs|js|msi|scr|com|hta|lnk)\b|^(?!(https?|file):)[\w.+-]{2,}:|\s[/-]\w"))
 }
 fn type_in(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     let (id, w) = window(h)?;
@@ -700,6 +709,26 @@ mod tests {
     use super::*;
     fn it(kind: &str, name: &str) -> Item {
         Item { kind: kind.into(), name: name.into(), works: true, enabled: true, ..Default::default() }
+    }
+    #[test]
+    fn explorer_protocols_are_not_drive_paths() {
+        let w = Win { exe: "EXPLORER.EXE".into(), ..Default::default() };
+        for t in ["ms-settings:/windowsdefender", "search-ms:/query=test", "ms-msdt:/id PCWDiagnostic", "custom://open"] {
+            assert!(command_like(&w, t));
+        }
+        assert!(!command_like(&w, r"C:\Users\Public"));
+    }
+    #[test]
+    fn labels_and_disabled_controls() {
+        let mut disabled = it("button", "Pay");
+        disabled.enabled = false;
+        disabled.works = false;
+        let child = Item {kind:"text".into(), name:"Reply".into(), depth:1, enabled:true, ..Default::default()};
+        let s = Seen::new(Look { items:vec![it("button","Reply"),child.clone(),child,it("button","Reply"),disabled], ..Default::default() },None);
+        assert_eq!(s.nums, [1,0,0,2,0]);
+        assert_eq!(s.lines.len(),4);
+        assert_eq!(s.item(2).unwrap().name,"Reply");
+        assert!(found(&s,"Pay").contains("[greyed out]"));
     }
     #[test]
     fn numbers_stay() {

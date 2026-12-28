@@ -414,7 +414,7 @@ impl Brain {
         self.tell(format!("({}) {ask}", crate::pc::clock()));
         let (mut turn, mut nudges, mut checks, mut blank) = (0, 0, 0, 0);
         let mut seen: Vec<String> = vec![];
-        let (mut stuck, mut doubted) = (false, false);
+        let (mut stuck, mut doubted, mut denied) = (false, false, false);
         // `held` waits for the last look; `kept` is the same answer once he went on with tools after it.
         let (mut held, mut kept) = (String::new(), String::new());
         let (mut kept_at, mut up_to, mut from) = (0usize, 0usize, 0usize);
@@ -434,19 +434,20 @@ impl Brain {
                     None => self.tell(t),
                 }
             }
-            shorten(&mut self.now, z.lists.0, z.lists.1);
-            squeeze(&mut self.now, z.job.0, z.job.1);
+            fit_step(&mut self.now, z, small);
             self.piece.clear();
             let n = self.did.len();
             // Words that may be the end of a bigger job wait until they are checked, so nothing is said that turns out wrong.
             // A small model on this computer would only cost time with that.
             let hold = !end && !small && (n > up_to || checks == 0 && n > 0) && check::due(&self.did, &asked) && (checks == 0 || checks == 1 && self.did[up_to.min(n)..].iter().any(check::changed));
+            // His last step did not work: what he says about it waits, so that a false "done" is never seen.
+            let undone = check::undone(&self.did);
             let blind = !end && !doubted && check::sees(&asked) && check::only(&self.did, &asked);
-            let empty = blind || !end && !doubted && check::wants(&asked) && !self.did.iter().any(check::made);
+            let empty = blind || !end && !doubted && undone.is_none() && check::wants(&asked) && !self.did.iter().any(check::made);
             if let Some(a) = asking.take() {
                 self.waited(a, 20)?;
             }
-            let show = !hold && !empty && held.is_empty() && kept.is_empty();
+            let show = undone.is_none() && !hold && !empty && held.is_empty() && kept.is_empty();
             let mut a = match self.stream(m, &sys, &kit, end, show) {
                 Ok(a) => a,
                 Err(e) => {
@@ -552,6 +553,19 @@ impl Brain {
                     self.tell(check::UNPROVEN);
                     continue;
                 }
+                if let Some(why) = undone.as_ref().filter(|_| !a.long && check::claims(&content)) {
+                    if !end && !denied {
+                        denied = true;
+                        self.log("  check: says it is done, but the last step failed");
+                        self.tell(check::untrue(why));
+                        continue;
+                    }
+                    let t = check::truth(why);
+                    self.now.pop();
+                    self.now.push(note("assistant", t.clone()));
+                    self.out(&t);
+                    break;
+                }
                 if hold && !a.long && !nothing {
                     checks += 1;
                     self.calm = 0;
@@ -579,7 +593,7 @@ impl Brain {
                 kept = std::mem::take(&mut held);
                 kept_at = self.did.len();
                 self.log("  check: not done yet, going on");
-            } else if (hold || empty) && kept.is_empty() {
+            } else if (hold || empty || undone.is_some()) && kept.is_empty() {
                 self.out(&content);
             }
             if self.spoke {
@@ -710,6 +724,14 @@ impl Brain {
         true
     }
 }
+// On a small model leave earlier snapshots byte-identical until the job
+// budget actually requires compaction. Still trim between questions.
+fn fit_step(t: &mut [Value], z: &Sizes, small: bool) {
+    if !small {
+        shorten(t, z.lists.0, z.lists.1);
+    }
+    squeeze(t, z.job.0, z.job.1);
+}
 /// Old window lists are of no use once the window has changed, so a long job keeps only their first lines.
 fn shorten(t: &mut [Value], over: usize, keep: usize) -> bool {
     let old: Vec<usize> = (0..t.len()).filter(|&i| is(&t[i], "tool") && text(&t[i]).len() > 400 && has(text(&t[i]), r"(^|\n)App: [^\n]*\n(Window|It has)")).collect();
@@ -791,6 +813,18 @@ mod tests {
         assert!(slim(&m("http://localhost:11434/v1", "qwen3:1.7b")) && !slim(&m("http://localhost:11434/v1", "qwen3:32b")) && !slim(&m("https://api.openai.com/v1", "gpt")));
         let s = system(&m("http://localhost:1/v1", "tiny"));
         assert!(s.len() < 1500 && !words(&s).contains(&"mac".into()));
+    }
+    #[test]
+    fn local_steps_preserve_the_prefix() {
+        let window = format!("App: Files\nWindow: A\n{}", "file\n".repeat(750));
+        let mut t = vec![note("user", "Find it"), note("tool", window.clone())];
+        let prefix = serde_json::to_vec(&t).unwrap();
+        t.push(note("tool", window));
+        fit_step(&mut t, &SMALL, true);
+        assert_eq!(serde_json::to_vec(&t[..2]).unwrap(), prefix);
+        t.push(note("tool", "x".repeat(9000)));
+        fit_step(&mut t, &SMALL, true);
+        assert!(text(&t[1]).len() < 500);
     }
     #[test]
     fn long_talks_shrink() {

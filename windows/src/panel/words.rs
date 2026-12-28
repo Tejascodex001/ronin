@@ -1,12 +1,14 @@
 use std::fmt::Write;
 
-pub fn render(text: &str, dark: bool, plain: bool) -> Vec<u8> {
+pub fn render(text: &str, color: u32, plain: bool) -> Vec<u8> {
     let mut r = String::from(r"{\rtf1\ansi\uc1{\fonttbl{\f0 Segoe UI;}{\f1 Consolas;}}{\colortbl;");
-    r.push_str(if dark {
-        r"\red234\green236\blue240;"
-    } else {
-        r"\red26\green34\blue45;"
-    });
+    let _ = write!(
+        r,
+        r"\red{}\green{}\blue{};",
+        color & 255,
+        color >> 8 & 255,
+        color >> 16 & 255
+    );
     r.push_str(r"}\cf1\f0\fs23\sa80 ");
     let mut block = false;
     for raw in text.lines() {
@@ -21,7 +23,7 @@ pub fn render(text: &str, dark: bool, plain: bool) -> Vec<u8> {
         }
         if !block && !plain && (line.starts_with("- ") || line.starts_with("* ")) {
             line = &line[2..];
-            r.push_str(r"\li350\fi-250\bullet\tab ");
+            r.push_str(r"\li330\fi-330\tx330\bullet\tab ");
         }
         let mut bold = false;
         let mut code = false;
@@ -64,8 +66,15 @@ pub fn render(text: &str, dark: bool, plain: bool) -> Vec<u8> {
 #[test]
 fn questions_keep_their_marks() {
     let text = "**ok**\n- {x}\\cmd";
-    let plain = String::from_utf8(render(text, true, true)).unwrap();
+    let plain = String::from_utf8(render(text, 0xf0ecea, true)).unwrap();
     assert!(plain.contains("**ok**") && plain.contains(r"- \{x\}\\cmd"));
-    let rich = String::from_utf8(render(text, false, false)).unwrap();
+    let rich = String::from_utf8(render(text, 0x2d221a, false)).unwrap();
     assert!(rich.contains(r"\b ok\b0") && rich.contains(r"\bullet"));
+}
+
+#[test]
+fn bullet_stop_and_system_color() {
+    let rtf = String::from_utf8(render("- hello", 0x123456, false)).unwrap();
+    assert!(rtf.contains(r"\red86\green52\blue18;"));
+    assert!(rtf.contains(r"\tx330\bullet\tab hello"));
 }

@@ -21,7 +21,10 @@ use windows::{
         Graphics::{Dwm::*, Gdi::*},
         System::{Com::*, LibraryLoader::*, Registry::*, Threading::*},
         UI::{
-            Accessibility::{CAccPropServices, IAccPropServices, PROPID_ACC_NAME},
+            Accessibility::{
+                CAccPropServices, IAccPropServices, NotifyWinEvent, HCF_HIGHCONTRASTON,
+                HIGHCONTRASTW, PROPID_ACC_DESCRIPTION, PROPID_ACC_NAME,
+            },
             Controls::{RichEdit::*, SetWindowTheme, EM_SETLIMITTEXT},
             HiDpi::*,
             Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
@@ -30,6 +33,7 @@ use windows::{
         },
     },
 };
+mod geometry;
 mod settings;
 mod words;
 const CLASS: PCWSTR = w!("RoninPanel");
@@ -52,6 +56,7 @@ const ANSWER: i32 = 18;
 const QUIT: i32 = 19;
 const SHOW: i32 = 20;
 thread_local! {
+    static CONTRAST: Cell<bool> = const { Cell::new(false) };
     static COLORS:Cell<(COLORREF,COLORREF,HBRUSH)>=Cell::default();
 }
 fn post(h: HWND, m: u32, w: usize) {
@@ -107,6 +112,9 @@ fn child(h: HWND, id: i32, class: PCWSTR, name: &str, style: u32) -> Res<HWND> {
     }
 }
 fn label(c: HWND, name: &str) {
+    accessible(c, PROPID_ACC_NAME, name);
+}
+fn accessible(c: HWND, property: windows::core::GUID, name: &str) {
     unsafe {
         if let Ok(props) =
             CoCreateInstance::<_, IAccPropServices>(&CAccPropServices, None, CLSCTX_INPROC_SERVER)
@@ -115,7 +123,7 @@ fn label(c: HWND, name: &str) {
                 c,
                 OBJID_CLIENT.0 as u32,
                 CHILDID_SELF,
-                PROPID_ACC_NAME,
+                property,
                 &HSTRING::from(name),
             );
         }
@@ -139,6 +147,83 @@ fn place(h: HWND, id: i32, x: i32, y: i32, w: i32, height: i32) {
         );
     }
 }
+unsafe fn work_area(monitor: HMONITOR) -> Option<RECT> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as _,
+        ..Default::default()
+    };
+    GetMonitorInfoW(monitor, &mut info)
+        .as_bool()
+        .then_some(info.rcWork)
+}
+unsafe fn fit_window(h: HWND, r: RECT) {
+    let mut x = (r.left, r.right - r.left);
+    let mut y = (r.top, r.bottom - r.top);
+    if let Some(work) = work_area(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST)) {
+        x = geometry::fit(x.0, x.1, work.left, work.right);
+        y = geometry::fit(y.0, y.1, work.top, work.bottom);
+    }
+    let _ = SetWindowPos(h, None, x.0, y.0, x.1, y.1, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// The native single-line edit keeps its caret, cue and accessibility support.
+// The parent draws only the padding and border around it.
+unsafe fn ask_frame(h: HWND) -> Option<RECT> {
+    let edit = GetDlgItem(Some(h), ASK).ok()?;
+    if !IsWindowVisible(edit).as_bool() {
+        return None;
+    }
+    let mut r = RECT::default();
+    GetWindowRect(edit, &mut r).ok()?;
+    let mut p = [POINT {
+        x: r.left,
+        y: r.top,
+    }];
+    MapWindowPoints(None, Some(h), &mut p);
+    let d = GetDpiForWindow(h) as i32;
+    let (x, y) = (10 * d / 96, 8 * d / 96);
+    Some(RECT {
+        left: p[0].x - x,
+        top: p[0].y - y,
+        right: p[0].x + r.right - r.left + x,
+        bottom: p[0].y + r.bottom - r.top + y,
+    })
+}
+unsafe fn paint_frame(h: HWND, dc: HDC, r: RECT) {
+    let (fg, bg, brush) = COLORS.get();
+    let focused = GetFocus() == ctrl(h, ASK);
+    let color = if CONTRAST.get() {
+        if focused {
+            COLORREF(GetSysColor(COLOR_HIGHLIGHT))
+        } else {
+            fg
+        }
+    } else {
+        match (bg.0 == 0x2a2421, focused) {
+            (true, true) => COLORREF(0xffcf80),
+            (true, false) => COLORREF(0x827b76),
+            (false, true) => COLORREF(0xb65c00),
+            (false, false) => COLORREF(0xd3cec9),
+        }
+    };
+    let d = GetDpiForWindow(h) as i32;
+    let pen = CreatePen(PS_SOLID, if focused { 2 * d / 96 } else { d / 96 }, color);
+    let old = SelectObject(dc, pen.into());
+    let fill = SelectObject(dc, brush.into());
+    let _ = RoundRect(
+        dc,
+        r.left,
+        r.top,
+        r.right,
+        r.bottom,
+        10 * d / 96,
+        10 * d / 96,
+    );
+    SelectObject(dc, fill);
+    SelectObject(dc, old);
+    let _ = DeleteObject(pen.into());
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_CLOSE => {
@@ -147,23 +232,20 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         }
         WM_DESTROY => PostQuitMessage(0),
         WM_COMMAND => {
+            if w.0 as u16 == ASK as u16 && matches!((w.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS)
+            {
+                if let Some(r) = ask_frame(h) {
+                    let _ = InvalidateRect(Some(h), Some(&r), true);
+                }
+            }
             if w.0 >> 16 == 0 || w.0 >> 16 == CBN_SELCHANGE as usize {
                 post(h, ACTION, w.0 & 65535)
             }
         }
-        WM_SIZE => post(h, LAYOUT, 0),
-        WM_SETTINGCHANGE => post(h, THEME, 0),
+        WM_SIZE if w.0 != SIZE_MINIMIZED as usize => post(h, LAYOUT, 0),
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => post(h, THEME, 0),
         WM_DPICHANGED => {
-            let r = &*(l.0 as *const RECT);
-            let _ = SetWindowPos(
-                h,
-                None,
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+            fit_window(h, *(l.0 as *const RECT));
             post(h, THEME, 0)
         }
         WM_GETMINMAXINFO => {
@@ -171,8 +253,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             let d = GetDpiForWindow(h).max(96) as i32;
             mm.ptMinTrackSize = POINT {
                 x: 530 * d / 96,
-                y: 490 * d / 96,
+                y: 336 * d / 96,
             };
+            if let Some(work) = work_area(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) {
+                mm.ptMinTrackSize.x = mm.ptMinTrackSize.x.min(work.right - work.left);
+                mm.ptMinTrackSize.y = mm.ptMinTrackSize.y.min(work.bottom - work.top);
+            }
         }
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN => {
             let (fg, bg, brush) = COLORS.get();
@@ -180,6 +266,23 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             SetTextColor(dc, fg);
             SetBkColor(dc, bg);
             return LRESULT(brush.0 as _);
+        }
+        WM_LBUTTONDOWN => {
+            let point = POINT {
+                x: l.0 as i16 as i32,
+                y: (l.0 >> 16) as i16 as i32,
+            };
+            if ask_frame(h).is_some_and(|r| PtInRect(&r, point).as_bool()) {
+                focus(ctrl(h, ASK));
+            }
+        }
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let dc = BeginPaint(h, &mut paint);
+            if let Some(r) = ask_frame(h) {
+                paint_frame(h, dc, r);
+            }
+            let _ = EndPaint(h, &paint);
         }
         WM_ERASEBKGND => {
             let mut r = RECT::default();
@@ -211,6 +314,24 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
     LRESULT(0)
 }
+#[test]
+fn enter_only_accepts_a_focused_nonserious_yes() {
+    assert_eq!(enter_reply(YES, false), Some(true));
+    assert_eq!(enter_reply(NO, true), Some(false));
+    for id in [YES, STOP, ANSWER, ASK] {
+        assert_eq!(enter_reply(id, true), None);
+    }
+    for id in [STOP, ANSWER, ASK] {
+        assert_eq!(enter_reply(id, false), None);
+    }
+}
+fn enter_reply(id: i32, serious: bool) -> Option<bool> {
+    match id {
+        NO => Some(false),
+        YES if !serious => Some(true),
+        _ => None,
+    }
+}
 fn shortcut(h: HWND, s: &str) -> Res<win::Hotkey> {
     let id = h.0 as usize;
     win::hotkey(s, move || post(HWND(id as _), TOGGLE, 0))
@@ -228,6 +349,7 @@ struct Panel {
     escape: Option<win::Escape>,
     font: HFONT,
     dark: bool,
+    dpi: u32,
     question: Option<Question>,
     answer: String,
     working: bool,
@@ -259,12 +381,14 @@ impl Panel {
                 NO
             } else if self.settings.is_some() {
                 settings::LIST
+            } else if self.working {
+                STOP
             } else {
                 ASK
             },
         ));
     }
-    fn theme(&mut self) {
+    fn theme(&mut self, force: bool) {
         unsafe {
             let mut light = 1u32;
             let _ = RegGetValueW(
@@ -276,7 +400,42 @@ impl Panel {
                 Some(&mut light as *mut _ as _),
                 Some(&mut 4),
             );
-            self.dark = light == 0;
+            let mut hc = HIGHCONTRASTW {
+                cbSize: size_of::<HIGHCONTRASTW>() as _,
+                ..Default::default()
+            };
+            let contrast = SystemParametersInfoW(
+                SPI_GETHIGHCONTRAST,
+                hc.cbSize,
+                Some(&mut hc as *mut _ as _),
+                Default::default(),
+            )
+            .is_ok()
+                && hc.dwFlags.contains(HCF_HIGHCONTRASTON);
+            let dpi = GetDpiForWindow(self.h);
+            let dark = !contrast && light == 0;
+            let (fg, bg) = if contrast {
+                (
+                    COLORREF(GetSysColor(COLOR_WINDOWTEXT)),
+                    COLORREF(GetSysColor(COLOR_WINDOW)),
+                )
+            } else if dark {
+                (COLORREF(0xf0ecea), COLORREF(0x2a2421))
+            } else {
+                (COLORREF(0x2d221a), COLORREF(0xfaf9f8))
+            };
+            if !force
+                && self.dpi == dpi
+                && self.dark == dark
+                && CONTRAST.get() == contrast
+                && COLORS.get().0 == fg
+                && COLORS.get().1 == bg
+            {
+                return;
+            }
+            CONTRAST.set(contrast);
+            self.dpi = dpi;
+            self.dark = dark;
             let dark = self.dark as i32;
             let _ = DwmSetWindowAttribute(
                 self.h,
@@ -284,11 +443,6 @@ impl Panel {
                 &dark as *const _ as _,
                 4,
             );
-            let (fg, bg) = if self.dark {
-                (COLORREF(0xf0ecea), COLORREF(0x2a2421))
-            } else {
-                (COLORREF(0x2d221a), COLORREF(0xfaf9f8))
-            };
             let old = COLORS.replace((fg, bg, CreateSolidBrush(bg))).2;
             if !old.is_invalid() {
                 let _ = DeleteObject(old.into());
@@ -309,11 +463,13 @@ impl Panel {
                 0,
                 w!("Segoe UI"),
             );
-            for id in 10..80 {
+            for id in ASK..=55 {
                 if let Ok(c) = GetDlgItem(Some(self.h), id) {
                     let _ = SetWindowTheme(
                         c,
-                        if self.dark {
+                        if contrast {
+                            PCWSTR::null()
+                        } else if self.dark {
                             w!("DarkMode_Explorer")
                         } else {
                             w!("Explorer")
@@ -330,7 +486,6 @@ impl Panel {
             send(ctrl(self.h, ANSWER), EM_SETBKGNDCOLOR, 0, bg.0 as _);
             self.draw();
             self.layout();
-            let _ = InvalidateRect(Some(self.h), None, true);
         }
     }
     fn layout(&self) {
@@ -341,13 +496,23 @@ impl Panel {
         }
         let d = unsafe { GetDpiForWindow(h) }.max(96) as i32;
         let (w, b) = (r.right * 96 / d, r.bottom * 96 / d);
+        unsafe {
+            let _ = InvalidateRect(Some(h), None, true);
+        }
         if let Some(editor) = &self.settings {
             settings::layout(h, w, b, editor);
             return;
         }
         let asking = self.question.is_some();
-        for id in [YES, NO, ASK, SEND, STOP, NEW, SETTINGS] {
-            show(ctrl(h, id), false)
+        let hidden: &[i32] = if asking {
+            &[ASK, SEND, NEW, SETTINGS]
+        } else if self.working {
+            &[YES, NO, SEND]
+        } else {
+            &[YES, NO, STOP]
+        };
+        for &id in hidden {
+            show(ctrl(h, id), false);
         }
         place(h, STEP, 20, 18, w - 248, 28);
         if !asking {
@@ -360,7 +525,7 @@ impl Panel {
             place(h, NO, w - 116, b - 58, 96, 38);
             place(h, STOP, 20, b - 58, 90, 38);
         } else {
-            place(h, ASK, 20, b - 54, w - 150, 32);
+            place(h, ASK, 30, b - 50, w - 170, 22);
             place(
                 h,
                 if self.working { STOP } else { SEND },
@@ -378,6 +543,10 @@ impl Panel {
         if self.settings.is_some() {
             return;
         }
+        self.draw_step();
+        self.draw_body();
+    }
+    fn draw_step(&self) {
         set(
             ctrl(self.h, STEP),
             if self.question.is_some() {
@@ -386,8 +555,11 @@ impl Panel {
                 &self.step
             },
         );
+    }
+    fn draw_body(&self) {
         let body = self.question.as_ref().map_or(&self.answer, |q| &q.body);
-        let bytes = words::render(body, self.dark, self.question.is_some());
+        let (fg, _, _) = COLORS.get();
+        let bytes = words::render(body, fg.0, self.question.is_some());
         let params = SETTEXTEX {
             flags: 0,
             codepage: 0,
@@ -411,11 +583,15 @@ impl Panel {
                 self.step = "Working".into();
                 self.layout();
                 self.draw();
+                focus(ctrl(self.h, STOP));
             }
         }
     }
     fn event(&mut self, event: Event) {
         let mut layout = true;
+        let mut body_changed = true;
+        let mut announce = false;
+        let mut step_changed = true;
         match event {
             Event::Begun(_) => {
                 win::voice::hush();
@@ -430,24 +606,42 @@ impl Panel {
                 .ok();
             }
             Event::Step(s) => {
+                if self.step == s {
+                    return;
+                }
                 self.step = s;
-                layout = false
+                if self.settings.is_none() && self.question.is_none() {
+                    self.draw_step();
+                }
+                return;
             }
             Event::Words(s) => {
+                if self.answer == s {
+                    return;
+                }
                 self.answer = s;
-                layout = false
+                if self.settings.is_none() && self.question.is_none() {
+                    self.draw_body();
+                }
+                return;
             }
             Event::Answer { text, by, .. } => {
                 if self.config.speak {
                     win::voice::say(&text)
                 }
+                body_changed = self.answer != text;
                 self.answer = text;
                 self.step = by;
+                layout = false;
+                announce = true;
             }
             Event::Idle => {
+                body_changed = self.question.is_some();
+                layout = self.working || body_changed;
                 self.working = false;
                 self.escape = None;
                 self.question = None;
+                step_changed = body_changed || self.step == "Working";
                 if self.step == "Working" {
                     self.step = "Ronin".into()
                 }
@@ -459,6 +653,11 @@ impl Panel {
                 serious,
             } => {
                 self.leave_settings();
+                accessible(
+                    ctrl(self.h, NO),
+                    PROPID_ACC_DESCRIPTION,
+                    &format!("{title} Review the Answer field for details."),
+                );
                 self.question = Some(Question {
                     id,
                     body: format!("{title}\n\n{detail}"),
@@ -469,6 +668,8 @@ impl Panel {
             Event::Over(id) => {
                 if self.question.as_ref().is_some_and(|q| q.id == id) {
                     self.question = None
+                } else {
+                    return;
                 }
             }
             Event::Fetched { text, done, .. } => {
@@ -487,9 +688,32 @@ impl Panel {
         if layout {
             self.layout()
         }
-        self.draw();
+        if self.settings.is_none() {
+            if step_changed {
+                self.draw_step();
+            }
+            if body_changed {
+                self.draw_body();
+            }
+            if announce {
+                unsafe {
+                    NotifyWinEvent(
+                        EVENT_OBJECT_LIVEREGIONCHANGED,
+                        ctrl(self.h, ANSWER),
+                        OBJID_CLIENT.0,
+                        0,
+                    );
+                }
+            }
+        }
         if self.question.is_some() && layout {
             self.open()
+        } else if self.working
+            && layout
+            && self.settings.is_none()
+            && unsafe { GetForegroundWindow() } == self.h
+        {
+            focus(ctrl(self.h, STOP))
         } else if !self.working
             && self.settings.is_none()
             && unsafe { GetForegroundWindow() } == self.h
@@ -609,6 +833,10 @@ pub fn run(link: Link) -> Res<()> {
             None,
         )
         .map_err(|_| "Cannot open the panel.")?;
+        let mut initial = RECT::default();
+        if GetWindowRect(h, &mut initial).is_ok() {
+            fit_window(h, initial);
+        }
         let config = Config::load();
         let key = shortcut(h, &config.hotkey);
         let mut tray = NOTIFYICONDATAW {
@@ -639,6 +867,7 @@ pub fn run(link: Link) -> Res<()> {
             config,
             font: HFONT::default(),
             dark: false,
+            dpi: 0,
             question: None,
             answer: String::new(),
             working: false,
@@ -664,13 +893,7 @@ pub fn run(link: Link) -> Res<()> {
             )?;
             label(ctrl(h, ANSWER), "Answer");
             send(ctrl(h, ANSWER), EM_SETLIMITTEXT, 0x7ffffffe, 0);
-            let ask = child(
-                h,
-                ASK,
-                w!("EDIT"),
-                "",
-                WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32,
-            )?;
+            let ask = child(h, ASK, w!("EDIT"), "", WS_TABSTOP.0 | ES_AUTOHSCROLL as u32)?;
             label(ask, "Ask Ronin");
             send(
                 ask,
@@ -680,7 +903,7 @@ pub fn run(link: Link) -> Res<()> {
             );
             for (id, name) in [
                 (SEND, "&Send"),
-                (STOP, "S&top"),
+                (STOP, "Sto&p"),
                 (YES, "&Yes"),
                 (NO, "&No"),
                 (SETTINGS, "Se&ttings"),
@@ -689,7 +912,7 @@ pub fn run(link: Link) -> Res<()> {
                 button(h, id, name)?;
             }
             ready = true;
-            p.theme();
+            p.theme(true);
             Ok(())
         };
         if !hidden {
@@ -741,7 +964,7 @@ pub fn run(link: Link) -> Res<()> {
                     THEME | LAYOUT => {
                         if GetDlgItem(Some(h), ASK).is_ok() {
                             if m == THEME {
-                                panel.theme()
+                                panel.theme(false)
                             } else {
                                 panel.layout()
                             }
@@ -753,9 +976,23 @@ pub fn run(link: Link) -> Res<()> {
             }
             if m == WM_KEYDOWN || m == WM_SYSKEYDOWN {
                 let key = msg.wParam.0;
+                let focused = GetFocus();
+                let id = GetDlgCtrlID(focused);
+                if matches!(key, 13 | 27)
+                    && panel.settings.is_some()
+                    && matches!(id, settings::LIST | settings::PRESET | settings::KIND)
+                    && send(focused, CB_GETDROPPEDSTATE, 0, 0) != 0
+                {
+                    DispatchMessageW(&msg);
+                    continue;
+                }
                 if key == 27 {
                     win::voice::hush();
-                    show(h, false);
+                    if panel.settings.is_some() {
+                        panel.leave_settings();
+                    } else {
+                        show(h, false);
+                    }
                     continue;
                 }
                 if let Some(q) = &panel.question {
@@ -765,11 +1002,21 @@ pub fn run(link: Link) -> Res<()> {
                         continue;
                     }
                     if key == 13 {
-                        panel.reply(!q.serious && GetFocus() != ctrl(h, NO));
+                        // Enter on Stop or on the text must never authorize a step.
+                        // Serious Yes still requires an explicit click or Space.
+                        if id == STOP {
+                            panel.send(Order::Stop);
+                        } else if let Some(yes) = enter_reply(id, q.serious) {
+                            panel.reply(yes);
+                        }
                         continue;
                     }
-                } else if key == 13 && GetFocus() == ctrl(h, ASK) {
-                    post(h, ACTION, SEND as _);
+                } else if key == 13
+                    && (id == ASK
+                        || matches!(id, SEND | NEW | SETTINGS | STOP)
+                        || settings::is_button(id))
+                {
+                    post(h, ACTION, if id == ASK { SEND } else { id } as _);
                     continue;
                 }
             }

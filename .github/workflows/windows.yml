@@ -44,6 +44,10 @@ jobs:
         if: always() && !cancelled()
         run: python bench/jobs.py target/release/ronin.exe
         working-directory: windows
+      - name: Extra real jobs with a scripted brain
+        if: always() && !cancelled()
+        run: python bench/more.py target/release/ronin.exe --repeat 1
+        working-directory: windows
       - name: Measure the release build
         if: always() && !cancelled()
         run: ./target/release/ronin.exe --bench

@@ -170,14 +170,18 @@ fn describe(h: HWND) -> Win {
     }
 }
 fn check(id: u64) -> Res<HWND> {
+    checked_window(id).map(|(h, _)| h)
+}
+fn checked_window(id: u64) -> Res<(HWND, Win)> {
     let h = hwnd(id);
     if pid(h) == 0 || pid(h) == std::process::id() {
         return Err("That window is gone. Look again.".into());
     }
-    if describe(h).locked {
+    let win = describe(h);
+    if win.locked {
         return Err("That window runs as administrator. Ronin cannot use it.".into());
     }
-    Ok(h)
+    Ok((h, win))
 }
 fn responsive(h: HWND) -> Res<()> {
     unsafe {
@@ -225,6 +229,7 @@ impl Drop for Apartment {
 
 struct Automation {
     ui: Option<IUIAutomation2>,
+    requests: [Option<IUIAutomationCacheRequest>; 2],
     trees: HashMap<u64, HashMap<u32, IUIAutomationElement>>,
     next: u32,
     _com: Option<Apartment>,
@@ -233,6 +238,7 @@ impl Automation {
     pub fn new() -> Self {
         Self {
             ui: None,
+            requests: [None, None],
             trees: HashMap::new(),
             next: 0,
             _com: None,

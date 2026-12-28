@@ -41,12 +41,12 @@ pub(super) const LIST: i32 = 30;
 const UP: i32 = 31;
 const DOWN: i32 = 32;
 const REMOVE: i32 = 33;
-const PRESET: i32 = 34;
+pub(super) const PRESET: i32 = 34;
 const ADD: i32 = 35;
 const NAME: i32 = 36;
 const URL: i32 = 37;
 const MODEL: i32 = 38;
-const KIND: i32 = 39;
+pub(super) const KIND: i32 = 39;
 const KEY: i32 = 40;
 const HOTKEY: i32 = 41;
 const CAREFUL: i32 = 42;
@@ -62,6 +62,9 @@ pub(super) struct Editor {
     minds: Vec<Mind>,
     keys: Vec<String>,
     index: usize,
+}
+pub(super) fn is_button(id: i32) -> bool {
+    matches!(id, UP | DOWN | REMOVE | FETCH | ADD | BACK | TRY | SAVE)
 }
 fn append(c: HWND, s: &str) {
     send(c, CB_ADDSTRING, 0, HSTRING::from(s).as_ptr() as _);
@@ -163,41 +166,58 @@ impl Editor {
     }
 }
 pub(super) fn layout(h: HWND, w: i32, b: i32, editor: &Editor) {
-    place(h, LIST, 18, 14, w - 260, 240);
-    place(h, UP, w - 234, 12, 55, 30);
-    place(h, DOWN, w - 175, 12, 68, 30);
-    place(h, REMOVE, w - 103, 12, 86, 30);
-    place(h, PRESET, 18, 54, w - 150, 300);
-    place(h, ADD, w - 122, 52, 104, 30);
+    let r = geometry::rows(b);
+    let top = if r.compact { 4 } else { 12 };
+    let second = if r.compact { 37 } else { 52 };
+    place(h, LIST, 18, top + 2, w - 260, 240);
+    place(h, UP, w - 234, top, 55, 30);
+    place(h, DOWN, w - 175, top, 68, 30);
+    place(h, REMOVE, w - 103, top, 86, 30);
+    place(h, PRESET, 18, second + 2, w - 150, 300);
+    place(h, ADD, w - 122, second, 104, 30);
+    let offline = editor.private();
+    if !offline {
+        show(ctrl(h, FETCH), false);
+    }
     for (i, id) in [NAME, URL, MODEL, KIND, KEY, HOTKEY]
         .into_iter()
         .enumerate()
     {
-        let y = 96 + 35 * i as i32;
-        place(h, 50 + i as i32, 18, y, 94, 24);
+        let label = 50 + i as i32;
+        let (row, x, end) = if r.compact && i >= 2 {
+            let (x, end) = if i % 2 == 0 {
+                (18, w / 2 - 6)
+            } else {
+                (w / 2 + 6, w - 18)
+            };
+            (1 + i as i32 / 2, x, end)
+        } else {
+            (i as i32, 18, w - 18)
+        };
+        let y = r.fields + r.pitch * row;
+        if id == KEY && offline {
+            show(ctrl(h, KEY), false);
+            show(ctrl(h, label), false);
+            place(h, FETCH, x, y, end - x, 28);
+            continue;
+        }
+        let gap = if r.compact { 78 } else { 96 };
+        place(h, label, x, y + 3, gap - 2, 24);
         place(
             h,
             id,
-            114,
-            y - 3,
-            w - 132,
+            x + gap,
+            y,
+            end - x - gap,
             if id == KIND { 110 } else { 27 },
         );
     }
-    let offline = editor.private();
-    show(ctrl(h, KEY), !offline);
-    show(ctrl(h, 54), !offline);
-    if offline {
-        place(h, FETCH, 18, 230, w - 36, 31)
-    } else {
-        show(ctrl(h, FETCH), false)
-    }
-    place(h, CAREFUL, 18, 309, 154, 28);
-    place(h, SPEAK, 178, 309, 130, 28);
-    place(h, START, 312, 309, w - 326, 28);
-    place(h, NOTE, 18, 344, w - 36, (b - 402).max(24));
+    place(h, CAREFUL, 18, r.checks, 148, 28);
+    place(h, SPEAK, 170, r.checks, 128, 28);
+    place(h, START, 302, r.checks, w - 316, 28);
+    place(h, NOTE, 18, r.note, w - 36, r.buttons - r.note - 4);
     for (i, id) in [BACK, TRY, SAVE].into_iter().enumerate() {
-        place(h, id, w - 346 + 110 * i as i32, b - 50, 106, 34)
+        place(h, id, w - 346 + 110 * i as i32, r.buttons, 106, 34)
     }
 }
 impl Panel {
@@ -217,16 +237,7 @@ impl Panel {
             show(ctrl(h, id), false)
         }
         label(combo(h, LIST)?, "Brains in order");
-        for (id, s) in [
-            (UP, "Up"),
-            (DOWN, "Down"),
-            (REMOVE, "Unlist"),
-            (FETCH, "Get it"),
-            (ADD, "&Add"),
-            (BACK, "Cancel"),
-            (TRY, "Save + &try"),
-            (SAVE, "&Save"),
-        ] {
+        for (id, s) in [(UP, "Up"), (DOWN, "Down"), (REMOVE, "Unlist")] {
             button(h, id, s)?;
         }
         let preset = combo(h, PRESET)?;
@@ -235,18 +246,22 @@ impl Panel {
             append(preset, name)
         }
         select(h, PRESET, 0);
+        button(h, ADD, "&Add")?;
         for (i, (id, label)) in [
             (NAME, "&Name"),
-            (URL, "Address"),
+            (URL, "Add&ress"),
             (MODEL, "&Model"),
             (KIND, "&Kind"),
             (KEY, "New key"),
-            (HOTKEY, "&Shortcut"),
+            (HOTKEY, "S&hortcut"),
         ]
         .into_iter()
         .enumerate()
         {
             child(h, 50 + i as i32, w!("STATIC"), label, 0)?;
+            if id == KEY {
+                button(h, FETCH, "Get it")?;
+            }
             if id == KIND {
                 let c = combo(h, KIND)?;
                 append(c, "openai");
@@ -297,6 +312,9 @@ impl Panel {
             WS_TABSTOP.0 | WS_VSCROLL.0 | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32,
         )?;
         label(ctrl(h, NOTE), "Status");
+        button(h, BACK, "Cancel")?;
+        button(h, TRY, "Save + &try")?;
+        button(h, SAVE, "&Save")?;
         let editor = Editor {
             minds: self.config.minds.clone(),
             keys: vec![String::new(); self.config.minds.len()],
@@ -305,7 +323,7 @@ impl Panel {
         editor.refresh(h);
         editor.status(h, self.fetching, &self.fetch_note);
         self.settings = Some(editor);
-        self.theme();
+        self.theme(true);
         Ok(())
     }
     pub(super) fn leave_settings(&mut self) {
@@ -321,7 +339,7 @@ impl Panel {
         }
         self.layout();
         self.draw();
-        focus(ctrl(self.h, ASK))
+        focus(ctrl(self.h, if self.working { STOP } else { ASK }))
     }
     pub(super) fn change(&mut self, id: i32) -> Res<()> {
         let h = self.h;

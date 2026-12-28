@@ -111,7 +111,7 @@ pub(crate) fn maths(t: &str) -> Option<String> {
     plain(sum(&s)?)
 }
 pub(crate) fn note(t: &str) -> Option<String> {
-    let g = groups(t, r"^(?:note that |note: |(?:take|make) a note(?: that)?[:,]? )(.+)$")?;
+    let g = groups(t, r"^(?:note that |note: |write down that |(?:take|make) a note(?: that)?[:,]? )(.+)$")?;
     let body = g[1].trim();
     if body.is_empty() || has(body, r"[;?!]|\.\s|,\s*(?:please |now )?(?:open|close|play|set|send|start|stop|mute|quit|turn|tell|add|remind|write|delete|save)\b|^(?:what|why|how|when|where|who|which|whether|the difference)\b") {
         return None;
@@ -123,6 +123,32 @@ fn folder(t: &str) -> Option<String> {
     let n = g[1].to_ascii_lowercase();
     Some(if n == "home" { "~".into() } else { format!("~/{}{}", n[..1].to_ascii_uppercase(), &n[1..]) })
 }
+/// Small talk that needs no thought. A small brain tends to reach for a tool here.
+pub(crate) fn talk(t: &str) -> Option<&'static str> {
+    if has(t, r"^(?:hi|hello|hey|hi there|hello there|good (?:morning|afternoon|evening))$") {
+        Some("Hello! What can I do for you?")
+    } else if has(t, r"^(?:thanks|thank you|thank you (?:so|very) much|thanks a lot|many thanks)$") {
+        Some("You're welcome.")
+    } else {
+        None
+    }
+}
+/// "Remind me in 5 minutes to check the oven": how long, and what for.
+pub(crate) fn remind(t: &str) -> Option<(f64, String)> {
+    let (n, unit, what) = if let Some(g) = groups(t, &format!(r"^remind me in {COUNT} to (.{{2,80}})$")) {
+        (number(&g[1])?, g[2].to_lowercase(), g[3].to_string())
+    } else {
+        let g = groups(t, &format!(r"^remind me to (.{{2,80}}) in {COUNT}$"))?;
+        (number(&g[2])?, g[3].to_lowercase(), g[1].to_string())
+    };
+    // A second time in it ("tomorrow", "every day", "at 5") is not a plain countdown.
+    if has(&what, r"[,:]|\b(?:tomorrow|today|tonight|every|daily|weekly|at \d|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|in \w+ (?:second|minute|min|hour|day|week|month)s?)\b") {
+        return None;
+    }
+    let n = n * match unit.as_str() { "second" => 1.0 / 60.0, "hour" => 60.0, _ => 1.0 };
+    (n > 0.0 && n <= 1440.0).then_some((n, what))
+}
+const COUNT: &str = r"(\d+(?:\.\d+)?|half an?|an?|[a-z]+(?:-five)?)[ -](second|minute|min|hour)s?";
 pub fn act(h: &mut Hands, said: &str) -> Option<String> {
     let t = swap(said.trim(), r"^(?:hey |ok(?:ay)? )?(?:ronin[, ]+)?(?:please |can you |could you )?|(?:,? please)?[.!?]*$", "");
     if t.len() > 120 || t.is_empty() {
@@ -140,6 +166,9 @@ pub fn act(h: &mut Hands, said: &str) -> Option<String> {
     }
     if let Some(a) = maths(&t) {
         return Some(a);
+    }
+    if let Some(a) = talk(&t) {
+        return Some(a.into());
     }
     // Do not turn a question, a suggestion or two wishes into one action.
     if has(said.trim(), r"[?？؟;\r\n&]|\.\.|(?:^|[, ])(?:can you|could you|would you|and|or|then|also|maybe|perhaps|possibly|probably|if|unless|instead|might|unsure|not sure|i think|i guess|should|don['’]t|do not)\b") {
@@ -164,7 +193,7 @@ pub fn act(h: &mut Hands, said: &str) -> Option<String> {
     if has(&t, r"^(?:mute|turn (?:the )?sound off)(?: (?:the )?(?:sound|pc|computer))?$") {
         return go("set_volume", json!({"mute": true}));
     }
-    if let Some(g) = groups(&t, r"^(?:set |turn )?(?:the )?(?:volume|sound)(?: (?:up|down) to| to)? ([0-9]{1,3}) ?(?:%|per ?cent)?$") {
+    if let Some(g) = groups(&t, r"^(?:set |turn |put )?(?:the )?(?:volume|sound)(?: (?:up|down) to| to| at)? ([0-9]{1,3}) ?(?:%|per ?cent)?$") {
         let n = g[1].parse::<u32>().ok()?;
         return if n <= 100 { go("set_volume", json!({"percent":n})) } else { None };
     }
@@ -183,7 +212,9 @@ pub fn act(h: &mut Hands, said: &str) -> Option<String> {
         };
         return go("media", json!({"action": a})).map(|r| if r.starts_with("The key was pressed") { format!("I pressed the {a} key.") } else { r });
     }
-    const COUNT: &str = r"(\d+(?:\.\d+)?|half an?|an?|[a-z]+(?:-five)?)[ -](second|minute|min|hour)s?";
+    if let Some((n, what)) = remind(&t) {
+        return go("set_timer", json!({"minutes": n, "label": what}));
+    }
     if let Some(g) = groups(&t, &format!(r"^(?:set |start )?(?:a |an )?timer (?:for |of )?{COUNT}$")).or_else(|| groups(&t, &format!(r"^(?:set |start )?(?:a |an )?{COUNT} timer$"))) {
         let n = number(&g[1])? * match g[2].to_lowercase().as_str() { "second" => 1.0 / 60.0, "hour" => 60.0, _ => 1.0 };
         if !(n > 0.0 && n <= 1440.0) { return None; }
@@ -224,6 +255,21 @@ mod tests {
     fn hands() -> Hands {
         use std::sync::Arc;
         Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Box::new(|| Ok(Box::new(crate::fake::TestDesk::default()))))
+    }
+    #[test]
+    fn small_talk_and_reminders() {
+        for t in ["hello", "Good morning", "thanks", "Thank you very much"] {
+            assert!(talk(t).is_some(), "{t}");
+        }
+        for t in ["hello world program", "thanks for nothing, delete it", "good", "say hello", "hi open paint"] {
+            assert!(talk(t).is_none(), "{t}");
+        }
+        assert_eq!(remind("remind me in 5 minutes to check the oven"), Some((5.0, "check the oven".into())));
+        assert_eq!(remind("Remind me to call Sam in half an hour"), Some((30.0, "call Sam".into())));
+        for t in ["remind me tomorrow to call", "remind me in 5 minutes to call at 6", "remind me in 5 days to pay", "remind me in 0 minutes to pay", "remind me in 5 minutes to call every day", "remind me in some minutes to pay", "remind me in 5 minutes to call in 10 minutes"] {
+            assert_eq!(remind(t), None, "{t}");
+        }
+        assert_eq!(note("write down that Asha likes mangoes").as_deref(), Some("Asha likes mangoes"));
     }
     #[test]
     fn direct() {

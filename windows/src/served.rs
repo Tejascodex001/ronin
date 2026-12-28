@@ -88,6 +88,26 @@ mod native {
         }
         false
     }
+    // GetExtendedTcpTable returns a count followed by six DWORDs per IPv4 owner row.
+    pub fn owns(pid: u32, port: u16) -> bool {
+        #[link(name = "iphlpapi")]
+        extern "system" {
+            fn GetExtendedTcpTable(table: *mut u32, size: *mut u32, sort: i32, family: u32, class: u32, reserved: u32) -> u32;
+        }
+        let mut size = 4096u32;
+        for _ in 0..3 {
+            let mut table = vec![0u32; size.div_ceil(4) as usize];
+            // AF_INET, TCP_TABLE_OWNER_PID_LISTENER. A changing table can require another attempt.
+            match unsafe { GetExtendedTcpTable(table.as_mut_ptr(), &mut size, 0, 2, 3, 0) } {
+                122 => continue,
+                0 => return table[1..].chunks_exact(6).take(table[0] as usize).any(|row| {
+                    row[1].to_ne_bytes() == [127, 0, 0, 1] && u16::from_be(row[2] as u16) == port && row[5] == pid
+                }),
+                _ => return false,
+            }
+        }
+        false
+    }
     pub fn memory(child: &Child) -> (u64, u64) {
         let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
         m.cb = size_of_val(&m) as _;
@@ -146,6 +166,15 @@ impl Served {
     pub fn alive(&mut self) -> bool {
         matches!(self.child.get_mut().unwrap().try_wait(), Ok(None))
     }
+    pub fn listens(&mut self, _port: u16) -> bool {
+        if !self.alive() {
+            return false;
+        }
+        #[cfg(windows)]
+        return native::owns(self.child.get_mut().unwrap().id(), _port);
+        #[cfg(not(windows))]
+        true
+    }
     pub fn memory(&self) -> (u64, u64) {
         #[cfg(windows)]
         {
@@ -175,12 +204,20 @@ impl Served {
                 thread::sleep(Duration::from_millis(2))
             }
         }
-        let mut text = String::from_utf8_lossy(&self.tail.lock().unwrap())
-            .trim()
-            .to_owned();
+        let tail = self.tail.lock().unwrap();
+        let mut text = String::from_utf8_lossy(&tail).into_owned();
+        // The rolling buffer can begin partway through a private value.
+        if tail.len() == 4096 {
+            for v in &self.private {
+                if let Some(s) = v.char_indices().map(|(i, _)| &v[i..]).find(|s| text.starts_with(s)) {
+                    text.replace_range(..s.len(), "[private]");
+                }
+            }
+        }
         for v in &self.private {
             text = text.replace(v, "[private]")
         }
+        let text = text.trim().to_owned();
         match status {
             Some(s) if s.code().map(|n| n as u32) == Some(0xc0000135) => {
                 let arch = if cfg!(target_arch = "aarch64") {
@@ -226,4 +263,25 @@ fn last_lines() {
     let b = tail.lock().unwrap();
     assert_eq!(b.len(), 4096);
     assert!(b.ends_with(b"last"))
+}
+
+#[cfg(unix)]
+#[test]
+fn review_partial_private_tail() {
+    let mut s = Served::start(Path::new("/bin/sh"), &["-c".into(), "printf %s \"$TEST_VALUE\"; printf '%4093s' x".into()], &[("TEST_VALUE", "abc123")]).unwrap();
+    let start = Instant::now();
+    while s.alive() && start.elapsed() < Duration::from_secs(3) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let out = s.words();
+    assert!(out.ends_with('x') && !out.contains("123"));
+}
+
+#[cfg(windows)]
+#[test]
+fn review_listener_owner() {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = socket.local_addr().unwrap().port();
+    assert!(native::owns(std::process::id(), port));
+    assert!(!native::owns(0, port));
 }

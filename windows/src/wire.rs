@@ -31,7 +31,7 @@ struct Watched<T> {
     stop: Stop,
 }
 fn stopped() -> ureq::Error {
-    ureq::Error::Io(std::io::Error::new(std::io::ErrorKind::Interrupted, "stopped"))
+    ureq::Error::Io(std::io::Error::other("stopped"))
 }
 impl<In: t::Transport> t::Connector<In> for Watch {
     type Out = Watched<In>;
@@ -44,11 +44,14 @@ impl<T: t::Transport> t::Transport for Watched<T> {
         self.inner.buffers()
     }
     fn transmit_output(&mut self, n: usize, w: t::NextTimeout) -> Result<(), ureq::Error> {
+        if self.stop.load(SeqCst) {
+            return Err(stopped());
+        }
         self.inner.transmit_output(n, w)
     }
     /// Waits in small pieces and looks at the stop sign in between.
     fn await_input(&mut self, w: t::NextTimeout) -> Result<bool, ureq::Error> {
-        let (start, most) = (Instant::now(), (*w.after).min(Duration::from_secs(SILENCE)));
+        let (start, most) = (Instant::now(), (*w.after).min(w.per_read.map_or(Duration::from_secs(SILENCE), |d| *d)));
         loop {
             if self.stop.load(SeqCst) {
                 return Err(stopped());
@@ -184,9 +187,15 @@ pub fn agent(stop: &Stop, detours: u32) -> ureq::Agent {
 }
 pub fn agent_with(stop: &Stop, detours: u32, names: impl ureq::unversioned::resolver::Resolver) -> ureq::Agent {
     let c = ureq::Agent::config_builder()
+        .proxy(if detours == 0 { None } else { ureq::Proxy::try_from_env() })
         .http_status_as_error(false)
         .max_redirects(detours)
         .max_redirects_will_error(false)
+        .timeout_resolve(Some(Duration::from_secs(10)))
+        .timeout_per_write(Some(Duration::from_secs(30)))
+        .timeout_send_request(Some(Duration::from_secs(30)))
+        .timeout_send_body(Some(Duration::from_secs(SILENCE)))
+        .timeout_recv_response(Some(Duration::from_secs(SILENCE)))
         .timeout_connect(Some(Duration::from_secs(10)))
         .max_idle_connections(4)
         .max_idle_connections_per_host(2)
@@ -303,9 +312,20 @@ impl Wire {
         }
         b
     }
+    // Keep configured proxies for remote HTTPS providers. Local and plaintext requests go directly.
+    fn proxy(m: &Mind) -> Option<ureq::Proxy> {
+        if place(&m.url) == Some(crate::address::Place::Outside) && m.url.to_ascii_lowercase().starts_with("https://") {
+            ureq::Proxy::try_from_env()
+        } else {
+            None
+        }
+    }
     fn post(&self, m: &Mind, q: &Quirks, body: &Value) -> Result<ureq::http::Response<ureq::Body>, Trouble> {
         let (url, above) = self.door(m, Some(body))?;
-        let mut r = self.agent.post(format!("{url}{}", if m.kind == "anthropic" { "/messages" } else { "/chat/completions" })).header("content-type", "application/json");
+        let silence = Duration::from_secs_f64((if mine(m) { SILENCE as f64 } else { 45.0 } * self.haste).clamp(0.1, SILENCE as f64));
+        let mut r = self.agent.post(format!("{url}{}", if m.kind == "anthropic" { "/messages" } else { "/chat/completions" }))
+            .config().proxy(Self::proxy(m)).timeout_recv_response(Some(silence)).timeout_per_read(Some(silence)).build()
+            .header("content-type", "application/json");
         for (k, v) in above {
             r = r.header(k, v);
         }
@@ -320,6 +340,18 @@ impl Wire {
     }
     /// Asks and listens. A refusal that says what was wrong is answered by asking again without that; nothing has happened yet at that point.
     pub fn say(&self, m: &Mind, a: &Ask, chunk: &mut dyn FnMut(&str)) -> Result<Reply, Trouble> {
+        let _slot = if local::ours(m) {
+            loop {
+                match local::SLOT.try_lock() {
+                    Ok(g) => break Some(g),
+                    Err(std::sync::TryLockError::Poisoned(e)) => break Some(e.into_inner()),
+                    Err(_) if self.halted() => return Err(Trouble::Stopped),
+                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+        } else {
+            None
+        };
         let (mut q, mut tries, mut waits) = (self.book.of(m), 0, 0u32);
         let (mut effort, mut ponder, mut lost, mut talk) = (a.effort.to_string(), a.ponder, false, std::borrow::Cow::Borrowed(a.talk));
         // In the middle of a job, or when there is no other brain, nobody else can take over from here, and an hour of work may hang on it.
@@ -365,7 +397,7 @@ impl Wire {
                     if !shown && std::mem::take(&mut again) && a.patience == 0 && k.is_empty() && !has(&w, "refused") {
                         continue;
                     }
-                    if !hold(shown, &format!("line {k} {w}"), None, if k == "slow" { 2 } else { 8 })? {
+                    if k == "slow" || !hold(shown, &format!("line {k} {w}"), None, 8)? {
                         return Err(Trouble::Line(k, w));
                     }
                 }
@@ -405,7 +437,7 @@ impl Wire {
     }
     fn scrub(&self, t: &str, m: &Mind) -> String {
         match (self.keys)(&m.name) {
-            Some(k) if k.len() > 5 => t.replace(&k, "…"),
+            Some(k) if !k.is_empty() => t.replace(&k, "…"),
             _ => t.to_string(),
         }
     }
@@ -415,8 +447,8 @@ impl Wire {
         let mut b = vec![];
         let _ = r.into_body().into_reader().take(6000).read_to_end(&mut b);
         let t = String::from_utf8_lossy(&b).to_string();
-        let t = serde_json::from_str::<Value>(&t).ok().and_then(|j| said(&j)).unwrap_or_else(|| first(&t, 1500).to_string());
-        Trouble::Status(c, wait + &self.scrub(&t, m), m.clone())
+        let t = serde_json::from_str::<Value>(&t).ok().and_then(|j| said(&j)).unwrap_or(t);
+        Trouble::Status(c, wait + first(&self.scrub(&t, m), 1500), m.clone())
     }
     fn listen(&self, r: ureq::http::Response<ureq::Body>, m: &Mind, ask: &Ask, ponder: f64, chunk: &mut dyn FnMut(&str)) -> Result<Reply, Halt> {
         if r.status().as_u16() != 200 {
@@ -438,7 +470,7 @@ impl Wire {
                     }
                 }
                 Err(_) if self.halted() => return Err(Trouble::Stopped.into()),
-                // What came is kept, and he is asked to go on from there.
+                // Any text already shown stays on screen. Never request it a second time.
                 Err(e) if !a.text.is_empty() => {
                     (self.note)(&format!("  {} broke off in the middle of an answer: {e}", m.name));
                     break;
@@ -450,7 +482,12 @@ impl Wire {
                 a.whole = true;
                 break;
             }
-            let Ok(j) = serde_json::from_slice::<Value>(d) else { continue };
+            if d.is_empty() {
+                continue;
+            }
+            let Ok(j) = serde_json::from_slice::<Value>(d) else {
+                return Err(Trouble::Own("The brain sent invalid JSON. I stopped before using the incomplete answer.".into()).into());
+            };
             if a.wait == 0.0 {
                 a.wait = t0.elapsed().as_secs_f64();
             }
@@ -511,8 +548,10 @@ impl Wire {
                 break;
             }
         }
-        // An answer that simply stops was cut off on the way, whatever it looks like.
-        a.long |= !a.whole;
+        // Only a confirmed length limit is a request to continue. A lost delta can change a tool call.
+        if !a.whole {
+            return Err(Trouble::Own("The answer was cut off. I stopped before using the incomplete reply.".into()).into());
+        }
         a.letters = a.text.len() + a.why.len() + calls.values().map(|c| c.args.len()).sum::<usize>();
         for (i, mut c) in calls {
             if c.id.is_empty() {
@@ -567,7 +606,7 @@ impl Wire {
     /// What the server says it can run: the name, and whether it can see and use tools where that is known.
     pub fn models(&self, m: &Mind, wait: f64) -> Result<Vec<Model>, Trouble> {
         let (url, above) = self.door(m, None)?;
-        let mut r = self.agent.get(format!("{url}/models{}", if m.kind == "anthropic" { "?limit=200" } else { "" })).config().timeout_global(Some(Duration::from_secs_f64(wait))).build();
+        let mut r = self.agent.get(format!("{url}/models{}", if m.kind == "anthropic" { "?limit=200" } else { "" })).config().proxy(Self::proxy(m)).timeout_global(Some(Duration::from_secs_f64(wait))).build();
         for (k, v) in above {
             r = r.header(k, v);
         }
@@ -610,6 +649,12 @@ impl Wire {
         if m.kind == "anthropic" || q.why.is_some() {
             return;
         }
+        let _slot = if local::ours(m) {
+            let Ok(slot) = local::SLOT.try_lock() else { return };
+            Some(slot)
+        } else {
+            None
+        };
         let size = |f: &str| -> Option<u64> {
             let mut c = json!({"role": "assistant", "content": "", "tool_calls": [{"id": "call00001", "type": "function", "function": {"name": "ready", "arguments": "{}"}}]});
             if !f.is_empty() {
@@ -858,4 +903,109 @@ fn sees(x: &Value) -> Option<bool> {
         return Some(l.iter().any(|v| v == "image"));
     }
     x["type"].as_str().filter(|t| ["vlm", "llm"].contains(t)).map(|t| t == "vlm")
+}
+
+#[cfg(test)]
+mod review {
+    use super::*;
+
+    #[test]
+    fn requests_have_deadlines() {
+        let a = agent(&Stop::default(), 0);
+        let t = a.config().timeouts();
+        assert!(t.resolve.is_some() && t.send_body.is_some() && t.send_request.is_some());
+        assert!(a.config().timeout_per_write().is_some());
+    }
+
+    #[test]
+    fn broken_events_never_dispatch() {
+        let w = Wire::new(Stop::default(), Box::new(|_| None), true);
+        let ask = Ask { system: "", talk: &[], tools: &[&READY], quiet: false, words: 20, effort: "", patience: 0, ponder: 0.0 };
+        let call = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"ready","arguments":"{}"}}]}}]});
+        for tail in ["data: {\"choices\":", "data: {broken\n\ndata: [DONE]\n\n", "data: [DONE]\n\n"] {
+            let r = ureq::http::Response::new(ureq::Body::builder().data(format!("data: {call}\n\n{tail}")));
+            let result = w.listen(r, &local::mind(), &ask, 0.0, &mut |_| {});
+            if tail.starts_with("data: [DONE]") {
+                assert_eq!(result.ok().unwrap().calls.len(), 1);
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn errors_hide_short_keys() {
+        let w = Wire::new(Stop::default(), Box::new(|_| Some("abc12".into())), true);
+        assert!(!w.scrub("invalid abc12", &local::mind()).contains("abc12"));
+    }
+}
+
+#[test]
+fn review_proxy_cannot_receive_local_requests() {
+    if std::env::var_os("RONIN_TEST_PROXY").is_none() {
+        assert!(std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "wire::review_proxy_cannot_receive_local_requests"])
+            .env("RONIN_TEST_PROXY", "1").env("ALL_PROXY", "http://127.0.0.1:9")
+            .env("HTTP_PROXY", "http://127.0.0.1:9").env_remove("NO_PROXY").env_remove("no_proxy")
+            .status().unwrap().success());
+        return;
+    }
+    let a = agent(&Stop::default(), 0);
+    assert!(a.config().proxy().is_none_or(|p| p.is_no_proxy(&"http://127.0.0.1:9999".parse().unwrap())));
+}
+
+#[test]
+fn review_stop_is_terminal() {
+    // read_until and read_to_end silently retry Interrupted forever.
+    assert_ne!(stopped().into_io().kind(), std::io::ErrorKind::Interrupted);
+}
+
+#[test]
+fn review_cut_and_invalid_are_errors() {
+    let w = Wire::new(Stop::default(), Box::new(|_| None), true);
+    let ask = Ask { system: "", talk: &[], tools: &[], quiet: false, words: 20, effort: "", patience: 0, ponder: 0.0 };
+    for (data, expected, reason) in [
+        ("data: {\"choices\":[{\"delta\":{\"content\":\"Half\"}}]}\n\n", "Half", "cut"),
+        ("data: {not valid json\n\ndata: [DONE]\n\n", "", "invalid"),
+    ] {
+        let mut shown = String::new();
+        let r = ureq::http::Response::new(ureq::Body::builder().data(data));
+        let result = w.listen(r, &local::mind(), &ask, 0.0, &mut |s| shown.push_str(s));
+        assert_eq!(shown, expected);
+        assert!(matches!(result, Err(Halt::Bad(e)) if e.say().contains(reason)), "{reason}");
+    }
+}
+
+#[test]
+fn review_silent_chat_has_one_wait() {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut m = local::mind();
+    m.url = format!("http://{}/v1", socket.local_addr().unwrap());
+    let mut w = Wire::new(Stop::default(), Box::new(|_| None), true);
+    w.haste = 0.0005;
+    let server = std::thread::spawn(move || {
+        let (_conn, _) = socket.accept().unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        socket.set_nonblocking(true).unwrap();
+        assert!(socket.accept().is_err(), "a silent chat was repeated");
+    });
+    let ask = Ask { system: "", talk: &[], tools: &[], quiet: false, words: 20, effort: "", patience: 2, ponder: 0.0 };
+    let result = w.say(&m, &ask, &mut |_| {});
+    server.join().unwrap();
+    assert!(matches!(result, Err(Trouble::Line("slow", _))));
+}
+
+#[test]
+fn review_busy_slot_wait_is_cancellable() {
+    let _busy = local::SLOT.lock().unwrap();
+    let stop = Stop::default();
+    let w = Wire::new(stop.clone(), Box::new(|_| None), true);
+    let timer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        stop.store(true, SeqCst);
+    });
+    let ask = Ask { system: "", talk: &[], tools: &[], quiet: false, words: 20, effort: "", patience: 0, ponder: 0.0 };
+    let result = w.say(&local::mind(), &ask, &mut |_| {});
+    timer.join().unwrap();
+    assert!(matches!(result, Err(Trouble::Stopped)));
 }

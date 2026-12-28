@@ -8,6 +8,10 @@ pub fn home() -> PathBuf {
 }
 /// A whole path from what somebody wrote: "~" and %NAME% are filled in, ".." is worked out, and anything else starts at the home folder.
 pub fn path(s: &str) -> PathBuf {
+    let p = expanded(s);
+    own_home(&p, &home()).filter(|_| !p.exists()).unwrap_or(p)
+}
+pub(crate) fn expanded(s: &str) -> PathBuf {
     let s = s.trim().trim_matches(|c| c == '"' || c == '\'');
     let s = s.strip_prefix("file:///").map(|r| if cfg!(windows) { r.to_string() } else { format!("/{r}") }).unwrap_or(s.to_string());
     let mut full = String::new();
@@ -31,6 +35,17 @@ pub fn path(s: &str) -> PathBuf {
         _ => PathBuf::from(&full),
     };
     tidy(&if p.is_absolute() { p } else { home().join(p) })
+}
+/// A small brain makes up the name in "C:/Users/<name>/". When nobody on this PC has that name, it means the home folder.
+fn own_home(p: &Path, home: &Path) -> Option<PathBuf> {
+    let all = home.parent()?;
+    let s = p.to_string_lossy().replace('\\', "/");
+    let root = all.to_string_lossy().replace('\\', "/");
+    let rest = s.get(root.len()..).filter(|_| s.get(..root.len()).is_some_and(|b| b.eq_ignore_ascii_case(&root)))?.strip_prefix('/')?;
+    let (name, rest) = rest.split_once('/')?;
+    (!name.is_empty() && !rest.is_empty() && !name.contains(':') && !rest.contains(':')
+        && rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        && std::fs::symlink_metadata(all.join(name)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)).then(|| home.join(rest))
 }
 /// Without "." and "..", as Windows would read it.
 pub fn tidy(p: &Path) -> PathBuf {
@@ -103,7 +118,7 @@ pub fn secret(p: &Path) -> bool {
     let k = key(p);
     // "name.txt::$DATA" and "name. " are other spellings of the same file on Windows.
     let k = if cfg!(windows) { swap(&k, r"(?<=.{3}):.*$|[. ]+(?=/|$)", "") } else { k };
-    has(&k, r"\.pem$|\.p12$|\.pfx$|\.kdbx$|\.keychain|\.key$|\.ppk$|id_rsa|id_ed25519|(^|/)(\.(ssh|aws|azure|gnupg|kube)(/|$)|\.netrc|_netrc|\.npmrc|\.pypirc|\.git-credentials|\.docker/config)|\.env(rc)?(\.(?!example$|sample$|template$)[\w.-]+)?$")
+    has(&k, r"\.pem$|\.p12$|\.pfx$|\.kdbx$|\.keychain|\.key$|\.ppk$|id_rsa|id_ed25519|(^|/)(\.(ssh|aws|azure|gnupg|kube)(/|$)|\.netrc|_netrc|\.npmrc|\.pypirc|\.git-credentials|\.docker/config|\.codex/auth\.json$|(?:\.config/gh|github cli)/hosts\.yml$)|\.env(rc)?(\.(?!example$|sample$|template$)[\w.-]+)?$")
         || has(&k, r"/microsoft/(credentials|protect|vault|crypto)(/|$)|/system32/config(/|$)|/(ntuser|usrclass)\.dat|/user data/.*(login data|cookies|local state|web data)|/firefox/profiles/|/config/systemprofile|/unattend(ed)?\.xml|/ronin/keys")
         || has(k.rsplit('/').next().unwrap_or(""), r"credential|secret|passwor[dt]|passwd|(?<![a-z])tokens?(?![a-z])") && !code(p)
 }
@@ -132,4 +147,39 @@ pub fn may_change(p: &Path) -> bool {
     }
     // Another drive, such as D:\, is yours too, apart from the folders of Windows itself.
     cfg!(windows) && has(&k, r"^[a-z]:/.") && !has(&k, r"^[a-z]:/(windows|program files|program files \(x86\)|programdata|users|\$recycle\.bin|system volume information|recovery|boot|efi|perflogs|msys64)(/|$)") && !k.starts_with(&key(Path::new(&std::env::var("SystemDrive").unwrap_or("C:".into()))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_made_up_name_means_home() {
+        let all = std::env::temp_dir().join(format!("ronin-users-{}", std::process::id()));
+        let (me, other) = (all.join("ana"), all.join("ben"));
+        std::fs::create_dir_all(&me).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!(own_home(&all.join("Ronin/notes/a.txt"), &me), Some(me.join("notes/a.txt")));
+        // Somebody else's folder stays theirs, and so does everything that is no home folder.
+        assert_eq!(own_home(&other.join("a.txt"), &me), None);
+        assert_eq!(own_home(&me.join("a.txt"), &me), None);
+        assert_eq!(own_home(&all.join("a.txt"), &me), None);
+        assert_eq!(own_home(Path::new("/elsewhere/x/a.txt"), &me), None);
+        std::fs::remove_dir_all(&all).unwrap();
+    }
+}
+
+#[test]
+fn review_auth_files() {
+    for p in [".codex/auth.json", ".claude/.credentials.json", ".config/gh/hosts.yml", "AppData/Roaming/GitHub CLI/hosts.yml"] {
+        assert!(secret(Path::new(p)), "{p}");
+    }
+    assert!(!secret(Path::new(".codex/README.md")));
+}
+
+#[test]
+fn review_invalid_profile_is_not_missing() {
+    let me = std::env::temp_dir().join("ronin-review").join("me");
+    for suffix in ["bad\0name/a.txt", "missing/D:/a.txt", "missing/../a.txt"] {
+        assert_eq!(own_home(&me.parent().unwrap().join(suffix), &me), None);
+    }
 }

@@ -69,6 +69,9 @@ fn drain(mut r: impl Read + Send + 'static, into: std::sync::Weak<Mutex<Vec<u8>>
     })
 }
 pub fn run(c: &str, dir: &Path, seconds: u64, stop: &Stop, step: &dyn Fn(&str)) -> String {
+    if stop.load(SeqCst) {
+        return "Stopped after the user asked for it.".into();
+    }
     if c.len() > 24_000 {
         return "Nothing was done: that command is too long. Save it as a script with write_file and run that.".into();
     }
@@ -145,4 +148,11 @@ mod tests {
         assert!(go(if cfg!(windows) { "Start-Sleep 30" } else { "sleep 30 & sleep 30" }, 1).starts_with("Stopped after 1 "));
         assert!(t.elapsed().as_secs() < 8);
     }
+}
+
+#[test]
+fn review_cancelled_before_launch() {
+    let stop = Stop::default();
+    stop.store(true, SeqCst);
+    assert!(run("echo hello", Path::new("no-such-folder"), 60, &stop, &|_| {}).starts_with("Stopped"));
 }
