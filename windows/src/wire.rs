@@ -758,11 +758,9 @@ pub const READY: Tool = Tool { name: "ready", about: "Tells the app that you are
 
 /// The same words again and again.
 fn circles(s: &str) -> bool {
-    let t = last(s, 5000);
-    if t.chars().count() < 5000 {
-        return false;
-    }
-    let end = last(t, 150);
+    // By letters, not bytes: other scripts take up to four bytes for one.
+    let tail = |n: usize| s.char_indices().nth_back(n - 1).map(|(i, _)| &s[i..]);
+    let (Some(t), Some(end)) = (tail(5000), tail(150)) else { return false };
     end.chars().collect::<std::collections::HashSet<_>>().len() > 6 && t.matches(end).count() > 5
 }
 /// The model's thoughts ride along under a name of our own; here they get the name this server knows, or are left out.
@@ -1087,4 +1085,12 @@ fn review_circles_are_kept_as_cut_off() {
     let r = ureq::http::Response::new(ureq::Body::builder().data(one.repeat(900)));
     let a = w.listen(r, &local::mind(), &ask, 0.0, &mut |_| {}).ok().expect("an answer that is kept");
     assert!(a.long && !a.text.is_empty() && a.text.len() < one.len() * 900);
+}
+#[test]
+fn circles_in_any_script() {
+    for line in ["the same line again and again\n", "वही पंक्ति बार बार आती है\n", "同じ行が何度も続くだけです。\n", "🙂🙃 noch einmal ja\n"] {
+        assert!(circles(&line.repeat(600)), "{line}");
+        assert!(!circles(&line.repeat(20)), "{line}");
+    }
+    assert!(!circles(&(0..3000).map(|i| format!("{i} पंक्ति ")).collect::<String>()));
 }

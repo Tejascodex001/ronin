@@ -561,7 +561,7 @@ impl Brain {
                     self.tell(check::UNPROVEN);
                     continue;
                 }
-                if let Some(why) = undone.as_ref().filter(|_| !a.long && check::claims(&content)) {
+                if let Some(why) = undone.as_ref().filter(|_| !a.long && check::says_set(&content)) {
                     if !end && !denied {
                         denied = true;
                         self.log("  check: says it is done, but the last step failed");

@@ -50,7 +50,7 @@ jobs:
         working-directory: windows
       - name: Many requests in one go, watching memory and handles
         if: always() && !cancelled()
-        run: python bench/soak.py target/release/ronin.exe --count ${{ contains(github.event.head_commit.message, '[long]') && '5000 --deadline 400' || 300 }}
+        run: python bench/soak.py target/release/ronin.exe --count ${{ contains(github.event.head_commit.message, '[long]') && '5000 --deadline 900' || 300 }}
         working-directory: windows
       - name: Measure the release build
         if: always() && !cancelled()

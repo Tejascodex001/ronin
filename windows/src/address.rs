@@ -49,7 +49,8 @@ pub fn may_carry_key(s: &str) -> bool {
 }
 /// Makes a server address out of what somebody typed or pasted. None when it can't be one.
 pub fn tidy(raw: &str) -> Option<String> {
-    if raw.trim().ends_with("://") {
+    // A sign that can't be seen, or a space in the middle, would be dropped or kept by one part and not by another.
+    if raw.trim().ends_with("://") || raw.trim().contains(|c: char| c.is_control() || c.is_whitespace()) {
         return None;
     }
     let s = swap(raw.trim(), "/+$", "");
@@ -85,7 +86,7 @@ mod tests {
     }
     #[test]
     fn tidies() {
-        for (a, b) in [("api.openai.com", Some("https://api.openai.com/v1")), ("localhost:11434", Some("http://localhost:11434/v1")), ("https://x.com/v1/chat/completions/", Some("https://x.com/v1")), ("https://a:b@x.com", None), ("", None), ("https://", None), ("http:// ", None), ("192.168.1.5:8080/", Some("http://192.168.1.5:8080/v1")), ("api.openai.com:443", Some("https://api.openai.com:443/v1")), ("shop.local:4430", Some("http://shop.local:4430/v1"))] {
+        for (a, b) in [("api.openai.com", Some("https://api.openai.com/v1")), ("localhost:11434", Some("http://localhost:11434/v1")), ("https://x.com/v1/chat/completions/", Some("https://x.com/v1")), ("https://a:b@x.com", None), ("", None), ("https://", None), ("\u{2018}\0", None), ("my server.com", None), ("a.com\nb.com", None), (" x.com\n", Some("https://x.com/v1")), ("http:// ", None), ("192.168.1.5:8080/", Some("http://192.168.1.5:8080/v1")), ("api.openai.com:443", Some("https://api.openai.com:443/v1")), ("shop.local:4430", Some("http://shop.local:4430/v1"))] {
             assert_eq!(tidy(a).as_deref(), b, "{a}");
         }
     }

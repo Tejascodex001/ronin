@@ -371,15 +371,15 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             let c = a.body("command");
             let dir = home("folder");
             if c.trim().is_empty() {
-                return "Give the command.".into();
+                return failed("Give the command.".into());
             }
             let why = match guard::verdict(&c) {
-                Verdict::Block(w) => return format!("I don't run that: {w}"),
+                Verdict::Block(w) => return failed(format!("I don't run that: {w}")),
                 Verdict::Ask(w) => Some(w),
                 Verdict::Run => None,
             };
             if !dir.is_dir() {
-                return format!("There is no folder {}.", dir.display());
+                return failed(format!("There is no folder {}.", dir.display()));
             }
             // Nothing holds a command back on Windows once it runs. So each that does more than look is shown first, whole.
             let this = format!("command {}\n{c}", paths::key(&dir));
@@ -435,7 +435,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
                 return done(shell.open_url(&whole), "The draft is open. It has not been sent.".into());
             }
             if let Err(e) = shell.set_clipboard(&body) {
-                return e;
+                return failed(e);
             }
             done(shell.open_url(&head), "The draft is open, but its text is too long to be put in this way. It is on the clipboard: the user presses Ctrl+V in the mail. It has not been sent.".into())
         }

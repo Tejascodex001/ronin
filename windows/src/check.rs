@@ -86,11 +86,26 @@ pub fn look(asked: &str, did: &[Did]) -> String {
 }
 /// The last thing he tried to do was refused or failed, in the app's own words.
 pub fn undone(did: &[Did]) -> Option<String> {
-    let opens = |d: &&Did| d.is(&["open_app", "open_url", "open_file"]);
-    let shut = |d: &Did| d.refused() || has(&d.result, r"^There is (?:no|nothing at) |^Opening that would ") || d.name == "open_app" && !d.result.contains(" is open");
-    // What failed to open, unless something else was done after it.
-    if let Some(d) = did.iter().rev().find(|d| acted(d) || opens(d)).filter(|d| opens(d) && shut(d)) {
-        return Some(first(d.result.lines().next().unwrap_or(""), 160).to_string());
+    let shut = |d: &Did| {
+        let r = d.result.as_str();
+        match d.name.as_str() {
+            "open_app" => !r.contains(" is open"),
+            "open_url" | "open_file" => d.refused() || has(r, r"^There is (?:no|nothing at) |^Opening that would "),
+            "quit_app" => !r.ends_with(" is closed."),
+            "set_timer" => !r.starts_with("The timer runs "),
+            "remember" => !r.starts_with("Added to ") && !r.starts_with("That is known "),
+            "set_volume" | "media" => d.refused(),
+            _ => false,
+        }
+    };
+    // Small things that failed, unless the same thing worked later or something bigger was done after it.
+    let mut fine: Vec<&str> = vec![];
+    for d in did.iter().rev().take_while(|d| !acted(d)) {
+        if !shut(d) {
+            fine.push(&d.name);
+        } else if !fine.contains(&d.name.as_str()) {
+            return Some(first(d.result.lines().next().unwrap_or(""), 160).to_string());
+        }
     }
     let d = did.iter().rev().find(|d| acted(d))?;
     let file = d.is(&["write_file", "edit_file", "move_file", "trash_file", "make_folder", "take_note"]);
@@ -141,6 +156,10 @@ pub fn claims(said: &str) -> bool {
     groups(said, r"(?:^|[.!\n]\s*|\b(?:i|i['’]ve|i have|it['’]?s|is|are|was|were|has been|have been|all|now)\s+(?:now |just |also |been )?)(?:done|fixed|corrected|repaired|changed|updated|edited|replaced|renamed|moved|deleted|removed|tidied|cleaned|sorted|installed|saved|added|written|wrote|created|made|built|put|finished|completed|all set|opened|launched|open)\b").is_some()
         && !has(&swap(said, r"\bno (?:errors?|problems?|issues?)\b", ""), r"\b(?:nothing|not|no|(?:could|ca|did|does|is|was|are|were|has|have|wo)n['’]?t|cannot|unable|failed|already|without)\b")
 }
+/// "The timer is set", "It's closed": only asked when the last such step failed, as "closed" can also be an answer about a shop.
+pub fn says_set(said: &str) -> bool {
+    claims(said) || claims(&swap(said, r"\b(?:set|closed|quit|started|running|paused|muted|unmuted|turned|skipped|remembered|noted)\b", "done"))
+}
 /// They want something in front of their eyes: "show me the comments", "scroll down to the reviews". "Show me how" wants words.
 pub fn sees(asked: &str) -> bool {
     has(asked, r"\b(?:show me|let me see|scroll|take me|bring me|bring up|jump to|go to)\b(?! (?:how|what|why|a (?:way|summary|list|plan|draft)|your)\b)") || opens(asked)
@@ -185,6 +204,20 @@ mod tests {
         let (no, ok) = ("There is no program \"Notepad\".", "Notepad is open and in front.\nx");
         assert!(undone(&[did("open_app", json!({}), no)]).is_some());
         assert!(undone(&[did("open_app", json!({}), no), did("open_app", json!({}), ok)]).is_none());
+        // Small things that failed: seen, unless the same thing worked later.
+        for (name, bad, good) in [("set_timer", "A timer can run up to 24 hours.", "The timer runs for 5 minutes. It needs Ronin to stay open."), ("quit_app", tools::NO, "Notepad is closed."), ("quit_app", "There is no open window of \"x\".", "x is closed."), ("remember", "Nothing was saved: disk full", "Added to memory.md."), ("remember", tools::NO, "That is known already."), ("set_volume", "That did not work: no device", "The volume is 5%."), ("media", tools::NO, "The key was pressed.")] {
+            assert!(undone(&[did(name, json!({}), bad)]).is_some(), "{name}: {bad}");
+            assert!(undone(&[did(name, json!({}), good)]).is_none(), "{name}: {good}");
+            assert!(undone(&[did(name, json!({}), bad), did(name, json!({}), good)]).is_none(), "{name}");
+            assert!(undone(&[did("open_app", json!({}), no), did(name, json!({}), good)]).is_some(), "{name}");
+        }
+        assert!(undone(&[did("run_command", json!({"command": "x"}), &tools::failed("I don't run that: it wipes a disk".into()))]).is_some());
+        for s in ["The timer is set.", "Notepad is closed.", "I've muted it.", "Done."] {
+            assert!(says_set(s), "{s}");
+        }
+        for s in ["I couldn't set the timer.", "It is not closed.", "A timer runs a day at most."] {
+            assert!(!says_set(s), "{s}");
+        }
         // Opening something does not hide that the file was not saved.
         assert!(undone(&[did("write_file", json!({}), "Nothing was saved: disk full."), did("open_app", json!({}), ok)]).is_some());
     }

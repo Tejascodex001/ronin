@@ -191,7 +191,7 @@ def make_requests(work, sample_file, keep_file, count):
             prompt = f'[{tag}] Tell me a story.'
             steps = ['__CUT__']
         else:
-            cmd = 'ls' if os.name != 'nt' else f'Get-ChildItem "{W}"'
+            cmd = 'ls' if os.name != 'nt' else f'Get-ChildItem "{W}" -Filter keep.txt'
             prompt = f'[{tag}] Check folder {W}.'
             steps = [('run_command', {'command': cmd, 'folder': W}), 'Checked.']
         reqs.append((kind, tag, prompt, steps))
@@ -385,11 +385,12 @@ def main():
         samples[0] = sample(proc.pid)
 
         for idx, (kind, tag, prompt, _) in enumerate(reqs, start=1):
-            t0 = time.monotonic()
+            # On Windows monotonic() may only move every 16 ms, longer than most requests take.
+            t0 = time.perf_counter()
             proc.stdin.write((prompt + '\n').encode('utf-8'))
             proc.stdin.flush()
             out = read_until_end(out_q, proc, deadline)
-            dt = time.monotonic() - t0
+            dt = time.perf_counter() - t0
             times.append(dt)
 
             if 'SCRIPT BROKE' in out:

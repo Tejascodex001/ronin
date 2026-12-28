@@ -338,8 +338,16 @@ fn window(h: &Hands) -> Result<(u64, Win), String> {
     }
     Ok((id, w))
 }
+/// A number is taken as it is: cut down to fewer bits it could stand for another thing.
+fn numbered(s: &Seen, n: i64) -> Option<Item> {
+    s.item(u32::try_from(n).ok()?).cloned()
+}
+/// The smallest thing at a spot in the picture.
+fn at_spot(s: &Seen, x: i64, y: i64) -> Option<Item> {
+    s.look.items.iter().filter(|i| { let (l, t, ww, hh) = i.at; x >= l as i64 && y >= t as i64 && x < l as i64 + ww as i64 && y < t as i64 + hh as i64 }).min_by_key(|i| i.at.2 as i64 * i.at.3 as i64).cloned()
+}
 fn item(h: &Hands, id: u64, n: i64) -> Result<Item, String> {
-    h.screen.seen[&id].item(n as u32).cloned().ok_or(format!("There is no number {n} in this window now. Look again."))
+    numbered(&h.screen.seen[&id], n).ok_or(format!("There is no number {n} in this window now. Look again."))
 }
 /// The user works at the computer too: keys go in only when their hands are off it.
 fn calm(h: &mut Hands) -> Result<(), String> {
@@ -395,7 +403,7 @@ fn click(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
         // A spot in the picture: only when there is no number for it.
         let (Some(x), Some(y)) = (a.int("x"), a.int("y")) else { return Err("Give the number of the thing to press.".into()) };
         let s = &h.screen.seen[&id];
-        let under = s.look.items.iter().filter(|i| { let (l, t, ww, hh) = i.at; x >= l as i64 && y >= t as i64 && x < (l + ww) as i64 && y < (t + hh) as i64 }).min_by_key(|i| i.at.2 as i64 * i.at.3 as i64).cloned();
+        let under = at_spot(s, x, y);
         if under.as_ref().is_some_and(|u| person(&u.name)) {
             return Err(FOR_USER.into());
         }
@@ -729,6 +737,15 @@ mod tests {
         assert_eq!(s.lines.len(),4);
         assert_eq!(s.item(2).unwrap().name,"Reply");
         assert!(found(&s,"Pay").contains("[greyed out]"));
+    }
+    #[test]
+    fn spots_and_numbers_at_the_edge() {
+        let mut i = it("button", "I'm not a robot");
+        i.at = (i32::MAX - 5, 0, 10, 10);
+        let s = Seen::new(Look { items: vec![i], ..Default::default() }, None);
+        assert_eq!(at_spot(&s, i32::MAX as i64, 5).unwrap().name, "I'm not a robot");
+        assert!(at_spot(&s, 5, 5).is_none() && at_spot(&s, i64::MIN, i64::MAX).is_none());
+        assert!(numbered(&s, 1).is_some() && numbered(&s, 1 + (1 << 32)).is_none() && numbered(&s, -1).is_none() && numbered(&s, 0).is_none());
     }
     #[test]
     fn numbers_stay() {

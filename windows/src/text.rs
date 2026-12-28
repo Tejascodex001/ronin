@@ -37,8 +37,9 @@ pub fn trips(t: &str, p: &str) -> bool {
 pub fn every(t: &str, p: &str) -> Vec<String> {
     re(p).captures_iter(t).flatten().filter_map(|c| c.get(1).map(|m| m.as_str().to_string())).collect()
 }
+/// Text that takes too long to look through stays as it is. `replace_all` would bring the program down there.
 pub fn swap(t: &str, p: &str, with: &str) -> String {
-    re(p).replace_all(t, with).into_owned()
+    re(p).try_replacen(t, 0, with).map_or_else(|_| t.to_string(), |s| s.into_owned())
 }
 pub fn safe(s: &str) -> String {
     fancy_regex::escape(s).into_owned()
@@ -105,4 +106,11 @@ impl Args {
             Some(v) => vec![v.clone()],
         }
     }
+}
+#[test]
+fn too_much_to_look_through_is_no_crash() {
+    // As in outside.rs: a command full of open "<<EOF" is more than this pattern may take.
+    let t = "<<EOF\n".repeat(3000);
+    assert_eq!(swap(&t, r#"<<-?\s*(['"]?)(\w+)\1[\s\S]*?\n\s*\2\b"#, " ").len(), t.len());
+    assert_eq!(swap("a-b-c", "-", "+"), "a+b+c");
 }
