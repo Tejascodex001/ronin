@@ -701,6 +701,28 @@ pub fn run() -> Res<()> {
         ensure(ok && s.key(&name).is_none(), "Key round trip failed.")
     });
     test("hotkey", &mut shortcut);
+    test("a note with buttons", &mut || {
+        win::note::show("Tea is ready", "3 minutes are over", &["5 more minutes", "Done"], true, |_| {})?;
+        let start = Instant::now();
+        while !win::note::held()?.iter().any(|n| n.contains("Tea is ready") && n.contains("5 more minutes")) {
+            ensure(start.elapsed().as_secs() < 5, &format!("Windows doesn't hold the note: {:?}", win::note::held()?))?;
+            pause(50)
+        }
+        println!("the note was there after {:.0?}", start.elapsed());
+        win::note::clear();
+        Ok(())
+    });
+    test("programs from winget", &mut || {
+        let run = |c: &str| crate::programs::clean(&crate::commands::run(c, &crate::paths::home(), 90, &Default::default(), &|_| {}));
+        let t = run(&crate::programs::command("show", "VideoLAN.VLC"));
+        if t.contains("not recognized") {
+            println!("winget is not on this PC, so it is left out.");
+            return Ok(());
+        }
+        let c = crate::programs::card(&t).ok_or(format!("Nothing to show of the program: {t}"))?;
+        println!("{c}");
+        ensure(c.contains("VLC") && c.contains("Publisher: VideoLAN"), "Its maker is missing.")
+    });
     test("Edge", &mut || edge(&mut d));
     test("panel demo", &mut || panel(&mut d));
     test("hearing", &mut hears);
@@ -908,6 +930,7 @@ fn panel(d: &mut WinDesk) -> Res<()> {
     d.keys(id, "enter")?;
     pause(220);
     ensure(answer(id)?.trim() == "No", "Enter did not say No.")?;
+    about(d, id)?;
     // Two jobs at once: he can still be told things, and Stop stays for as long as one of them runs.
     let wait = |has: &str| -> Res<()> {
         let start = Instant::now();
@@ -1018,6 +1041,38 @@ fn panel(d: &mut WinDesk) -> Res<()> {
         pause(60)
     }
     Err("Second start did not show the first panel.".into())
+}
+/// "Ask Ronin" in the right-click menu of a file, chosen through Windows itself.
+fn about(d: &mut WinDesk, id: u64) -> Res<()> {
+    let name = format!("ronin über {}.txt", std::process::id());
+    let f = std::env::temp_dir().join(&name);
+    std::fs::write(&f, "Nothing much.").map_err(|_| "Cannot write the file.")?;
+    let had = win::menu::on();
+    let r = (|| {
+        win::menu::set(true)?;
+        ensure(win::menu::on(), "The line is not in the menu.")?;
+        let c = format!("$i = (New-Object -ComObject Shell.Application).NameSpace('{}').ParseName('{name}'); $i.Verbs() | % {{ $_.Name }}; $i.InvokeVerb('Ronin'); Start-Sleep 3", std::env::temp_dir().display());
+        let l = crate::commands::run(&c, &crate::paths::home(), 30, &Default::default(), &|_| {});
+        println!("the menu of a file: {}", l.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" | "));
+        ensure(l.contains("Ask Ronin"), "The menu of the file lacks \"Ask Ronin\".")?;
+        std::fs::write("panel-about.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
+        let l = d.look(id)?;
+        d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
+        let start = Instant::now();
+        while !(answer(id)?.contains("What is this?") && answer(id)?.contains(&name)) {
+            ensure(start.elapsed().as_secs() < 3, &format!("The file never came along: {}", answer(id)?))?;
+            pause(20)
+        }
+        pause(700);
+        let l = d.look(id)?;
+        d.press(id, item(&l, |i| i.name == "No")?, Press::Once)?;
+        pause(300);
+        win::menu::set(false)?;
+        ensure(!win::menu::on(), "The line stayed in the menu.")
+    })();
+    let _ = win::menu::set(had);
+    let _ = std::fs::remove_file(f);
+    r
 }
 /// Lets a phone in as you would, and says something from there.
 fn phone(d: &mut WinDesk, id: u64) -> Res<()> {

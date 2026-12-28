@@ -117,6 +117,7 @@ pub const ALL: &[Tool] = tools! {
     big "switch_brain" "Change which AI model answers the user in Ronin, when they ask for that: \"use Claude 2\", \"go back to DeepSeek\". This is about you, not about a setting in another app. Never look for files or windows to do it." ["name" "string" "Such as Claude 2 or DeepSeek" true, "always" "boolean" "true when they want it as the default, also tomorrow" false]
     big "stronger_brain" "Pass this job to a stronger AI model of the user's, which has the same tools and goes on from here. Call it at once, before you begin, for real programming, such as finding a bug in a project or building a feature, and for long work: over all or many of something, a full report, table or slide deck from several sources, or a plan with many conditions. And later when several really different ways failed, before you tell the user that you couldn't. Not for a question, a command, opening or finding something, one form, a short text, a small script, or testing a site: those are yours. The app asks the user when it has to." ["found" "string" "What you already know that helps, in a few words" false]
     big "teach_word" "Teach how a name or term is spelled, when the user says you keep mishearing or misspelling it." ["write" "string" "The right spelling" true, "heard" "string" "How it was misheard, separated by commas" false]
+    big "programs" "Find, install, update or remove programs on this PC with winget. Always use this for them, not a website and no command. find first, then install with the Id it gives; take the maker's own one, not a look-alike. It asks the user itself." ["action" "string" "find, install, updates (list what is out of date), update or remove" true, "name" "string" "Words for find, else the exact Id such as VideoLAN.VLC; all for every update" false]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -660,6 +661,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             commands::run(&c, &dir, a.int("seconds").unwrap_or(60).clamp(1, 1800) as u64, &h.stop, &|t| front.step(t))
         }
         "local_server" => crate::servers::server(h, a),
+        "programs" => crate::programs::act(h, a),
         "test_page" => crate::hidden::page(h, a),
         "test_site" => crate::hidden::site(h, a),
         "read_clipboard" => {
@@ -786,7 +788,15 @@ pub fn timer(shell: Arc<dyn Shell>, minutes: f64, label: &str) -> String {
         while let Ok(left) = end.duration_since(std::time::SystemTime::now()) {
             std::thread::sleep(left.min(std::time::Duration::from_secs(30)));
         }
-        shell.notify("Timer", &label);
+        // Another five minutes at the press of a button, as often as you like.
+        let (sh, l) = (shell.clone(), label.clone());
+        shell.note("Timer", &label, &["5 more minutes", "Done"], true, Box::new(move |n| match n {
+            Some(0) => {
+                timer(sh.clone(), 5.0, &l);
+            }
+            Some(_) => {}
+            None => sh.panel(),
+        }));
     });
     if r.is_err() {
         return "The timer could not be started.".into();

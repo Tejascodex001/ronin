@@ -42,7 +42,7 @@ pub(super) fn show(phone: Arc<Phone>) -> Res<()> {
         let (w, hgt) = (r.right - r.left, r.bottom - r.top);
         let h = CreateWindowExW(WS_EX_TOPMOST, CONNECT, w!("Connect a phone"), style, (GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - hgt) / 2, w, hgt, None, None, Some(instance), None).map_err(|_| "Cannot open the window.")?;
         let font = CreateFontW(-px(15), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, Default::default(), Default::default(), CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
-        let t = child(h, 1, w!("EDIT"), "", WS_TABSTOP.0 | (ES_MULTILINE | ES_READONLY) as u32)?;
+        let t = child(h, 1, w!("EDIT"), "", (WS_TABSTOP | WS_VISIBLE).0 | (ES_MULTILINE | ES_READONLY) as u32)?;
         label(t, "How to connect");
         send(t, WM_SETFONT, font.0 as _, 1);
         let _ = MoveWindow(t, px(232), px(20), px(272), px(196), true);

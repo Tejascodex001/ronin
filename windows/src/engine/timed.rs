@@ -106,7 +106,8 @@ impl World for Room {
     }
     fn tell(&self, title: &str, text: &str, ok: bool) {
         self.show(if ok { State::Done } else { State::Failed }, title, text);
-        self.crew.shell.notify(title, text);
+        let sh = self.crew.shell.clone();
+        self.crew.shell.note(title, text, &["Open Ronin"], false, Box::new(move |_| sh.panel()));
         self.crew.told.lock().unwrap().push((title.into(), format!("(in a scheduled job) {text}"), true));
     }
     fn stop(&self) {

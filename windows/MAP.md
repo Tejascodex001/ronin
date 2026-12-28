@@ -172,6 +172,6 @@ Things the Mac app doesn't do, because they belong to Windows.
 | Lock the screen when you ask | Has, not tried on a real PC |
 | Look for files in Windows' own search index | Has |
 | Read text in pictures with Windows' own reader | Has |
-| Notifications with buttons | Missing |
-| "Ask Ronin" in the right-click menu of files | Missing |
-| Install programs with winget | Missing |
+| Notifications with buttons: a timer can ring once more, a job at a set time opens Ronin | Has |
+| "Ask Ronin" in the right-click menu of files and folders, or drag files onto his window | Has, off until you tick it |
+| Look up, install, update and remove programs with winget; you see the maker first | Has |

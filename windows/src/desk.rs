@@ -203,6 +203,12 @@ pub trait Shell: Send + Sync {
     fn media(&self, key: &str) -> Res<()>;
     /// A note of Windows in the corner of the screen.
     fn notify(&self, title: &str, text: &str);
+    /// The same with buttons under it. `on` gets the number of the one you pressed, or none when you clicked the note itself. `stay`: until you have seen it.
+    fn note(&self, title: &str, text: &str, _buttons: &[&str], _stay: bool, _on: Box<dyn Fn(Option<usize>) + Send>) {
+        self.notify(title, text)
+    }
+    /// Brings the panel up.
+    fn panel(&self) {}
     /// Keys to the brains, in the Windows Credential Manager under "Ronin/<name>".
     fn key(&self, name: &str) -> Option<String>;
     fn set_key(&self, name: &str, key: Option<&str>) -> Res<()>;

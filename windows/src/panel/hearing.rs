@@ -312,6 +312,7 @@ impl Panel {
             Do::Ask(t) => {
                 self.peek();
                 self.ears.words = Some(t.clone());
+                let t = self.with_files(t);
                 self.send(Order::Ask(t))
             }
         }

@@ -42,6 +42,18 @@ Right-click Ronin's icon beside the clock, open **Phone** and switch on
 picture. Whoever is connected can give commands to this PC. Remove a lost
 phone in the same menu.
 
+## Files and programs
+
+Right-click the icon and tick **"Ask Ronin" in the menu of files**. Then
+right-click any file or folder, choose **Ask Ronin** and write what you
+want to know. On Windows 11 it stands under **Show more options**. You can
+also drag files onto his window. With nothing written he tells you what
+the file is.
+
+He can install, update and remove programs through winget, the store for
+programs that Windows brings along. He shows you who made a program and
+where it comes from, and asks first.
+
 ## What to expect
 
 Ronin can work with files, look up pages, use the clipboard and operate
@@ -58,7 +70,8 @@ text and pictures from the work you ask Ronin to do.
 
 ## Removing Ronin
 
-Turn off **Start with Windows** and save. Select the private brain and
+Turn off **Start with Windows** and save, and take the tick from
+**"Ask Ronin" in the menu of files**. Select the private brain and
 choose **Remove** to delete its download. **Remove his hearing** is in the
 menu at his icon, under **Talk to him**. **Unlist** only takes a brain
 out of the list. Quit Ronin from the tray.
@@ -68,6 +81,7 @@ these items if you no longer want their contents.
 
 - `%APPDATA%\Ronin` holds settings, remembered facts and brain preferences.
 - `%LOCALAPPDATA%\Ronin\brain` holds downloaded files, partial downloads and cached instructions.
+- `%LOCALAPPDATA%\Ronin\hearing` holds the speech model.
 - Windows Credential Manager holds keys under `Ronin/<name>`. Remove them under Windows Credentials.
 - `Ronin notes.md` in your Documents folder holds your notes. Keep a copy if you need them.
 

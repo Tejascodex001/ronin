@@ -34,6 +34,7 @@ mod phone;
 mod plan;
 #[cfg(windows)]
 mod probe;
+mod programs;
 mod quick;
 mod quirks;
 mod repair;
@@ -105,7 +106,7 @@ fn main() {
         return;
     }
     #[cfg(windows)]
-    if std::env::args().skip(1).all(|a| a == "--hidden") {
+    if std::env::args().skip(1).all(|a| a == "--hidden") || std::env::args().nth(1).as_deref() == Some("--about") {
         let went = engine::start(std::sync::Arc::new(win::WinShell::new()), std::sync::Arc::new(|stop| Ok(Box::new(win::WinDesk::new(stop.clone()))))).and_then(panel::run);
         std::process::exit(went.is_err() as i32);
     }

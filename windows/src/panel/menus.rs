@@ -35,6 +35,8 @@ pub(super) enum Do {
     Steps,
     Pointer,
     Log,
+    /// "Ask Ronin" in the right-click menu of files.
+    Files,
     Phone,
     Awake,
     Connect,
@@ -232,6 +234,7 @@ impl Panel {
                 m.tick("Read aloud", p.config.speak, Do::Speak);
                 m.tick("Show small steps", p.config.steps, Do::Steps);
                 m.tick("Show his pointer", p.config.pointer, Do::Pointer);
+                m.tick("\"Ask Ronin\" in the menu of files", win::menu::on(), Do::Files);
                 m.line();
             }
             m.under("Talk to him", |s| talk(s, p));
@@ -329,6 +332,14 @@ impl Panel {
                     let _ = std::fs::write(&f, "# One word or name per line, as it is written. Behind a colon, how it is misheard:\r\n# Kubernetes: cooper netties, cuber needs\r\n");
                 }
                 self.look_into(f)
+            }
+            Do::Files => {
+                let on = !win::menu::on();
+                match win::menu::set(on) {
+                    Err(e) => self.tell(&e),
+                    Ok(()) if on => self.tell("Right-click a file or folder and choose \"Ask Ronin\". On Windows 11 it stands under \"Show more options\". You can also drag files onto his window."),
+                    Ok(()) => {}
+                }
             }
             Do::Log => {
                 if !trail::file().exists() {

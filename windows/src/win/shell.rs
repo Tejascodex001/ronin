@@ -160,6 +160,18 @@ impl Shell for WinShell {
             _ => Err("Unknown media key.".into()),
         }
     }
+    fn note(&self, title: &str, text: &str, buttons: &[&str], stay: bool, on: Box<dyn Fn(Option<usize>) + Send>) {
+        // An old or a pared-down Windows has none with buttons.
+        if note::show(title, text, buttons, stay, on).is_err() {
+            self.notify(title, text)
+        }
+    }
+    fn panel(&self) {
+        let h = TRAY.load(Ordering::Relaxed);
+        if h != 0 {
+            let _ = unsafe { PostMessageW(Some(hwnd(h)), WM_APP + 5, WPARAM(0), LPARAM(0)) };
+        }
+    }
     fn notify(&self, title: &str, text: &str) {
         let mut icon = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as _,

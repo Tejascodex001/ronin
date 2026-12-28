@@ -20,7 +20,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
-        System::{Com::*, LibraryLoader::*, Registry::*, Threading::*},
+        System::{Com::*, DataExchange::COPYDATASTRUCT, LibraryLoader::*, Registry::*, Threading::*},
         UI::{
             Accessibility::{
                 CAccPropServices, IAccPropServices, NotifyWinEvent, HCF_HIGHCONTRASTON,
@@ -64,7 +64,11 @@ const STEP: i32 = 17;
 const ANSWER: i32 = 18;
 const QUIT: i32 = 19;
 const SHOW: i32 = 20;
+/// The mark on a message that carries a file's path from "Ask Ronin".
+const ABOUT: usize = 0x726f_6e69;
 thread_local! {
+    /// Files that were handed to him, until the panel takes them.
+    static GIVEN: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(vec![]) };
     /// What came while a menu, a box or a moving window had the queue.
     static LATE: RefCell<Vec<(u32, usize)>> = const { RefCell::new(vec![]) };
     static CONTRAST: Cell<bool> = const { Cell::new(false) };
@@ -301,6 +305,26 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             FillRect(HDC(w.0 as _), &r, COLORS.get().2);
             return LRESULT(1);
         }
+        WM_COPYDATA => {
+            let c = &*(l.0 as *const COPYDATASTRUCT);
+            if c.dwData == ABOUT && c.cbData > 0 && c.cbData < 65_536 && !c.lpData.is_null() {
+                let b = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
+                let t: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                GIVEN.with_borrow_mut(|l| l.push(String::from_utf16_lossy(&t).into()));
+                post(h, OPEN, 0);
+                return LRESULT(1);
+            }
+        }
+        WM_DROPFILES => {
+            let d = HDROP(w.0 as _);
+            for i in 0..DragQueryFileW(d, u32::MAX, None).min(20) {
+                let mut b = vec![0; DragQueryFileW(d, i, None) as usize + 1];
+                let n = DragQueryFileW(d, i, Some(&mut b)) as usize;
+                GIVEN.with_borrow_mut(|l| l.push(String::from_utf16_lossy(&b[..n]).into()));
+            }
+            DragFinish(d);
+            post(h, OPEN, 0)
+        }
         TRAY => match l.0 as u32 {
             WM_LBUTTONUP => post(h, OPEN, 0),
             WM_RBUTTONUP | WM_CONTEXTMENU => post(h, MENU, 0),
@@ -411,6 +435,8 @@ struct Panel {
     plans: Option<std::sync::Arc<Keeper>>,
     phones: std::sync::Arc<Mirror>,
     ears: hearing::Hearing,
+    /// What the next request is about.
+    about: Vec<std::path::PathBuf>,
     /// The files he had in hand, the newest first, by the names an answer calls them.
     things: Vec<(String, std::path::PathBuf)>,
     /// What can be clicked in the text that is shown now.
@@ -530,6 +556,37 @@ impl Panel {
             win::voice::hush()
         }
         let _ = self.orders.send(order);
+    }
+    /// Takes the files that were handed over, and shows what the next request is about.
+    fn given(&mut self) {
+        let new = GIVEN.take();
+        if new.is_empty() {
+            return;
+        }
+        for p in new.into_iter().filter(|p| p.exists()) {
+            if !self.about.contains(&p) && self.about.len() < 20 {
+                self.about.push(p)
+            }
+        }
+        self.cue();
+    }
+    fn cue(&self) {
+        let s = HSTRING::from(match &self.about[..] {
+            [] => "Ask Ronin".into(),
+            [p] => format!("Ask about {}", crate::paths::short(p)),
+            l => format!("Ask about these {}", l.len()),
+        });
+        send(ctrl(self.h, ASK), windows::Win32::UI::Controls::EM_SETCUEBANNER, 1, s.as_ptr() as _);
+    }
+    /// The request, together with the files it is about.
+    fn with_files(&mut self, ask: String) -> String {
+        let l = std::mem::take(&mut self.about);
+        if l.is_empty() {
+            return ask;
+        }
+        self.cue();
+        let ask = if ask.trim().is_empty() { "What is this? Tell me in a few sentences.".into() } else { ask };
+        format!("{ask}\n(This is about: {})", l.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("; "))
     }
     fn open(&self) {
         self.send(Order::Wake);
@@ -911,6 +968,8 @@ impl Panel {
                 self.phones.clear();
                 self.answer.clear();
                 self.things.clear();
+                self.about.clear();
+                self.cue();
                 self.sides.retain(Beside::on);
                 self.step = "Ronin".into();
                 self.draw();
@@ -920,7 +979,8 @@ impl Panel {
                 if let Some(on) = crate::said::live(&ask) {
                     set(ctrl(h, ASK), "");
                     self.live(on);
-                } else if !ask.trim().is_empty() {
+                } else if !ask.trim().is_empty() || !self.about.is_empty() {
+                    let ask = self.with_files(ask);
                     set(ctrl(h, ASK), "");
                     self.send(Order::Ask(ask));
                 }
@@ -973,6 +1033,12 @@ pub fn run(link: Link) -> Res<()> {
                     let mut pid = 0;
                     GetWindowThreadProcessId(h, Some(&mut pid));
                     let _ = AllowSetForegroundWindow(pid);
+                    for f in std::env::args_os().skip(2) {
+                        use std::os::windows::ffi::OsStrExt;
+                        let t: Vec<u16> = f.encode_wide().collect();
+                        let c = COPYDATASTRUCT { dwData: ABOUT, cbData: t.len() as u32 * 2, lpData: t.as_ptr() as _ };
+                        let _ = SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&c as *const _ as _), SMTO_ABORTIFHUNG, 3000, None);
+                    }
                     post(h, OPEN, 0);
                     let _ = CloseHandle(mutex);
                     return Ok(());
@@ -1061,6 +1127,7 @@ pub fn run(link: Link) -> Res<()> {
             plans,
             phones,
             ears: hearing::Hearing::new(h),
+            about: vec![],
             things: vec![],
             spots: Default::default(),
         };
@@ -1104,8 +1171,15 @@ pub fn run(link: Link) -> Res<()> {
             p.theme(true);
             Ok(())
         };
+        DragAcceptFiles(h, true);
+        if win::menu::on() {
+            // He may have been moved to another folder since.
+            let _ = win::menu::set(true);
+        }
+        GIVEN.with_borrow_mut(|l| l.extend(std::env::args_os().skip(1).skip_while(|a| a != "--about").skip(1).map(std::path::PathBuf::from)));
         if !hidden {
             init(&mut panel)?;
+            panel.given();
             panel.open()
         }
         let mut msg = MSG::default();
@@ -1145,6 +1219,7 @@ pub fn run(link: Link) -> Res<()> {
                             win::voice::hush();
                             show(h, false)
                         } else {
+                            panel.given();
                             panel.open()
                         }
                         continue;
