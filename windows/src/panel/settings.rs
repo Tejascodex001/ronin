@@ -462,6 +462,7 @@ impl Panel {
                             "openai"
                         }
                         .into(),
+                        ..Default::default()
                     }
                 });
                 e.keys.push(String::new());
@@ -491,6 +492,7 @@ impl Panel {
                     speak: on(SPEAK),
                     steps: self.config.steps,
                     pointer: self.config.pointer,
+                    strong: self.config.strong.clone(),
                 };
                 let shell = WinShell::new();
                 for (j, m) in config.minds.iter().enumerate() {

@@ -964,7 +964,7 @@ mod review {
     #[test]
     fn headers_status_and_stream_guards() {
         let w = Wire::new(Stop::default(), Box::new(|_| Some("secret".into())), true);
-        let http_m = Mind { name: "x".into(), url: "http://example.com/v1".into(), model: "m".into(), kind: "openai".into() };
+        let http_m = Mind { name: "x".into(), url: "http://example.com/v1".into(), model: "m".into(), kind: "openai".into(), ..Default::default() };
         let ftp_m = Mind { url: "ftp://example.com/v1".into(), ..http_m.clone() };
         let w_nokey = Wire::new(Stop::default(), Box::new(|_| None), true);
         assert!(matches!(w.headers(&http_m), Err(Trouble::BadAddress(_))));
@@ -1020,7 +1020,7 @@ mod review {
             assert!(ok);
             return;
         }
-        let m = |url: &str| Mind { name: "x".into(), url: url.into(), model: "m".into(), kind: "openai".into() };
+        let m = |url: &str| Mind { name: "x".into(), url: url.into(), model: "m".into(), kind: "openai".into(), ..Default::default() };
         assert!(Wire::proxy(&m("http://api.example.com/v1")).is_none());
         assert!(Wire::proxy(&m("https://127.0.0.1:8443/v1")).is_none());
         assert!(Wire::proxy(&m("https://api.example.com/v1")).is_some());

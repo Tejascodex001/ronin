@@ -63,7 +63,7 @@ pub fn run() -> bool {
     // What the brain on this PC is told, for bench/lowend.py.
     if has("--local-prompt") {
         let m = crate::local::mind();
-        let tools: Vec<_> = crate::brain::kit(&m).iter().map(|t| t.openai()).collect();
+        let tools: Vec<_> = crate::brain::kit(&m, &Config::default()).iter().map(|t| t.openai()).collect();
         println!("{}", json!({"system": crate::brain::system(&m), "tools": tools}));
         return true;
     }

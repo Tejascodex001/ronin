@@ -58,7 +58,7 @@ impl Who {
         } else {
             String::new()
         };
-        Mind { name, url: format!("{AT}{at}"), model: if self == Claude { "claude-haiku-5-5".into() } else { String::new() }, kind: self.word().to_lowercase() }
+        Mind { name, url: format!("{AT}{at}"), model: if self == Claude { "claude-haiku-5-5".into() } else { String::new() }, kind: self.word().to_lowercase(), ..Default::default() }
     }
     fn exe(self) -> Option<PathBuf> {
         #[cfg(test)]

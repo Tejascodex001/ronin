@@ -62,6 +62,8 @@ pub enum Event {
     Thing(std::path::PathBuf),
     /// Models found near you, after `Order::Near`.
     Near(Vec<crate::near::Found>),
+    /// The settings were changed by what you said.
+    Changed,
     /// The job at hand is over.
     Idle,
     /// A job beside it. Sent whole each time something about it changed.
@@ -176,6 +178,16 @@ impl Front for Stage {
     }
     fn plans(&self) -> Option<Arc<Keeper>> {
         self.plans.clone()
+    }
+    fn settle(&self, f: &dyn Fn(&mut Config)) {
+        if self.plans.is_some() {
+            let mut c = Config::load();
+            f(&mut c);
+            // The tests leave your settings alone.
+            if cfg!(test) || c.save().is_ok() {
+                self.send(Event::Changed);
+            }
+        }
     }
     fn beside(&self, title: &str, job: Seed) -> Res<()> {
         match &self.crew {
@@ -566,10 +578,17 @@ fn tried(b: &mut Brain, t: &str, yours: bool, more: &str, swift: bool) -> Answer
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if yours {
             b.hands.hear(t);
-            if let Some(did) = swift.then(|| crate::quick::act(&mut b.hands, t)).flatten() {
+            let (said, job) = b.turn(t);
+            if let Some(s) = said {
+                b.beside(t, &s);
+                return Answer { text: s, by: "Ronin".into(), ok: true };
+            }
+            // What you gave to one brain by name is for that brain.
+            if let Some(did) = (swift && !b.named()).then(|| crate::quick::act(&mut b.hands, &job)).flatten() {
                 b.beside(t, &did);
                 return Answer { text: did, by: "Ronin".into(), ok: true };
             }
+            return b.work_on(&job, yours, more);
         }
         b.work_on(t, yours, more)
     }))
@@ -691,7 +710,7 @@ mod tests {
                 _ => call("side_job", serde_json::json!({"title": "The other half", "job": "wants to split"})),
             }
         }));
-        Config { minds: vec![crate::config::Mind { name: "mock".into(), url: format!("http://127.0.0.1:{port}/v1"), model: "big-32b".into(), kind: "openai".into() }], ..Config::default() }
+        Config { minds: vec![crate::config::Mind { name: "mock".into(), url: format!("http://127.0.0.1:{port}/v1"), model: "big-32b".into(), kind: "openai".into(), ..Default::default() }], ..Config::default() }
     }
     fn until(l: &Link, seen: &mut Vec<Event>, f: impl Fn(&Event) -> bool) {
         let end = std::time::Instant::now() + Duration::from_secs(20);
@@ -713,6 +732,57 @@ mod tests {
         let l = begin(Arc::new(Quiet), Arc::new(|_| Err("no windows here".into())), mocked, place()).unwrap();
         let k = l.plans.clone().unwrap();
         (l, k)
+    }
+    #[test]
+    fn brains_hand_over_and_switch() {
+        static AT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+        fn minds() -> Config {
+            let port = AT.get_or_init(|| mock(|b| {
+                let v: serde_json::Value = serde_json::from_str(b).unwrap_or_default();
+                let u = v["messages"].as_array().into_iter().flatten().rev().find(|m| m["role"] == "user").map(|m| m["content"].to_string()).unwrap_or_default();
+                let me = if v["model"] == "opus:cloud" { "Big" } else { "Small" };
+                if me == "Small" && u.contains("big thing") && !u.contains("handed it to you") {
+                    let l = [("stronger_brain", serde_json::json!({"found": "It is red."})), ("set_clipboard", serde_json::json!({"text": "too much"}))];
+                    let l: Vec<_> = l.iter().enumerate().map(|(i, (n, a))| serde_json::json!({"index": i, "id": format!("c{i}"), "function": {"name": n, "arguments": a.to_string()}})).collect();
+                    return serde_json::json!({"choices": [{"finish_reason": "tool_calls", "delta": {"tool_calls": l}}]});
+                }
+                let t = format!("{me}{}{}", if u.contains("It is red.") { " took over" } else { "" }, if b.contains("too much\\\"}\"") && b.contains("It is on the clipboard") { " too late" } else { "" });
+                serde_json::json!({"choices": [{"finish_reason": "stop", "delta": {"content": t}}]})
+            }));
+            let m = |n: &str, port: u16, model: &str| crate::config::Mind { name: n.into(), url: format!("http://127.0.0.1:{port}/v1"), model: model.into(), kind: "openai".into(), ..Default::default() };
+            Config { minds: vec![m("Small", *port, "mini:cloud"), m("Big", *port, "opus:cloud"), m("Gone", 9, "sonnet:cloud")], ..Config::default() }
+        }
+        let l = begin(Arc::new(Quiet), Arc::new(|_| Err("no windows here".into())), minds, place()).unwrap();
+        let say = |t: &str, yes: Option<bool>| {
+            l.orders.send(Order::Ask(t.into())).unwrap();
+            let mut seen = vec![];
+            if let Some(yes) = yes {
+                until(&l, &mut seen, |e| matches!(e, Event::Question { .. }));
+                let id = seen.iter().find_map(|e| if let Event::Question { id, title, .. } = e { assert!(title.contains("Shall Big do it"), "{title}"); Some(*id) } else { None }).unwrap();
+                l.orders.send(Order::Reply { id, yes }).unwrap();
+            }
+            until(&l, &mut seen, |e| matches!(e, Event::Idle));
+            assert_eq!(seen.iter().filter(|e| matches!(e, Event::Question { .. })).count(), yes.is_some() as usize);
+            seen.iter().find_map(|e| if let Event::Answer { text, by, .. } = e { Some(format!("{by}: {text}")) } else { None }).unwrap()
+        };
+        assert_eq!(say("tell me a story", None), "Small: Small");
+        // Asked once, and never again. What it wanted to do after handing over is not done.
+        assert_eq!(say("do the big thing", Some(true)), "Big: Big took over");
+        assert_eq!(say("do the big thing", None), "Big: Big took over");
+        assert_eq!(say("tell me a story", None), "Small: Small");
+        assert!(say("switch to Big", None).starts_with("Ronin: Big answers now"));
+        assert_eq!(say("tell me a story", None), "Big: Big");
+        assert_eq!(say("switch back", None), "Ronin: Back to Small.");
+        assert_eq!(say("tell me a story, use Big", None), "Big: Big");
+        assert_eq!(say("tell me a story", None), "Small: Small");
+        // The one you want is gone, and you hear it.
+        assert!(say("switch to Gone", None).contains("can't reach Gone right now"));
+        assert_eq!(say("tell me a story", None), "Small: I can't reach Gone right now, so another brain answers this one.\n\nSmall");
+        assert!(say("switch back", None).contains("Small"));
+        assert_eq!(say("use Gone for hard jobs", None), "Ronin: From now on Gone does the hard jobs.");
+        assert_eq!(say("do the big thing", None), "Small: Small took over");
+        assert_eq!(say("use Small for hard jobs", None), "Ronin: From now on Small does the hard jobs.");
+        l.orders.send(Order::Quit).unwrap();
     }
     /// Far away, so that it only runs when it is told to.
     fn far() -> crate::plan::Rule {

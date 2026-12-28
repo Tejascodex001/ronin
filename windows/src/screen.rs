@@ -438,7 +438,7 @@ fn risky(h: &Hands, w: &Win, i: &Item) -> bool {
         return false;
     }
     let n = i.name.trim();
-    if h.config.careful {
+    if h.careful() {
         return true;
     }
     // Fields, tabs and rows only choose something; what they are called does nothing yet.
@@ -589,7 +589,7 @@ fn keys(h: &mut Hands, k: &str, quiet: bool) -> Result<String, String> {
         None => true,
     };
     let loses = has(&k, r"(^|\+)(delete|del)$") && !at.as_ref().is_some_and(|i| i.writes) || k == "shift+delete" || (k == "backspace" || k == "ctrl+d") && !at.as_ref().is_some_and(|i| i.writes) && !editor(&w) || k == "space" && at.as_ref().is_some_and(|i| serious(&i.name));
-    if sends || loses || h.config.careful {
+    if sends || loses || h.careful() {
         let detail = format!("{}{}", w.title, filled(s));
         if !hold(h, &format!("Press {k} in {}?", w.app), &detail, &format!("{} {}", if sends { "send" } else { "delete" }, w.exe)) {
             return Err(NO.into());
@@ -645,7 +645,7 @@ fn drag(h: &mut Hands, a: &Args) -> Result<String, String> {
     let (Some(f), Some(t)) = (a.int("from"), a.int("to")) else { return Err("Give the numbers of what to drag and where to.".into()) };
     let (f, t) = (item(h, id, f)?, item(h, id, t)?);
     let names = format!("{} to {}", first(&f.name, 60), first(&t.name, 60));
-    if (w.exe == "explorer.exe" || serious(&names) || h.config.careful) && !hold(h, &format!("Drag {names} in {}?", w.app), &w.title, &format!("move {names}")) {
+    if (w.exe == "explorer.exe" || serious(&names) || h.careful()) && !hold(h, &format!("Drag {names} in {}?", w.app), &w.title, &format!("move {names}")) {
         return Err(NO.into());
     }
     let mid = |i: &Item| (i.at.0 + i.at.2 / 2, i.at.1 + i.at.3 / 2);

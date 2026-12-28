@@ -1,7 +1,7 @@
 //! What he can do. Every act of a brain goes through `call`: first the rules, then a question when one is due, then the act.
 use serde_json::{json, Map, Value};
 
-use crate::config::{self, Config};
+use crate::config::{self, Config, Mind, Strong};
 use crate::desk::{Desk, Res, Shell};
 use crate::guard::{self, Verdict};
 use crate::outside::{self, Fine};
@@ -10,7 +10,7 @@ use crate::talk::Talk;
 use crate::text::{first, has, letters, Args};
 use crate::web::{self, Web};
 use crate::wire::Stop;
-use crate::{check, commands, everyday, files, paths};
+use crate::{check, commands, everyday, files, paths, switch};
 use std::collections::HashSet;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -114,6 +114,8 @@ pub const ALL: &[Tool] = tools! {
     big "local_server" "Start a server on this PC to try out a website or app, such as npm run dev or python -m http.server 8000. It keeps running while you go on, and answers with its address. Only this PC can reach it." ["action" "string" "start, log (what it printed) or stop" true, "command" "string" "The command, for start" false, "folder" "string" "Full path of the project's folder, for start" false, "port" "integer" "The port, when it matters or when several run" false, "network" "boolean" "true only when the user wants to open it on another device, such as their phone" false]
     big "test_page" "Try out a web page like a person does, in your own hidden browser without the user's sign-ins: a page from local_server, a page file, or a public site. You get its controls, its text, what each step did, and every error it reported. The page stays open for the next call, so go on without url. Test both sizes, use every control, and check that results are right, not only that something happened." ["url" "string" "Address or full path of the page, to open it. Leave out to go on with the open page" false, "size" "string" "desktop or phone" false, "steps" "steps" "What to do in order. Each one of {do:click,name} {do:type,name,text} {do:select,name,text} {do:press,keys,name} {do:scroll,direction} {do:wait,seconds,text} {do:back}; number, from the last list, can stand for name" false, "picture" "boolean" "true to also see it, to judge how it looks" false]
     big "test_site" "Test a whole website or web app fast. With only url it walks through all pages at computer and phone size, and answers with their controls and all that is broken. With plan it runs all your checks by itself, each in a fresh browser, and answers which are wrong and what the page showed then. So for any test bigger than a few clicks: first url alone, then ONE plan with every check you can think of (each function, wrong and empty input, limits, phone size), then test_page only to look closer at what went wrong." ["url" "string" "Address or full path of the front page" true, "plan" "string" "Plain lines, for example:\n# Sign up works (both)\nopen /signup\ntype Email = a@b.co\nchoose Country = India\nclick Sign up\nsee Welcome\nnot see Error\nA new # line starts the next check; (phone) or (both) sets the size. Other lines: press enter, value Total = 12 (or on, off, disabled, empty), count Apple = 2, at /home, wait 2, back, reload. Lines under \"# before each\" come first in every check, such as signing in. Names are those of the controls; every check ends with what must be seen." false]
+    big "switch_brain" "Change which AI model answers the user in Ronin, when they ask for that: \"use Claude 2\", \"go back to DeepSeek\". This is about you, not about a setting in another app. Never look for files or windows to do it." ["name" "string" "Such as Claude 2 or DeepSeek" true, "always" "boolean" "true when they want it as the default, also tomorrow" false]
+    big "stronger_brain" "Pass this job to a stronger AI model of the user's, which has the same tools and goes on from here. Call it at once, before you begin, for real programming, such as finding a bug in a project or building a feature, and for long work: over all or many of something, a full report, table or slide deck from several sources, or a plan with many conditions. And later when several really different ways failed, before you tell the user that you couldn't. Not for a question, a command, opening or finding something, one form, a short text, a small script, or testing a site: those are yours. The app asks the user when it has to." ["found" "string" "What you already know that helps, in a few words" false]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -133,13 +135,15 @@ pub trait Front: Send + Sync {
     fn confirm(&self, title: &str, detail: &str, serious: bool) -> bool;
     /// The standing question before a command. It shows the whole of it.
     fn command(&self, detail: &str) -> bool;
-    /// Starts a job beside this one, or tells why not.
+    /// Changes the settings for good. Only the talk in the panel can.
+    fn settle(&self, _f: &dyn Fn(&mut Config)) {}
     /// A file he worked with, so that its name in the answer can be clicked.
     fn thing(&self, _p: &std::path::Path) {}
     /// What is scheduled. Only the talk in the panel has it.
     fn plans(&self) -> Option<Arc<crate::engine::Keeper>> {
         None
     }
+    /// Starts a job beside this one, or tells why not.
     fn beside(&self, _title: &str, _job: Seed) -> Res<()> {
         Err("You are a side job yourself, or one at a set time. Do it all here.".into())
     }
@@ -160,6 +164,15 @@ pub struct Seed {
 pub struct Past {
     pub said: Vec<Value>,
     pub ruled: Vec<String>,
+    /// The brain you picked for this talk.
+    pub chosen: Option<Mind>,
+}
+/// What he wants to change about who answers.
+pub enum Next {
+    /// This one goes on with the job. With what was found so far.
+    Hand(Mind, String),
+    /// This one answers from the next message on. True: tomorrow too.
+    Pick(Mind, bool),
 }
 pub type Maker = Arc<dyn Fn(&Stop) -> Res<Box<dyn Desk>> + Send + Sync>;
 pub struct Hands {
@@ -180,6 +193,11 @@ pub struct Hands {
     /// How many letters an answer of a tool may have.
     pub room: usize,
     pub past: Past,
+    /// The brain at work.
+    pub mind: Mind,
+    pub next: Option<Next>,
+    /// The job was handed on once. It isn't handed on again.
+    pub handed: bool,
     /// The to-dos he was shown, by number.
     pub todos: crate::notes::Seen,
     /// The page he tries out.
@@ -192,7 +210,11 @@ pub struct Hands {
 }
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
-        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), todos: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
+        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
+    }
+    /// You want to be asked before every change.
+    pub fn careful(&self) -> bool {
+        self.config.careful || self.mind.careful
     }
     /// Made only when a window is needed for the first time.
     pub fn desk(&mut self) -> Res<&mut dyn Desk> {
@@ -408,6 +430,45 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             let title = first(&a.text("title"), 60).to_string();
             let seed = h.seed(&format!("{}\n(The app: another brain of yours wrote this for the user's request \"{}\". Where the two differ, the user's own words count.)", a.text("job"), first(&h.talk.asked, 600)), false);
             done(front.beside(&title, seed), format!("\"{title}\" runs beside this now. The user hears its result by itself. Go on with your own part."))
+        }
+        "switch_brain" => {
+            // A page or a mail can't do it, only your own words.
+            if !has(&h.talk.asked, r"\b(?:switch|change|use|using|model|brain|default)\b") && !switch::names(&h.talk.asked, &a.text("name")) {
+                return "The user did not ask for another brain, so nothing changed.".into();
+            }
+            let l = switch::find(&a.text("name"), &h.config.minds);
+            let names = |l: &[Mind]| l.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ");
+            match l.as_slice() {
+                [] => format!("There is no brain called {}. There are: {}. More can be added in Settings.", a.text("name"), names(&h.config.minds)),
+                [m] => {
+                    h.next = Some(Next::Pick(m.clone(), a.yes("always")));
+                    format!("Done: {} answers from the next message on{}.", switch::title(m), if a.yes("always") { ", also tomorrow" } else { ", until this talk ends" })
+                }
+                _ => format!("That fits several: {}. Ask the user which one.", names(&l)),
+            }
+        }
+        "stronger_brain" => {
+            const GO: &str = "You are the one for this job. Do it yourself, and go on now.";
+            let Some((to, sure)) = (!h.handed).then(|| switch::stronger(&h.mind, &h.config)).flatten() else { return GO.into() };
+            if !sure {
+                // Nobody is there to be asked.
+                if front.plans().is_none() {
+                    return GO.into();
+                }
+                let (me, it) = (switch::title(&h.mind), switch::title(&to));
+                let yes = front.confirm(&format!("This is a big job. Shall {it} do it?"), &format!("It is stronger than {me}, slower, and uses more of your plan or credit. I ask this once and remember it for big jobs. To change it, say \"use {me} for hard jobs\"."), false);
+                if h.stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    return NO.into();
+                }
+                let s = if yes { Strong::One { name: to.name.clone(), model: to.model.clone() } } else { Strong::Never };
+                h.config.strong = s.clone();
+                front.settle(&|c| c.strong = s.clone());
+                if !yes {
+                    return format!("The user wants you to do it. {GO}");
+                }
+            }
+            h.next = Some(Next::Hand(to, a.text("found")));
+            "Handed over.".into()
         }
         "look_at_screen" => {
             front.step("Looking at the window");

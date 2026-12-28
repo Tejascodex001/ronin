@@ -487,32 +487,43 @@ fn controls(d: &mut WinDesk, test: &str) -> Res<()> {
 /// A Word file is found by words inside it. Where Windows keeps no index, that is said and nothing else.
 fn indexed(s: &WinShell) -> Res<()> {
     let d = crate::paths::home().join("Documents").join(format!("ronin-index-{}", std::process::id()));
-    // A PC at home has it running. On the server that runs these checks it is an extra, and only there it is switched on.
-    if std::env::var("GITHUB_ACTIONS").is_ok() {
-        let t = Instant::now();
-        let r = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", "Install-WindowsFeature Search-Service | Out-Null; Set-Service WSearch -StartupType Automatic; Start-Service WSearch; (Get-Service WSearch).Status"]).output();
-        println!("index switched on in {:.0?}: {}", t.elapsed(), r.map_or(String::new(), |o| String::from_utf8_lossy(&o.stdout).trim().to_string()));
-    }
-    if let Err(e) = s.index(&crate::index::named(&["x".into()], &crate::paths::home())) {
-        println!("There is no index on this PC: {e}");
+    // A PC at home has it running. On the server that runs these checks it takes minutes to switch on, so there only a change that says [index] asks for it.
+    let wanted = std::env::var("GITHUB_EVENT_PATH").ok().and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|t| serde_json::from_str::<serde_json::Value>(&t).is_ok_and(|v| v["head_commit"]["message"].as_str().is_some_and(|m| m.contains("[index]"))));
+    let hand = std::env::var("GITHUB_ACTIONS").is_ok();
+    if hand && !wanted {
+        println!("The index is left alone this time.");
         return Ok(());
     }
     std::fs::create_dir_all(&d).map_err(|_| "Cannot make a folder.")?;
-    let made = crate::making::letter(&d.join("Garden plan.docx"), &serde_json::json!({"text": "# Garden\nPlant the golden parsnips in May."}));
-    let t = Instant::now();
-    let mut r = String::new();
-    while made.is_ok() && t.elapsed().as_secs() < 60 {
-        let one = Instant::now();
-        r = crate::files::search("golden parsnips", &d, "", s);
-        if r.contains("Garden plan.docx") {
-            println!("the index knew the new file after {:.1?}, and answered in {:.0?}", t.elapsed(), one.elapsed());
-            break;
+    let r = crate::making::letter(&d.join("Garden plan.docx"), &serde_json::json!({"text": "# Garden\nPlant the golden parsnips in May."})).and_then(|_| {
+        if hand {
+            let t = Instant::now();
+            // Without the policy it goes slowly for as long as anybody uses the PC.
+            let r = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", "$k='HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search'; New-Item $k -Force | Out-Null; Set-ItemProperty $k DisableBackoff 1; Install-WindowsFeature Search-Service | Out-Null; Set-Service WSearch -StartupType Automatic; Start-Service WSearch; (Get-Service WSearch).Status"]).output();
+            println!("index switched on in {:.0?}: {}", t.elapsed(), r.map_or(String::new(), |o| String::from_utf8_lossy(&o.stdout).trim().to_string()));
         }
-        pause(1500);
-    }
+        let name = crate::index::named(&["Garden plan".into()], &d);
+        if let Err(e) = s.index(&name) {
+            println!("There is no index on this PC: {e}");
+            return Ok(());
+        }
+        let (t, most) = (Instant::now(), if hand { 240 } else { 60 });
+        let mut r = String::new();
+        while t.elapsed().as_secs() < most {
+            let one = Instant::now();
+            r = crate::files::search("golden parsnips", &d, "", s);
+            if r.contains("Garden plan.docx") {
+                println!("the index knew the new file after {:.1?}, and answered in {:.0?}", t.elapsed(), one.elapsed());
+                return Ok(());
+            }
+            pause(1500);
+        }
+        // Whose fault it is: the file is not in there yet, or it is and the question is wrong.
+        let count = s.index("SELECT TOP 200 System.ItemUrl FROM SystemIndex WHERE SCOPE='file:'").map_or_else(|e| e, |t| format!("{} files, such as {}", t.lines().count(), t.lines().take(3).collect::<Vec<_>>().join(", ")));
+        Err(format!("The index did not find it: {r}\n  By its name: {:?}\n  In all: {count}", s.index(&name)))
+    });
     let _ = std::fs::remove_dir_all(&d);
-    made?;
-    ensure(r.contains("Garden plan.docx"), &format!("The index did not find it: {r}"))
+    r
 }
 fn recycle(s: &WinShell) -> Res<()> {
     let name = format!("ronin-recycle-{}.txt", std::process::id());

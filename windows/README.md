@@ -20,6 +20,8 @@ online brain and enter its key. **Save + try** tests the selected brain.
 If you already pay for Claude or ChatGPT, add **Claude (your login)** or
 **ChatGPT (your login)** and press **Sign in**. This needs Claude Code or
 OpenAI's Codex on the PC. Add it again for a second account.
+With several brains you can say "switch to Claude 2", "use DeepSeek for
+this", or "use Opus for hard jobs".
 Ronin tries brains in order. If you want requests to stay on your PC,
 keep only the private brain in the list. Web searches still go online.
 

@@ -101,7 +101,7 @@ fn kind() -> Option<&'static Kind> {
     choose(p.memory, p.cores).map(|i| &KINDS[i])
 }
 pub fn mind() -> Mind {
-    Mind { name: "This PC".into(), url: URL.into(), model: kind().unwrap_or(&KINDS[1]).model.into(), kind: "openai".into() }
+    Mind { name: "This PC".into(), url: URL.into(), model: kind().unwrap_or(&KINDS[1]).model.into(), kind: "openai".into(), ..Default::default() }
 }
 pub fn ours(m: &Mind) -> bool {
     m.url == URL

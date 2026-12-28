@@ -124,10 +124,10 @@ Read from the code of both apps on 28 December 2026.
 | Several accounts, and going on with the next at a limit | Has | Add the same preset again; each account keeps a login of its own |
 | Look for models near me, also over Tailscale | Has | |
 | Try a brain before using it | Has | |
-| Switch brains by saying so, or for one job only | Missing | Medium |
-| Hand hard jobs to a stronger brain | Missing | Medium |
+| Switch brains by saying so, or for one job only | Has | "Switch to Claude 2", "use DeepSeek for this", "switch back" |
+| Hand hard jobs to a stronger brain | Has | Asks once. Programming and long jobs share one choice; how well each brain did is not counted |
 | A private brain on this device only | Has | A different, small text model that uses his tools |
-| Asking first, set for each brain | Partly | One switch for all of them |
+| Asking first, set for each brain | Has | In the menu of his icon |
 
 ## Safety
 

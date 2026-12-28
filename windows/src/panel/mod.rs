@@ -759,6 +759,13 @@ impl Panel {
                 self.things.truncate(60);
                 return;
             }
+            Event::Changed => {
+                // Open settings show what you are changing there right now.
+                if self.settings.is_none() {
+                    self.config = Config::load();
+                }
+                return;
+            }
             Event::Near(l) => {
                 self.offered(l);
                 return;

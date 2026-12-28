@@ -38,6 +38,7 @@ mod screen;
 mod served;
 mod servers;
 mod side;
+mod switch;
 mod talk;
 mod text;
 mod tools;

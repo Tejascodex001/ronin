@@ -1,7 +1,8 @@
 //! The loop: your words go to a model, it asks for tools, they are done, and so on until the answer is there.
 use crate::check::{self, Did};
-use crate::config::{testing, Mind};
+use crate::config::{testing, Config, Mind, Strong};
 use crate::quirks::{here, mine};
+use crate::switch::{self, Wish};
 use crate::text::{first, groups, has, last, letters, swap, Args};
 use crate::tools::{self, Front, Hands, Tool};
 use crate::wire::{Ask, Reply, Stop, Trouble, Wire};
@@ -47,9 +48,11 @@ pub fn slim(m: &Mind) -> bool {
 fn sizes(m: &Mind) -> &'static Sizes {
     if slim(m) { &SMALL } else { &BIG }
 }
-pub fn kit(m: &Mind) -> Vec<&'static Tool> {
+/// The tools for this brain. It hears of others only when there are some.
+pub fn kit(m: &Mind, c: &Config) -> Vec<&'static Tool> {
     let s = slim(m);
-    tools::ALL.iter().filter(|t| t.slim || !s).collect()
+    let (up, others) = (switch::stronger(m, c).is_some(), switch::several(c));
+    tools::ALL.iter().filter(|t| (t.slim || !s) && (up || t.name != "stronger_brain") && (others || t.name != "switch_brain")).collect()
 }
 fn think(m: &Mind) -> String {
     std::env::var("RONIN_THINK").ok().filter(|_| testing()).unwrap_or(if slim(m) { "none" } else { "low" }.into())
@@ -140,6 +143,9 @@ pub struct Brain {
     last: Option<Instant>,
     before: Option<Mind>,
     ruled: Vec<String>,
+    /// The brain you picked for this talk, and the one only for this job.
+    chosen: Option<Mind>,
+    once: Option<Mind>,
     beside: Vec<(String, String, Instant)>,
     /// What you said while he was at work.
     pub nudges: Arc<Mutex<Vec<String>>>,
@@ -150,8 +156,8 @@ fn ago(t: Option<Instant>) -> u64 {
     t.map_or(u64::MAX, |t| t.elapsed().as_secs())
 }
 /// The server reads the instructions and the talk so far.
-pub fn study(wire: &Wire, m: &Mind, talk: &[Value]) {
-    let (s, k, t) = (system(m), kit(m), think(m));
+pub fn study(wire: &Wire, m: &Mind, c: &Config, talk: &[Value]) {
+    let (s, k, t) = (system(m), kit(m, c), think(m));
     // With and without thoughts are two different texts for the server.
     let efforts = if quick(m) && t != "none" { vec![t.as_str(), "none"] } else { vec![t.as_str()] };
     for e in efforts {
@@ -160,14 +166,14 @@ pub fn study(wire: &Wire, m: &Mind, talk: &[Value]) {
 }
 /// The new brain on this PC reads its instructions once; they stay on the disk.
 pub fn first_read(stop: &Stop) {
-    study(&Wire::new(stop.clone(), Box::new(|_| None), false), &crate::local::mind(), &[]);
+    study(&Wire::new(stop.clone(), Box::new(|_| None), false), &crate::local::mind(), &Config::default(), &[]);
 }
 impl Brain {
     pub fn new(hands: Hands, wire: Arc<Wire>, nudges: Arc<Mutex<Vec<String>>>) -> Brain {
         Brain {
             front: hands.front.clone(), stop: hands.stop.clone(), hands, wire, nudges,
             history: vec![], now: vec![], piece: String::new(), full: String::new(), spoke: false, missed: None, acted: false, alone: false, calm: 0, lost: 0, flowing: false,
-            did: vec![], doors: HashMap::new(), last: None, before: None, ruled: vec![], beside: vec![], warming: None, warmed: None,
+            did: vec![], doors: HashMap::new(), last: None, before: None, ruled: vec![], chosen: None, once: None, beside: vec![], warming: None, warmed: None,
         }
     }
     /// The brain of a job beside another: it knows what was said so far, and may what that one may.
@@ -177,13 +183,14 @@ impl Brain {
         b.hands.known = seed.known.clone();
         b.history = seed.past.said.clone();
         b.ruled = seed.past.ruled.clone();
+        b.chosen = seed.past.chosen.clone();
         b
     }
     /// The end of the talk for such a job, each part cut short. A server wants a question first.
     fn past(&self) -> tools::Past {
         let l: Vec<Value> = self.history.iter().filter(|m| (is(m, "user") || is(m, "assistant")) && !text(m).trim().is_empty()).map(|m| json!({"role": m["role"], "content": first(text(m), 1500)})).collect();
         let l = &l[l.len().saturating_sub(8)..];
-        tools::Past { said: l.iter().skip_while(|m| !is(m, "user")).cloned().collect(), ruled: self.ruled.clone() }
+        tools::Past { said: l.iter().skip_while(|m| !is(m, "user")).cloned().collect(), ruled: self.ruled.clone(), chosen: self.chosen.clone() }
     }
     pub fn seed(&self, job: &str) -> tools::Seed {
         tools::Seed { past: self.past(), ..self.hands.seed(job, true) }
@@ -192,13 +199,15 @@ impl Brain {
         self.hands.forget();
         self.history.clear();
         self.ruled.clear();
+        self.chosen = None;
         self.beside.clear();
         self.nudges.lock().unwrap().clear();
         self.before = None;
         self.last = None;
     }
     /// Settings were changed.
-    pub fn reload(&mut self, c: crate::config::Config) {
+    pub fn reload(&mut self, c: Config) {
+        self.chosen = self.chosen.take().filter(|x| c.minds.iter().any(|m| m.name == x.name && m.url == x.url));
         self.hands.config = c;
         self.doors.clear();
         self.warmed = None;
@@ -246,7 +255,71 @@ impl Brain {
         self.front.words(self.full.trim_start());
     }
     pub fn answer(&mut self, said: &str) -> Answer {
-        self.work_on(said, true, "")
+        match self.turn(said) {
+            (Some(text), _) => Answer { text, by: "Ronin".into(), ok: true },
+            (None, job) => self.work_on(&job, true, ""),
+        }
+    }
+    /// The next job is for one brain by name.
+    pub fn named(&self) -> bool {
+        self.once.is_some()
+    }
+    /// A switch in what you just said. Gives back what to say when that was all, and the job that is left to do.
+    pub fn turn(&mut self, said: &str) -> (Option<String>, String) {
+        self.once = None;
+        let minds = self.hands.config.minds.clone();
+        let names = |l: &[Mind]| l.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ");
+        let which = |l: &[Mind]| format!("Which one: {}? Say, for example, \"switch to {}\".", names(l), l[l.len() - 1].name);
+        let (who, job, once, always) = match switch::hear(said, &minds) {
+            None => return (None, said.into()),
+            // Nobody was switched, so it means something else.
+            Some(Wish::Back) if self.chosen.is_none() => return (None, said.into()),
+            Some(Wish::Back) => {
+                self.chosen = None;
+                return (Some(format!("Back to {}.", minds.first().map_or("the usual brain", |m| &m.name))), String::new());
+            }
+            Some(Wish::Any) if minds.len() < 2 => return (Some("There is only one brain. You can add more in Settings.".into()), String::new()),
+            Some(Wish::Any) => return (Some(which(&minds)), String::new()),
+            Some(Wish::None(n)) => return (Some(format!("I have no brain called {n}. There is {}. You can add more in Settings.", names(&minds))), String::new()),
+            Some(Wish::Hard(l)) if l.len() > 1 => return (Some(which(&l)), String::new()),
+            Some(Wish::Hard(l)) => {
+                let m = &l[0];
+                // The one that does the rest anyway needs no handing over.
+                let s = if minds.first().is_some_and(|f| f.name == m.name && f.model == m.model) { Strong::Never } else { Strong::One { name: m.name.clone(), model: m.model.clone() } };
+                self.hands.config.strong = s.clone();
+                self.front.settle(&|c| c.strong = s.clone());
+                return (Some(format!("From now on {} does the hard jobs.", switch::title(m))), String::new());
+            }
+            Some(Wish::To { who, job, once, always }) => (who, job, once, always),
+        };
+        let [m] = who.as_slice() else { return (Some(which(&who)), String::new()) };
+        if once {
+            self.once = Some(m.clone());
+            return (None, job);
+        }
+        self.pick(m, always);
+        if !job.is_empty() {
+            return (None, job);
+        }
+        // Said only after it has been seen there.
+        let t = switch::title(m);
+        let there = match self.reachable(m, false) {
+            Ok(true) => String::new(),
+            Ok(false) => format!(" I can't reach {t} right now, so until it is back another brain answers."),
+            Err(e) => format!(" But: {}", e.say()),
+        };
+        (Some(format!("{t} {}{there}", if always { "comes first from now on." } else { "answers now, until this talk ends or you say \"switch back\"." })), String::new())
+    }
+    fn pick(&mut self, m: &Mind, always: bool) {
+        self.chosen = (!always).then(|| m.clone());
+        if always {
+            let first = |c: &mut Config| {
+                c.minds.retain(|x| x.name != m.name);
+                c.minds.insert(0, m.clone());
+            };
+            first(&mut self.hands.config);
+            self.front.settle(&first);
+        }
     }
     /// `yours`: these are your words, so they may allow something. `more` is the app's own note on them.
     pub fn work_on(&mut self, said: &str, yours: bool, more: &str) -> Answer {
@@ -267,23 +340,37 @@ impl Brain {
         self.full.clear();
         self.missed = None;
         let news = self.news(if yours { said } else { "" }) + more;
-        let minds = self.hands.config.minds.clone();
+        let mut minds = self.hands.config.minds.clone();
+        let pick = self.once.take().or(self.chosen.clone());
+        if let Some(p) = &pick {
+            minds.retain(|m| m.name != p.name);
+            minds.insert(0, p.clone());
+        }
+        (self.hands.next, self.hands.handed) = (None, false);
+        let mut said = said.to_string();
+        // Something was done before the job was handed on.
+        let mut acted = false;
         let mut why: Vec<String> = vec![];
         let mut end: Option<String> = None;
         let mut by = String::new();
-        for (i, m) in minds.iter().enumerate() {
+        let mut i = 0;
+        while let Some(m) = minds.get(i).cloned() {
+            let m = &m;
+            i += 1;
             by = m.name.clone();
-            self.alone = i + 1 == minds.len();
+            self.hands.mind = m.clone();
+            self.alone = i == minds.len();
             if let Some(w) = why.last() {
                 self.log(&format!("  {} steps in: {w}", m.name));
                 self.front.quiet(&format!("{} steps in", m.name));
+                self.missed = pick.as_ref().filter(|p| p.name != m.name && !self.hands.handed).map(|p| p.name.clone());
             }
             let mut ask = format!("{said}{news}");
             match &self.before {
-                Some(b) if (&b.name, &b.model) != (&m.name, &m.model) && !self.history.is_empty() => ask += &format!("\n(The app: the user switched to you. You are {} now; the answers before this came from {}.)", m.name, b.name),
+                Some(b) if (&b.name, &b.model) != (&m.name, &m.model) && !self.history.is_empty() && !self.hands.handed => ask += &format!("\n(The app: the user switched to you. You are {} now; the answers before this came from {}.)", m.name, b.name),
                 _ => {}
             }
-            if has(said, r"\b(?:think|thinking|reasoning|model|brain)\b") {
+            if has(&said, r"\b(?:think|thinking|reasoning|model|brain)\b") {
                 ask += &format!("\n(The app, only if they ask: you are {}, model {}. Your thinking level is \"{}\", chosen by the app so that answers come fast.)", m.name, m.model, think(m));
             }
             let r = match self.reachable(m, self.alone) {
@@ -294,6 +381,19 @@ impl Brain {
                 }
                 Err(e) => Err(e),
             };
+            if let (Ok(()), Some(tools::Next::Hand(to, found))) = (&r, self.hands.next.take()) {
+                let t = switch::title(&to);
+                self.log(&format!("  handed over to {t}"));
+                self.front.quiet(&format!("{t} takes over"));
+                let steps = self.did.iter().filter(|d| d.name != "stronger_brain").map(|d| format!("{} {}", d.name, first(&d.args.to_string(), 100))).collect::<Vec<_>>();
+                self.keep(&ask, &format!("{} handed this to {t}.", m.name));
+                said += &format!("\n(The app: {} looked at this first and handed it to you, because it is a big job. Do the whole job yourself with your tools.{}{})", m.name, if steps.is_empty() { String::new() } else { format!(" Steps so far: {}.", steps[steps.len().saturating_sub(20)..].join("; ")) }, if found.is_empty() { String::new() } else { format!(" What it found: {}", first(&found, 3000)) });
+                // Should that one be gone or at its limit, this one does it after all.
+                minds.splice(i..i, [to, m.clone()]);
+                acted |= !steps.is_empty();
+                (self.hands.handed, self.acted, self.spoke) = (true, false, false);
+                continue;
+            }
             let Err(e) = r else {
                 self.before = Some(m.clone());
                 end = Some(String::new());
@@ -322,9 +422,10 @@ impl Brain {
             }
             self.shut(m);
             self.keep(&ask, &format!("{} was lost here, before the job was finished.", m.name));
-            end = Some(format!("I lost {} halfway. I didn't start over, so nothing gets done twice. Ask me again to continue{}.", m.name, minds.get(i + 1).map_or(" later".into(), |n| format!(" with {}", n.name))));
+            end = Some(format!("I lost {} halfway. I didn't start over, so nothing gets done twice. Ask me again to continue{}.", m.name, minds.get(i).map_or(" later".into(), |n| format!(" with {}", n.name))));
             break;
         }
+        self.acted |= acted;
         self.last = Some(Instant::now());
         self.now.clear();
         match end {
@@ -378,21 +479,21 @@ impl Brain {
             self.forget();
         }
         if ago(self.warmed).min(ago(self.last)) > 240 {
-            if let Some(m) = self.hands.config.minds.first().cloned() {
+            if let Some(m) = self.chosen.clone().or(self.hands.config.minds.first().cloned()) {
                 self.warm(&m);
             }
         }
     }
     fn warm(&mut self, m: &Mind) {
         self.warmed = Some(Instant::now());
-        let (before, wire, m, talk) = (self.warming.take(), self.wire.clone(), m.clone(), self.history.clone());
+        let (before, wire, m, c, talk) = (self.warming.take(), self.wire.clone(), m.clone(), self.hands.config.clone(), self.history.clone());
         self.warming = std::thread::Builder::new()
             .stack_size(512 << 10)
             .spawn(move || {
                 if let Some(b) = before {
                     let _ = b.join();
                 }
-                study(&wire, &m, &talk);
+                study(&wire, &m, &c, &talk);
             })
             .ok();
     }
@@ -445,7 +546,7 @@ impl Brain {
         }
         let z = sizes(m);
         let small = slim(m);
-        let (sys, kit) = (system(m), kit(m));
+        let (sys, kit) = (system(m), kit(m, &self.hands.config));
         self.history.retain(|h| h["tool_calls"].is_array() || is(h, "tool") || !text(h).is_empty());
         self.now = self.history.clone();
         // The time rides with the message, not in the instructions: those must stay the same, or the server reads everything again.
@@ -665,6 +766,15 @@ impl Brain {
                     r += &format!("\n(The app: you have now done exactly this {n} times with the same result. Do something different.)");
                 }
                 self.now.push(json!({"role": "tool", "tool_call_id": c.id, "content": r}));
+                match self.hands.next.take() {
+                    // The rest of this one's plans is left to the other.
+                    Some(h @ tools::Next::Hand(..)) => {
+                        self.hands.next = Some(h);
+                        return Ok(());
+                    }
+                    Some(tools::Next::Pick(m, always)) => self.pick(&m, always),
+                    None => {}
+                }
                 if self.halted() {
                     return Err(Trouble::Stopped);
                 }
@@ -848,7 +958,7 @@ mod tests {
         assert_eq!(["", "f", "fo", "foo", "foob"].map(|s| base64(s.as_bytes())), ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg=="]);
         assert_eq!(rule("Look at my mails. Please don't open any!").as_deref(), Some("Please don't open any"));
         assert!(rule("I don't know what this is").is_none());
-        let m = |url: &str, model: &str| Mind { name: "x".into(), url: url.into(), model: model.into(), kind: "openai".into() };
+        let m = |url: &str, model: &str| Mind { name: "x".into(), url: url.into(), model: model.into(), kind: "openai".into(), ..Default::default() };
         assert!(slim(&m("http://localhost:11434/v1", "qwen3:1.7b")) && !slim(&m("http://localhost:11434/v1", "qwen3:32b")) && !slim(&m("https://api.openai.com/v1", "gpt")));
         let s = system(&m("http://localhost:1/v1", "tiny"));
         assert!(s.len() < 1500 && !words(&s).contains(&"mac".into()));
@@ -881,7 +991,7 @@ mod tests {
     }
     #[test]
     fn safety_and_history_guards() {
-        let m = |url: &str, model: &str| Mind { name: "x".into(), url: url.into(), model: model.into(), kind: "openai".into() };
+        let m = |url: &str, model: &str| Mind { name: "x".into(), url: url.into(), model: model.into(), kind: "openai".into(), ..Default::default() };
         assert!(!slim(&m("http://localhost:11434/v1", "qwen:14b")));
 
         let mut pics: Vec<Value> = (0..4).map(|_| json!({"role": "user", "content": [{"type": "text", "text": "p"}]})).collect();
@@ -962,7 +1072,7 @@ mod tests {
         shell.set_clipboard(mu).unwrap();
         let stop = Stop::default();
         let mut cfg = crate::config::Config::default();
-        cfg.minds = vec![Mind { name: "mock".into(), url: format!("http://{addr}/v1"), model: "big-32b".into(), kind: "openai".into() }];
+        cfg.minds = vec![Mind { name: "mock".into(), url: format!("http://{addr}/v1"), model: "big-32b".into(), kind: "openai".into(), ..Default::default() }];
         let hands = Hands::new(stop.clone(), shell.clone(), Arc::new(Quiet), cfg, Arc::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))));
         let wire = Arc::new(Wire::new(stop, Box::new(|_| None), true));
         let mut b = Brain::new(hands, wire, Arc::new(Mutex::new(vec![])));
@@ -1009,7 +1119,7 @@ mod tests {
         }
         let stop = Stop::default();
         let mut cfg = crate::config::Config::default();
-        cfg.minds = vec![Mind { name: "mock".into(), url: format!("http://{addr}/v1"), model: "big".into(), kind: "openai".into() }];
+        cfg.minds = vec![Mind { name: "mock".into(), url: format!("http://{addr}/v1"), model: "big".into(), kind: "openai".into(), ..Default::default() }];
         let hands = Hands::new(stop.clone(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), cfg, Arc::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))));
         let wire = Arc::new(Wire::new(stop, Box::new(|_| None), true));
         let mut b = Brain::new(hands, wire, Arc::new(Mutex::new(vec![])));

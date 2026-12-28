@@ -11,6 +11,18 @@ pub struct Mind {
     pub model: String,
     /// "openai" (chat completions, which nearly all speak) or "anthropic". "claude" and "chatgpt" go through a login, see login.rs.
     pub kind: String,
+    /// Ask before every change in a window while this one answers.
+    pub careful: bool,
+}
+/// Who does long jobs and programming.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum Strong {
+    /// The app asks you the first time.
+    #[default]
+    Ask,
+    /// Whoever does the rest.
+    Never,
+    One { name: String, model: String },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -28,10 +40,11 @@ pub struct Config {
     pub steps: bool,
     /// His own pointer shows where he is about to click.
     pub pointer: bool,
+    pub strong: Strong,
 }
 impl Default for Config {
     fn default() -> Self {
-        Config { minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false, steps: true, pointer: true }
+        Config { minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false, steps: true, pointer: true, strong: Strong::Ask }
     }
 }
 /// Ronin's own folder. RONIN_TRIAL puts it somewhere else for the tests.
@@ -61,15 +74,25 @@ impl Config {
         let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").trim().to_string();
         let minds = v["minds"].as_array().map_or(vec![], |a| {
             a.iter()
-                .map(|m| Mind { name: s(m, "name"), url: s(m, "url"), model: s(m, "model"), kind: Some(s(m, "kind")).filter(|k| ["anthropic", "claude", "chatgpt"].contains(&k.as_str())).unwrap_or("openai".into()) })
+                .map(|m| Mind { name: s(m, "name"), url: s(m, "url"), model: s(m, "model"), kind: Some(s(m, "kind")).filter(|k| ["anthropic", "claude", "chatgpt"].contains(&k.as_str())).unwrap_or("openai".into()), careful: m["careful"] == true })
                 .filter(|m| !m.name.is_empty() && !m.url.is_empty())
                 .collect()
         });
-        Config { minds, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true, speak: v["speak"] == true, startup: v["startup"] == true, steps: v["steps"] != false, pointer: v["pointer"] != false }
+        let strong = match &v["strong"] {
+            Value::Bool(false) => Strong::Never,
+            o if o["name"].is_string() => Strong::One { name: s(o, "name"), model: s(o, "model") },
+            _ => Strong::Ask,
+        };
+        Config { minds, strong, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true, speak: v["speak"] == true, startup: v["startup"] == true, steps: v["steps"] != false, pointer: v["pointer"] != false }
     }
     pub fn json(&self) -> Value {
-        let minds: Vec<Value> = self.minds.iter().map(|m| json!({"name": m.name, "url": m.url, "model": m.model, "kind": m.kind})).collect();
-        json!({"minds": minds, "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup, "steps": self.steps, "pointer": self.pointer})
+        let minds: Vec<Value> = self.minds.iter().map(|m| json!({"name": m.name, "url": m.url, "model": m.model, "kind": m.kind, "careful": m.careful})).collect();
+        let strong = match &self.strong {
+            Strong::Ask => Value::Null,
+            Strong::Never => json!(false),
+            Strong::One { name, model } => json!({"name": name, "model": model}),
+        };
+        json!({"minds": minds, "strong": strong, "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup, "steps": self.steps, "pointer": self.pointer})
     }
     pub fn load() -> Config {
         std::fs::read_to_string(dir().join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).map_or(Config::default(), |v| Config::from(&v))

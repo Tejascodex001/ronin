@@ -21,7 +21,7 @@ impl Found {
         let base = if self.place == HERE { self.name.clone() } else { format!("{} on {}", self.name, self.place) };
         let free = |n: &String| !had.iter().any(|m| m.name.eq_ignore_ascii_case(n));
         let name = std::iter::once(base.clone()).chain((2..).map(|i| format!("{base} {i}"))).find(free).unwrap();
-        Mind { name, url: self.url.clone(), model: model.into(), kind: "openai".into() }
+        Mind { name, url: self.url.clone(), model: model.into(), kind: "openai".into(), ..Default::default() }
     }
 }
 const HERE: &str = "This PC";
@@ -38,7 +38,7 @@ fn at(stop: &Stop, homes: &[(String, String)], ports: &[(u16, &str)]) -> Vec<Fou
             .into_iter()
             .map(|((ip, home), (port, name))| {
                 std::thread::Builder::new().stack_size(512 << 10).spawn_scoped(s, move || {
-                    let m = Mind { name: name.to_string(), url: format!("http://{ip}:{port}/v1"), model: String::new(), kind: "openai".into() };
+                    let m = Mind { name: name.to_string(), url: format!("http://{ip}:{port}/v1"), model: String::new(), kind: "openai".into(), ..Default::default() };
                     // No key goes there: nobody has said yet that it is one of yours.
                     let models: Vec<String> = Wire::new(stop.clone(), Box::new(|_| None), false).models(&m, 2.0).ok()?.into_iter().map(|x| x.id).collect();
                     (!models.is_empty()).then(|| Found { name: m.name, url: m.url, place: home.clone(), models })

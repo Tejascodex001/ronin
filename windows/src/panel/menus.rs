@@ -28,6 +28,8 @@ fn shown(s: &str) -> String {
 pub(super) enum Do {
     Panel(i32),
     Careful,
+    /// Only while this brain answers.
+    CarefulWith(String),
     Speak,
     Steps,
     Pointer,
@@ -149,7 +151,17 @@ impl Panel {
             m.line();
             // While the settings are open the same switches stand there, and only one of both can be right.
             if p.settings.is_none() {
-                m.tick("Ask each time", p.config.careful, Do::Careful);
+                if p.config.minds.len() < 2 {
+                    m.tick("Ask each time", p.config.careful, Do::Careful);
+                } else {
+                    m.under("Ask each time", |s| {
+                        s.tick("With every brain", p.config.careful, Do::Careful);
+                        s.line();
+                        for b in &p.config.minds {
+                            s.tick(&shown(&format!("With {}", b.name)), p.config.careful || b.careful, Do::CarefulWith(b.name.clone()));
+                        }
+                    });
+                }
                 m.tick("Read aloud", p.config.speak, Do::Speak);
                 m.tick("Show small steps", p.config.steps, Do::Steps);
                 m.tick("Show his pointer", p.config.pointer, Do::Pointer);
@@ -197,6 +209,13 @@ impl Panel {
         match what {
             Do::Panel(id) => post(self.h, ACTION, id as _),
             Do::Careful => self.switch(|c| c.careful ^= true),
+            Do::CarefulWith(n) => self.switch(|c| {
+                // With "every brain" on, one click means: this one not, the others still.
+                let all = std::mem::take(&mut c.careful);
+                for m in &mut c.minds {
+                    m.careful = (all || m.careful) != (m.name == n);
+                }
+            }),
             Do::Speak => {
                 if self.config.speak {
                     win::voice::hush()
