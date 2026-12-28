@@ -30,6 +30,7 @@ pub(super) enum Do {
     Careful,
     Speak,
     Steps,
+    Pointer,
     Log,
     Forget(String),
     /// The text file with all he remembers.
@@ -151,6 +152,7 @@ impl Panel {
                 m.tick("Ask each time", p.config.careful, Do::Careful);
                 m.tick("Read aloud", p.config.speak, Do::Speak);
                 m.tick("Show small steps", p.config.steps, Do::Steps);
+                m.tick("Show his pointer", p.config.pointer, Do::Pointer);
                 m.line();
             }
             m.under("Schedule", |s| plans(s, p.plans.as_ref()));
@@ -202,6 +204,7 @@ impl Panel {
                 self.switch(|c| c.speak ^= true)
             }
             Do::Steps => self.switch(|c| c.steps ^= true),
+            Do::Pointer => self.switch(|c| c.pointer ^= true),
             Do::Log => {
                 if !trail::file().exists() {
                     trail::add("The log begins here.");

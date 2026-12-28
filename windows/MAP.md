@@ -35,7 +35,7 @@ Read from the code of both apps on 28 December 2026.
 | Screen brightness | Has, not tried on a real PC | The test machine has no screen of its own |
 | Scroll, "a bit more", to the top, zoom | Has | |
 | New tab, previous tab, go back | Has | |
-| Show numbers, then say or type one | Missing | The list of buttons is there; the numbers on the screen are not |
+| Show numbers, then say or type one | Has | Typed only until he can hear |
 | Open a page of the system settings by name | Has | |
 | Skip to a time in a video | Missing | Needs the browser link, see below |
 | Everyday words through the small Ronin Quick model | Missing | The helper that runs models is there already |
@@ -51,8 +51,8 @@ Read from the code of both apps on 28 December 2026.
 | Use a minimised window without showing it | Partly | It is brought up first |
 | Hand over for a password, a code or a payment | Has | |
 | Scroll straight to a heading by name | Has | Also to any other words, in pages, lists, Word and Notepad |
-| Circle things on the screen and explain | Missing | A clear window on top |
-| His own pointer that shows where he goes | Missing | The same clear window |
+| Circle things on the screen and explain | Has | |
+| His own pointer that shows where he goes | Has | Can be switched off at his icon |
 | Sharp eyes: finds things without a name by their looks | Missing | The same model runs on Windows; slow without a graphics card |
 | Learns the way that worked, and starts with it next time | Missing | Medium |
 | Know-how you teach him ("learn this") | Missing | Medium |

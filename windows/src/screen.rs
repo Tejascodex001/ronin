@@ -1,6 +1,6 @@
 //! Looking at windows and working in them. What the brain sees is a short list with numbers; a number stays with its control from look to look.
 //! After every act it is told only what is different now, so it needn't read the whole window again.
-use crate::desk::{Item, Look, Press, Way, Win};
+use crate::desk::{Item, Look, Press, Sign, Way, Win};
 use crate::everyday;
 use crate::text::{first, has, letters, words, Args};
 use crate::tools::{failed, Hands, NO};
@@ -46,7 +46,7 @@ fn editor(w: &Win) -> bool {
 /// The newest look at a window, with the numbers the brain knows.
 #[derive(Default)]
 pub struct Seen {
-    look: Look,
+    pub(crate) look: Look,
     /// Shown number to place in the list.
     pub(crate) at: HashMap<u32, usize>,
     /// The number of each item, 0 for plain text.
@@ -159,8 +159,14 @@ pub struct Screen {
     yes: std::collections::HashSet<String>,
     /// Which way he scrolled last, and when: for "a bit more".
     pub rolled: Option<(Way, std::time::Instant)>,
+    /// The numbers on the screen.
+    pub tags: crate::numbers::Tags,
 }
 impl Screen {
+    /// The window he looked at last.
+    pub(crate) fn now(&self) -> Option<&Seen> {
+        self.seen.get(&self.now?)
+    }
     pub fn fresh(&mut self) {
         self.yes.clear();
     }
@@ -221,7 +227,7 @@ pub fn arrange(h: &mut Hands, a: &Args) -> String {
     h.desk().and_then(|d| d.place(w.id, spot)).map_or_else(failed, |_| format!("{} is {said}.", w.app))
 }
 /// Fresh eyes on a window; answers with the old look.
-fn again(h: &mut Hands, id: u64) -> Result<Option<Seen>, String> {
+pub(crate) fn again(h: &mut Hands, id: u64) -> Result<Option<Seen>, String> {
     let look = h.desk()?.look(id)?;
     let old = h.screen.seen.remove(&id);
     h.screen.seen.insert(id, Seen::new(look, old.as_ref()));
@@ -412,6 +418,16 @@ fn named(asked: &str, label: &str) -> bool {
     let a = words(asked);
     words(label).iter().filter(|w| w.len() > 1).any(|w| a.contains(w) && serious(w))
 }
+/// His pointer goes there first, so you see what he is about to touch. Behind another window it would only point at that one.
+pub(crate) fn lead(h: &mut Hands, id: u64, i: &Item) -> Result<(), String> {
+    if h.config.pointer {
+        let d = h.desk()?;
+        if d.clear_at(id, i.at.0 + i.at.2 / 2, i.at.1 + i.at.3 / 2) {
+            d.sign(id, Sign::Go(i.at, i.name.trim().to_string()));
+        }
+    }
+    Ok(())
+}
 fn click(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     let (id, w) = window(h)?;
     let how = match a.text("how").to_lowercase().as_str() {
@@ -448,6 +464,7 @@ fn click(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
         }
     }
     h.front.step(&format!("Pressing {}", if i.name.is_empty() { i.kind.as_str() } else { first(&i.name, 50) }));
+    lead(h, id, &i)?;
     h.desk()?.press(id, i.id, how)?;
     let did = format!("Pressed {} \"{}\".", i.kind, first(&i.name, 80));
     Ok(if quiet { did } else { after(h, id, &did) })
@@ -486,6 +503,7 @@ fn type_in(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     h.front.step(&format!("Writing{into}"));
     let did = match &i {
         Some(i) if a.int("item").is_some() => {
+            lead(h, id, i)?;
             let now = h.desk()?.write(id, i.id, &text, !a.yes("add"))?;
             let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
             if flat(&now).contains(&flat(&text)) {
@@ -644,8 +662,29 @@ fn steps(h: &mut Hands, a: &Args) -> Result<String, String> {
     }
     Ok(said.join("\n"))
 }
+/// Shows you where something is, instead of doing it for you.
+fn point_out(h: &mut Hands, a: &Args) -> Result<String, String> {
+    let marks = a.list("marks");
+    if marks.is_empty() {
+        return Err("Say what to circle, by the numbers of the last look.".into());
+    }
+    let (id, _) = window(h)?;
+    h.front.step("Showing you");
+    h.desk()?.front(id)?;
+    rest(h, 250);
+    // In front it may stand somewhere else.
+    again(h, id)?;
+    let mut l = vec![];
+    for m in marks.into_iter().take(6).map(Args) {
+        let i = item(h, id, m.int("item").ok_or("Each mark needs the number of an item.")?)?;
+        l.push((i.at, first(&m.text("label"), 40).to_string()));
+    }
+    h.desk()?.sign(id, Sign::Rings(l));
+    Ok("It is circled on the screen now, for eight seconds. Tell the user in a few words what they see there.".into())
+}
 pub fn act(h: &mut Hands, name: &str, a: &Args) -> String {
     let r = match name {
+        "point_out" => point_out(h, a),
         "click" => click(h, a, false),
         "type_text" => type_in(h, a, false),
         "press_key" => keys(h, &a.text("keys"), false),

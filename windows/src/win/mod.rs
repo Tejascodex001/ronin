@@ -15,6 +15,7 @@ use windows::{
     },
 };
 
+pub(crate) mod glass;
 mod input;
 mod picture;
 pub(crate) mod place;
@@ -391,6 +392,19 @@ impl Desk for WinDesk {
     }
     fn scroll(&mut self, id: u64, item: Option<u32>, way: Way, pages: u32) -> Res<()> {
         self.call(ACT, move |a| a.move_page(id, item, way, pages))
+    }
+    fn sign(&mut self, id: u64, s: Sign) {
+        glass::sign(id, s)
+    }
+    fn numbered(&mut self) -> bool {
+        glass::numbered()
+    }
+    fn clear_at(&mut self, id: u64, x: i32, y: i32) -> bool {
+        let h = hwnd(id);
+        unsafe {
+            let hit = WindowFromPoint(POINT { x, y });
+            !hit.0.is_null() && (GetAncestor(hit, GA_ROOT) == h || GetAncestor(hit, GA_ROOTOWNER) == h)
+        }
     }
     fn reveal(&mut self, id: u64, words: &str) -> Res<String> {
         let words = words.to_owned();

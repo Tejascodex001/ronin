@@ -460,6 +460,7 @@ impl Panel {
                     careful: on(CAREFUL),
                     speak: on(SPEAK),
                     steps: self.config.steps,
+                    pointer: self.config.pointer,
                 };
                 let shell = WinShell::new();
                 for (j, m) in config.minds.iter().enumerate() {

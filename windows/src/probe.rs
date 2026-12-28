@@ -237,6 +237,28 @@ pub unsafe fn fixture() -> windows::core::Result<()> {
     }
     Ok(())
 }
+/// The whole screen as it is seen, also what is drawn over it.
+fn snap(file: &str) -> Res<()> {
+    use windows::Win32::Graphics::Gdi::*;
+    unsafe {
+        let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen));
+        let b = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(dc, b.into());
+        let went = BitBlt(dc, 0, 0, w, h, Some(screen), 0, 0, SRCCOPY | CAPTUREBLT);
+        let mut head = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as _, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        SelectObject(dc, old);
+        GetDIBits(dc, b, 0, h as _, Some(px.as_mut_ptr().cast()), &mut head, DIB_RGB_COLORS);
+        let _ = DeleteObject(b.into());
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
+        went.map_err(|_| "No picture of the screen.")?;
+        let rgb: Vec<u8> = px.chunks(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+        image::save_buffer(file, &rgb, w as _, h as _, image::ColorType::Rgb8).map_err(|_| "Cannot save the picture.".into())
+    }
+}
 fn controls(d: &mut WinDesk, test: &str) -> Res<()> {
     let _host = own("--fixture")?;
     let h = find(d, "Probe controls")?;
@@ -260,6 +282,37 @@ fn controls(d: &mut WinDesk, test: &str) -> Res<()> {
             d.scroll(h, None, Way::Bottom, 1)?;
             pause(160);
             item(&d.look(h)?, |i| i.name == "Choice 59")?;
+        }
+        "numbers, rings and his pointer" => {
+            let l: Vec<Item> = l.items.into_iter().filter(|i| i.works && i.at.2 > 4).take(12).collect();
+            let spot = |i: &Item| (i.at.0 + i.at.2 / 2, i.at.1 + i.at.3 / 2);
+            let box_ = l.iter().find(|i| i.kind == "checkbox").ok_or("No box to tick.")?;
+            ensure(d.clear_at(h, spot(box_).0, spot(box_).1), "The box counts as covered.")?;
+            d.sign(h, Sign::Numbers(l.iter().map(|i| i.at).collect()));
+            pause(150);
+            ensure(d.numbered(), "No numbers.")?;
+            snap("panel-numbers.png")?;
+            // They lie over it and still let everything through.
+            ensure(d.clear_at(h, spot(box_).0, spot(box_).1), "The numbers cover what they stand on.")?;
+            d.place(h, Spot::Right)?;
+            pause(900);
+            ensure(!d.numbered(), "The window moved and the numbers stayed.")?;
+            let l = d.look(h)?;
+            let i = l.items.iter().find(|i| i.kind == "checkbox").ok_or("No box to tick.")?;
+            d.sign(h, Sign::Rings(vec![(i.at, "Tick this one".into())]));
+            pause(150);
+            snap("panel-ring.png")?;
+            crate::win::glass::ON.store(true, std::sync::atomic::Ordering::SeqCst);
+            for _ in 0..3 {
+                let t = Instant::now();
+                d.sign(h, Sign::Go(i.at, "Choice".into()));
+                ensure(t.elapsed().as_millis() < 550, &format!("The pointer took {:?}.", t.elapsed()))?;
+            }
+            snap("panel-pointer.png")?;
+            d.press_at(h, spot(i).0, spot(i).1, Press::Once)?;
+            pause(120);
+            item(&d.look(h)?, |i| i.kind == "checkbox" && i.state == "on")?;
+            d.sign(0, Sign::Clear);
         }
         "to words in a list" => {
             ensure(d.reveal(h, "choice 41")? == "Choice 41", "Another line was taken.")?;
@@ -479,6 +532,7 @@ pub fn run() -> Res<()> {
         test(name, &mut || controls(&mut d, name))
     }
     test("wheel", &mut || controls(&mut d, "wheel"));
+    test("numbers, rings and his pointer", &mut || controls(&mut d, "numbers, rings and his pointer"));
     test("to words in a list", &mut || controls(&mut d, "to words in a list"));
     test("to words in a long text", &mut || {
         let f = std::env::temp_dir().join(format!("ronin-long-{}.txt", std::process::id()));

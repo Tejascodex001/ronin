@@ -17,6 +17,20 @@ pub struct Win {
     pub locked: bool,
 }
 
+/// Left, top, width, height on the whole screen, in real pixels.
+pub type Rect = (i32, i32, i32, i32);
+/// A picture over the screen that lets every click through.
+#[derive(Clone, Debug)]
+pub enum Sign {
+    /// 1, 2, 3 and so on, on these places. They go when the window moves or you use the mouse.
+    Numbers(Vec<Rect>),
+    /// A ring around each, with a few words, for eight seconds.
+    Rings(Vec<(Rect, String)>),
+    /// His own pointer goes there. Comes back once it has arrived.
+    Go(Rect, String),
+    Clear,
+}
+
 /// One control or piece of text in a window.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
@@ -37,7 +51,7 @@ pub struct Item {
     /// Can be written in.
     pub writes: bool,
     /// Left, top, width, height on the whole screen, in real pixels.
-    pub at: (i32, i32, i32, i32),
+    pub at: Rect,
     /// The place among the parents, 0 for the top. Only for showing and for finding the group.
     pub depth: u16,
 }
@@ -125,6 +139,16 @@ pub trait Desk {
     /// Keys for Windows itself, not for a program, such as "win+m".
     fn system(&mut self, _keys: &str) -> Res<()> {
         Err("There are no such keys here.".into())
+    }
+    /// Draws over this window. A picture that can't be shown is no reason to stop.
+    fn sign(&mut self, _win: u64, _s: Sign) {}
+    /// The numbers are still up.
+    fn numbered(&mut self) -> bool {
+        false
+    }
+    /// Nothing lies over the window at this spot.
+    fn clear_at(&mut self, _win: u64, _x: i32, _y: i32) -> bool {
+        true
     }
     /// Brings the place with these words into view, also one far out of sight, and answers with the text that stands there.
     fn reveal(&mut self, _win: u64, _words: &str) -> Res<String> {

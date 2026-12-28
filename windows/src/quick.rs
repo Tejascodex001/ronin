@@ -202,6 +202,9 @@ pub fn act(h: &mut Hands, said: &str) -> Option<String> {
     if t.len() > 120 || t.is_empty() {
         return None;
     }
+    if let Some(a) = crate::numbers::hear(h, &t) {
+        return Some(a);
+    }
     if let Some(a) = answer(&t) {
         return Some(a);
     }

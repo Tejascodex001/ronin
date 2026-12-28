@@ -84,6 +84,7 @@ pub struct TestDesk {
     field: String,
     ticked: bool,
     sent: u32,
+    numbers: bool,
 }
 impl TestDesk {
     fn win() -> Win {
@@ -95,7 +96,7 @@ impl Desk for TestDesk {
         Ok(vec![Self::win()])
     }
     fn look(&mut self, _: u64) -> Res<Look> {
-        let it = |id, kind: &str, name: &str| Item { id, kind: kind.into(), name: name.into(), enabled: true, works: kind != "text", ..Default::default() };
+        let it = |id, kind: &str, name: &str| Item { id, kind: kind.into(), name: name.into(), enabled: true, works: kind != "text", at: (10, 30 * id as i32, 200, 20), ..Default::default() };
         let mut items = vec![
             Item { writes: true, focused: true, value: self.field.clone(), ..it(1, "field", "Message") },
             it(2, "button", "Send"),
@@ -146,6 +147,12 @@ impl Desk for TestDesk {
     }
     fn scroll(&mut self, _: u64, _: Option<u32>, _: Way, _: u32) -> Res<()> {
         Ok(())
+    }
+    fn sign(&mut self, _: u64, s: Sign) {
+        self.numbers = matches!(s, Sign::Numbers(_));
+    }
+    fn numbered(&mut self) -> bool {
+        self.numbers
     }
     fn reveal(&mut self, _: u64, words: &str) -> Res<String> {
         if words.eq_ignore_ascii_case("prices") { Ok("Our prices".into()) } else { Err(format!("Nothing here says \"{words}\".")) }

@@ -71,6 +71,7 @@ pub const ALL: &[Tool] = tools! {
     small "press_key" "Press keys in that window, such as enter, ctrl+s, alt+left." ["keys" "string" "The keys" true]
     big "scroll" "Scroll that window and read it again." ["way" "string" "down, up, left, right, top or bottom" false, "to" "string" "Instead: words of a heading or text to bring into view, also when it is far out of sight" false, "pages" "integer" "How far, 1 if left out" false, "item" "integer" "Only scroll the list with this number" false]
     big "drag" "Drag one numbered thing onto another." ["from" "integer" "Its number" true, "to" "integer" "The other's number" true]
+    big "point_out" "Circle things on the user's screen with a short label, when they ask where something is or how to do it themselves. Look at the window first." ["marks" "steps" "Each one {item, label}: its number in the last look, and two to five words" true]
     big "do_steps" "Do several things in that window at once. Much faster than one by one, so use it whenever the numbers are known." ["steps" "steps" "Each one of {do:click,item} {do:type,item,text,enter} {do:key,keys} {do:scroll,way or to} {do:wait,seconds}" true]
     big "wait_for_user" "Hand the window to the user for what only they may do: a password or sign-in, a code, a payment, an \"I'm not a robot\" check. Comes back when they are done." ["what" "string" "What they should do, one sentence" true]
     small "open_url" "Open a page in the user's browser, for them to see." ["url" "string" "Full link" true, "browser" "string" "Only when they named one, such as firefox" false]
@@ -273,10 +274,10 @@ fn link(a: &Args) -> Result<Url, String> {
     Url::parse(&t).ok().filter(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| h.contains('.') || h == "localhost" || h.starts_with('['))).ok_or("That is no link to a web page.".into())
 }
 /// These read something of yours, or a stranger's words on your screen.
-const YOURS: &[&str] = &["read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
-const WINDOWS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
+const YOURS: &[&str] = &["read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
+const WINDOWS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 /// These need the mouse, the keyboard or the window in front, so only one job at a time does them.
-const HANDS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "quit_app", "arrange_window"];
+const HANDS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "quit_app", "arrange_window"];
 
 /// A Yes for a command that names this file was for what stood in it then.
 fn changed(h: &mut Hands, p: &std::path::Path) {
@@ -421,7 +422,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             screen::quit_app(h, &a.text("name"))
         }
         "open_apps" => screen::open_apps(h),
-        "click" | "type_text" | "press_key" | "scroll" | "drag" | "do_steps" => screen::act(h, name, a),
+        "click" | "type_text" | "press_key" | "scroll" | "drag" | "do_steps" | "point_out" => screen::act(h, name, a),
         "wait_for_user" => {
             front.step("Waiting for you");
             if !h.front.confirm("Your turn", &format!("{}\n\nPress Yes when it is done.", a.text("what")), false) {

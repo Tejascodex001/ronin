@@ -1005,6 +1005,7 @@ pub fn run(link: Link) -> Res<()> {
             SetTimer(Some(h), ICON, 2000, None);
         }
         win::TRAY.store(h.0 as _, Ordering::Relaxed);
+        win::glass::ON.store(true, Ordering::Relaxed);
         if key.is_ok() {
             let _ = SetPropW(h, w!("RoninReady"), Some(HANDLE(1 as _)));
         }

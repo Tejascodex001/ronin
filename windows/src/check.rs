@@ -26,7 +26,7 @@ impl Did {
 /// Tools that change something, or work something out.
 const ACTS: [&str; 21] = ["local_server", "test_page", "test_site", "write_sheet", "write_document", "write_slides", "notes_done", "run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
 /// Tools that only look. Anything else may have made the change he speaks of.
-const LOOKS: [&str; 16] = ["test_page", "test_site", "read_document", "find_duplicates", "notes_todo", "read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
+const LOOKS: [&str; 17] = ["point_out", "test_page", "test_site", "read_document", "find_duplicates", "notes_todo", "read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
 
 pub fn acted(d: &Did) -> bool {
     d.is(&ACTS)
@@ -169,7 +169,7 @@ pub fn opens(asked: &str) -> bool {
 }
 /// Anything that puts something into view, or is no mere look.
 fn shown(d: &Did) -> bool {
-    (!d.is(&LOOKS) || d.name == "scroll") && !d.refused()
+    (!d.is(&LOOKS) || d.name == "scroll" || d.name == "point_out") && !d.refused()
 }
 /// He looked at the window or page, and only told what is there.
 pub fn only(did: &[Did], asked: &str) -> bool {
