@@ -227,12 +227,15 @@ fn form(sound: &[i16], parts: &[(&str, String)]) -> (String, Vec<u8>) {
     (format!("multipart/form-data; boundary={mark}"), b)
 }
 pub fn wav(sound: &[i16]) -> Vec<u8> {
+    wav_at(sound, RATE as u32)
+}
+pub fn wav_at(sound: &[i16], rate: u32) -> Vec<u8> {
     let n = sound.len() as u32 * 2;
     let mut b = b"RIFF".to_vec();
     b.extend((36 + n).to_le_bytes());
     b.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-    b.extend((RATE as u32).to_le_bytes());
-    b.extend((RATE as u32 * 2).to_le_bytes());
+    b.extend(rate.to_le_bytes());
+    b.extend((rate * 2).to_le_bytes());
     b.extend(b"\x02\0\x10\0data");
     b.extend(n.to_le_bytes());
     sound.iter().for_each(|s| b.extend(s.to_le_bytes()));
@@ -373,11 +376,17 @@ pub enum Heard {
     /// The words so far; they may still change.
     Part(String),
     Said(String),
+    /// A sentence in somebody else's voice, and how alike it was to yours.
+    Other(f32),
     Trouble(String),
 }
 type Ear<'a> = &'a mut dyn FnMut(&[i16]) -> Res<String>;
 /// Hands over one sentence at a time until the sound ends. A pause ends one, a longer pause when it sounds as if more is coming.
 pub fn listen(rx: &Receiver<Vec<i16>>, ear: Ear, tell: &dyn Fn(Heard)) {
+    listen_for(rx, ear, &|_| None, tell)
+}
+/// `yours`: whether this stretch of sound is your voice, if that can be told. "Stop" works for everybody.
+pub fn listen_for(rx: &Receiver<Vec<i16>>, ear: Ear, yours: &dyn Fn(&[i16]) -> Option<(bool, f32)>, tell: &dyn Fn(Heard)) {
     let mut cut = Cut::new();
     // What was made of the sound up to where, since when it is the same, and how long that took.
     let (mut text, mut at, mut same, mut took) = (String::new(), 0, 0, Duration::ZERO);
@@ -421,7 +430,16 @@ pub fn listen(rx: &Receiver<Vec<i16>>, ear: Ear, tell: &dyn Fn(Heard)) {
         let need = if terms::whole(&text) { 0.4 } else if terms::unfinished(&text) { 1.8 } else if text.split(' ').count() > 3 { 0.5 } else { 0.7 };
         if long || dry || pause && still >= need {
             if !text.is_empty() {
-                tell(Heard::Said(std::mem::take(&mut text)))
+                let t = std::mem::take(&mut text);
+                match yours(&cut.sound) {
+                    Some((false, how)) => {
+                        if crate::said::halts(&t) {
+                            tell(Heard::Part(t))
+                        }
+                        tell(Heard::Other(how))
+                    }
+                    _ => tell(Heard::Said(t)),
+                }
             }
             cut.next();
             (at, same) = (0, 0);

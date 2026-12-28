@@ -4,7 +4,8 @@ use crate::desk::Desk;
 use crate::ear::{self, Heard};
 use crate::said::{self, Do, Scene};
 use crate::win::{mic::Mic, voice, Key};
-use crate::{everyday, sound, terms};
+use crate::voice::Pack;
+use crate::{everyday, owner, sound, terms};
 use std::sync::{Arc, Mutex};
 
 pub(super) const KEY: u32 = WM_APP + 9;
@@ -59,6 +60,13 @@ enum What {
     /// How far the download is.
     Getting(String),
     Got(Res<()>),
+    /// The same for a voice model.
+    Packing(f64),
+    Packed(Res<()>),
+    /// How far you are with reading out loud, and whether he knows your voice now.
+    Read(f64),
+    Learned(Res<()>),
+    Voices(Res<Vec<String>>),
 }
 pub(super) struct Hearing {
     h: HWND,
@@ -72,13 +80,17 @@ pub(super) struct Hearing {
     rx: mpsc::Receiver<(u64, What)>,
     names: Arc<Mutex<Names>>,
     getting: Option<crate::wire::Stop>,
+    packing: Option<crate::wire::Stop>,
+    reading: Option<crate::wire::Stop>,
+    /// The voice was tried at this time.
+    pub tried: Option<Instant>,
     /// You hold the key and talk.
     pub held: bool,
 }
 impl Hearing {
     pub fn new(h: HWND) -> Hearing {
         let (tx, rx) = mpsc::channel();
-        Hearing { h, mic: None, live: false, run: 0, gone: vec![], tx, rx, names: Default::default(), getting: None, held: false }
+        Hearing { h, mic: None, live: false, run: 0, gone: vec![], tx, rx, names: Default::default(), getting: None, packing: None, reading: None, tried: None, held: false }
     }
     pub fn on(&self) -> bool {
         self.mic.is_some()
@@ -90,7 +102,8 @@ impl Hearing {
             post(HWND(id as _), HEARD, 0)
         }
     }
-    fn start(&mut self, live: bool) -> Res<()> {
+    /// `mine`: a sentence in somebody else's voice is not for him.
+    fn start(&mut self, live: bool, mine: bool) -> Res<()> {
         self.stop();
         self.run += 1;
         let (tx, rx) = mpsc::channel();
@@ -108,7 +121,7 @@ impl Hearing {
                 ear::hear(s, &l, &Default::default())
             };
             let out = |h| tell(What::Heard(h));
-            if live { ear::listen(&rx, &mut hear, &out) } else { ear::held(&rx, &mut hear, &out) }
+            if live { ear::listen_for(&rx, &mut hear, &|s| if mine { voice::yours(s) } else { None }, &out) } else { ear::held(&rx, &mut hear, &out) }
             tell(What::Over);
         }).map(|_| ()).map_err(|_| "Cannot start listening.".into())
     }
@@ -132,7 +145,7 @@ impl Panel {
         match k {
             // The first word often comes together with the key. A short press only opens the panel, and then this sound is thrown away.
             Key::Down if ear::here() && !self.ears.live => {
-                let _ = self.ears.start(false);
+                let _ = self.ears.start(false, false);
             }
             Key::Down => {}
             Key::Tap => {
@@ -146,7 +159,7 @@ impl Panel {
             Key::Held => {
                 voice::hush();
                 if !self.ears.on() {
-                    if let Err(e) = self.ears.start(false) {
+                    if let Err(e) = self.ears.start(false, false) {
                         self.peek();
                         return self.say(e);
                     }
@@ -194,6 +207,60 @@ impl Panel {
         self.ears.drop();
         self.pages.rest.trouble = ear::remove().err().map(|e| ("hearing", e));
     }
+    pub(super) fn pack(&mut self, p: Pack, g: Get) {
+        if g != Get::Get {
+            if let Some(s) = &self.ears.packing {
+                s.store(true, Ordering::SeqCst)
+            }
+        } else if self.ears.packing.is_none() {
+            (self.pages.rest.trouble, self.pages.rest.pack) = (None, Some((p, 0.0)));
+            let stop = crate::wire::Stop::default();
+            self.ears.packing = Some(stop.clone());
+            let tell = self.ears.teller();
+            let _ = thread::Builder::new().stack_size(1 << 20).spawn(move || {
+                let r = p.get(&stop, &mut |x| tell(What::Packing(x)));
+                tell(What::Packed(r))
+            });
+        }
+    }
+    /// Listens to you reading until there are twelve seconds of voice, and learns it.
+    pub(super) fn read(&mut self, on: bool) {
+        if !on {
+            if let Some(s) = &self.ears.reading {
+                s.store(true, Ordering::SeqCst)
+            }
+        } else if self.ears.reading.is_none() {
+            if self.ears.live {
+                self.live(false)
+            }
+            (self.pages.rest.trouble, self.pages.rest.read) = (None, Some(0.0));
+            let stop = crate::wire::Stop::default();
+            self.ears.reading = Some(stop.clone());
+            let tell = self.ears.teller();
+            let _ = thread::Builder::new().stack_size(1 << 20).spawn(move || {
+                let (tx, rx) = mpsc::channel();
+                let wrong = Arc::new(Mutex::new(None));
+                let w = wrong.clone();
+                let learn = || {
+                    let sound = {
+                        let _mic = Mic::open(tx, move |e| *w.lock().unwrap() = Some(e))?;
+                        owner::listen(&rx, &stop, &mut |x| tell(What::Read(x as f64)))?
+                    };
+                    if let Some(e) = wrong.lock().unwrap().take() {
+                        return Err(e);
+                    }
+                    owner::keep(&owner::learn(&sound, |x| win::sherpa::of(x, &stop))?)
+                };
+                let r = learn();
+                tell(What::Learned(r))
+            });
+        }
+    }
+    pub(super) fn voices(&mut self) {
+        voice::retry();
+        let (tell, url) = (self.ears.teller(), self.pages.config.voice_url.clone());
+        let _ = thread::Builder::new().stack_size(1 << 20).spawn(move || tell(What::Voices(crate::voice::server::voices(&WinShell::new(), &url, &Default::default()))));
+    }
     /// Keeps listening, or no longer.
     pub(super) fn live(&mut self, on: bool) {
         if !on {
@@ -205,7 +272,7 @@ impl Panel {
         } else {
             voice::hush();
             self.heard.clear();
-            let r = self.ears.start(true);
+            let r = self.ears.start(true, self.pages.config.only_me);
             self.peek();
             if let Err(e) = r {
                 self.say(e)
@@ -256,6 +323,39 @@ impl Panel {
                     self.ears.drop();
                     self.peek();
                     self.say(e)
+                }
+                What::Packing(x) => {
+                    if let Some(p) = &mut self.pages.rest.pack {
+                        p.1 = x
+                    }
+                    self.leaf(false)
+                }
+                What::Packed(r) => {
+                    let left = self.ears.packing.take().is_some_and(|s| s.load(Ordering::SeqCst));
+                    let of = if self.pages.rest.pack.take().is_some_and(|p| p.0 == Pack::Owner) { "owner" } else { "voice" };
+                    self.pages.rest.trouble = r.err().filter(|_| !left).map(|e| (of, e));
+                    self.leaf(false)
+                }
+                What::Read(x) => {
+                    self.pages.rest.read = self.ears.reading.is_some().then_some(x);
+                    self.leaf(false)
+                }
+                What::Learned(r) => {
+                    let left = self.ears.reading.take().is_some_and(|s| s.load(Ordering::SeqCst));
+                    self.pages.rest.read = None;
+                    self.pages.rest.trouble = r.err().filter(|_| !left).map(|e| ("owner", e));
+                    self.leaf(false)
+                }
+                What::Voices(r) => {
+                    let d = self.pages.voices(r);
+                    self.deeds(d);
+                    self.leaf(false)
+                }
+                What::Heard(Heard::Other(how)) => {
+                    self.heard.clear();
+                    crate::trail::add(&format!("  a voice that isn't yours ({how:.2}), so nothing was done"));
+                    if self.question.is_some() || !self.working { self.say(owner::hint(self.question.is_some())) }
+                    self.draw()
                 }
                 What::Heard(Heard::Part(t)) => {
                     let s = self.scene();

@@ -14,9 +14,9 @@ Read from the code of both apps on 28 December 2026.
 | Talk over him, and he falls silent | Has | Not tried with loud speakers in a real room |
 | Knows the names in the window, your apps and your words when he hears | Has | |
 | Learned words ("you keep writing it wrong") | Has | By saying so, or in Settings, Words |
-| Only my voice | Missing | Needs the hearing first and a small voice model |
-| Speaks his answers | Partly | The voice of Windows only |
-| His own voice, metallic edge, a voice server | Missing | The voice model can run on Windows too |
+| Only my voice | Has | The small model that knows voices apart is a download, 28 MB |
+| Speaks his answers | Has | Sentence by sentence while the answer arrives; the short result or everything |
+| His own voice, metallic edge, a voice server | Has | The same model as on the Mac. It is a download here, 137 MB; until then the voice of Windows speaks |
 | Live talk with Gemini, which sees the screen | Left out | Dropped on 27 December 2026: its use runs out after about an hour. On the Mac it is still there, switched off |
 | Correct him while he works | Has | |
 | Side jobs that run beside the main one | Has | Each with its own stop; up to two at once, one with a server of your own; none with the brain on this PC, which does one thing at a time |
@@ -159,7 +159,7 @@ Read from the code of both apps on 28 December 2026.
 | Change the shortcut, start when you sign in | Has | |
 | "What he did", a log to look into | Has | |
 | A first page that helps to set him up | Has | "Set up" opens the first time, as on the Mac |
-| Quick switches in the icon's menu | Has | The same lines. "Voice" and "Overdrive" come with those features |
+| Quick switches in the icon's menu | Has | The same lines |
 
 What Windows forces to look different: the letters are Segoe UI and Consolas, for Apple's may only be used on Apple's computers, and so are the line icons, which come from Lucide; the title bar and the menus are Windows' own; the shortcut is Ctrl+Alt+Space.
 

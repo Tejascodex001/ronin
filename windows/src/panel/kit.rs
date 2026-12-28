@@ -698,9 +698,19 @@ impl Board {
 pub(super) fn choose(owner: HWND, at: Option<HWND>, l: &[(String, bool)], ticked: &dyn Fn(usize) -> bool) -> Option<usize> {
     unsafe {
         let m = CreatePopupMenu().ok()?;
+        let mut into = m;
         for (i, (t, ok)) in l.iter().enumerate() {
+            // "Voice >" opens what stands behind it, up to a line that says "<".
+            if let Some(t) = t.strip_suffix(" >") {
+                into = CreatePopupMenu().ok()?;
+                let _ = AppendMenuW(m, MF_POPUP, into.0 as usize, &HSTRING::from(t));
+                continue;
+            } else if t == "<" {
+                into = m;
+                continue;
+            }
             let how = if t.is_empty() { MF_SEPARATOR } else { MF_STRING | if *ok { MF_ENABLED } else { MF_GRAYED } | if ticked(i) { MF_CHECKED } else { MF_UNCHECKED } };
-            let _ = AppendMenuW(m, how, i + 1, &HSTRING::from(t.replace('&', "&&")));
+            let _ = AppendMenuW(into, how, i + 1, &HSTRING::from(t.replace('&', "&&")));
         }
         let mut p = POINT::default();
         match at {

@@ -78,8 +78,20 @@ pub struct Config {
     pub hotkey: String,
     /// Ask before every change in a window, not only the serious ones, whoever answers. The settings know it for each brain.
     pub careful: bool,
-    /// Read answers aloud with the voice of Windows.
+    /// Read the short result aloud, or everything he writes.
     pub speak: bool,
+    pub speak_all: bool,
+    /// "ronin", "windows" or your own "server".
+    pub voice_from: String,
+    pub voice: i32,
+    pub pitch: f64,
+    pub metallic: bool,
+    pub windows_voice: String,
+    pub voice_url: String,
+    pub voice_model: String,
+    pub voice_name: String,
+    /// In hands-free mode, take requests only in the voice you taught him.
+    pub only_me: bool,
     /// Start with Windows.
     pub startup: bool,
     /// The panel shows each small step while he works, not only that he works.
@@ -108,7 +120,10 @@ pub struct Config {
 }
 impl Default for Config {
     fn default() -> Self {
-        Config { lend: false, overdrive: false, small: Small::default(), coder: "claudeAgent".into(), coder_model: "claude-opus-5-6".into(), minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false, steps: true, pointer: 1.0, spot: None, listen: false, welcomed: false, coding: Strong::Ask, long: Strong::Ask, phone: false, awake: false }
+        Config {
+            speak_all: false, voice_from: "ronin".into(), voice: 6, pitch: 0.96, metallic: true, only_me: false,
+            windows_voice: String::new(), voice_url: String::new(), voice_model: String::new(), voice_name: String::new(),
+            lend: false, overdrive: false, small: Small::default(), coder: "claudeAgent".into(), coder_model: "claude-opus-5-6".into(), minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false, steps: true, pointer: 1.0, spot: None, listen: false, welcomed: false, coding: Strong::Ask, long: Strong::Ask, phone: false, awake: false }
     }
 }
 /// Ronin's own folder. RONIN_TRIAL puts it somewhere else for the tests.
@@ -150,7 +165,13 @@ impl Config {
         };
         let q = &v["small"];
         let small = Small { from: s(q, "from"), file: s(q, "file"), url: s(q, "url"), model: s(q, "model"), chat: q["chat"] == true, sure: q["sure"].as_f64().unwrap_or(0.0) };
-        Config { small, lend: v["lend"] == true, overdrive: v["overdrive"] == true, coder: v["coder"].as_str().map_or(d.coder, String::from), coder_model: v["coderModel"].as_str().map_or(d.coder_model, String::from), minds, coding: who("coding"), long: who("long"), phone: v["phone"] == true, awake: v["awake"] == true, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true && v["minds"].as_array().is_none_or(Vec::is_empty), speak: v["speak"] == true, startup: v["startup"] == true, steps: v["steps"] != false, pointer: v["pointer"].as_f64().map_or(if v["pointer"] == false { 0.0 } else { 1.0 }, |n| n.clamp(0.0, 4.0) as f32), spot: v["spot"][0].as_i64().zip(v["spot"][1].as_i64()).map(|(x, y)| (x as i32, y as i32)), listen: v["listen"] == true, welcomed: v["welcomed"].as_bool().unwrap_or(v["minds"].as_array().is_some_and(|l| !l.is_empty())) }
+        Config {
+            speak_all: v["speakAll"] == true, only_me: v["onlyMe"] == true,
+            voice_from: match v["voiceFrom"].as_str() { Some("windows") => "windows", Some("server") => "server", _ => "ronin" }.into(),
+            voice: v["voice"].as_i64().filter(|n| matches!(n, 6 | 7 | 9)).unwrap_or(6) as i32,
+            pitch: v["pitch"].as_f64().unwrap_or(d.pitch).clamp(0.5, 2.0), metallic: v["metallic"] != false,
+            windows_voice: s(v, "windowsVoice"), voice_url: s(v, "voiceURL"), voice_model: s(v, "voiceModel"), voice_name: s(v, "voiceName"),
+            small, lend: v["lend"] == true, overdrive: v["overdrive"] == true, coder: v["coder"].as_str().map_or(d.coder, String::from), coder_model: v["coderModel"].as_str().map_or(d.coder_model, String::from), minds, coding: who("coding"), long: who("long"), phone: v["phone"] == true, awake: v["awake"] == true, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true && v["minds"].as_array().is_none_or(Vec::is_empty), speak: v["speak"] == true, startup: v["startup"] == true, steps: v["steps"] != false, pointer: v["pointer"].as_f64().map_or(if v["pointer"] == false { 0.0 } else { 1.0 }, |n| n.clamp(0.0, 4.0) as f32), spot: v["spot"][0].as_i64().zip(v["spot"][1].as_i64()).map(|(x, y)| (x as i32, y as i32)), listen: v["listen"] == true, welcomed: v["welcomed"].as_bool().unwrap_or(v["minds"].as_array().is_some_and(|l| !l.is_empty())) }
     }
     pub fn json(&self) -> Value {
         let minds: Vec<Value> = self.minds.iter().map(|m| json!({"name": m.name, "url": m.url, "model": m.model, "kind": m.kind, "ask": m.ask.id(), "on": !m.off, "eyes": m.eyes, "aims": m.aims, "own": m.own})).collect();
@@ -160,7 +181,10 @@ impl Config {
             Strong::One { name, model } => json!({"name": name, "model": model}),
         };
         let q = &self.small;
-        json!({"small": {"from": q.from, "file": q.file, "url": q.url, "model": q.model, "chat": q.chat, "sure": q.sure}, "lend": self.lend, "overdrive": self.overdrive, "coder": self.coder, "coderModel": self.coder_model, "minds": minds, "coding": who(&self.coding), "long": who(&self.long), "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup, "steps": self.steps, "pointer": self.pointer, "spot": self.spot.map(|s| [s.0, s.1]), "listen": self.listen, "welcomed": self.welcomed, "phone": self.phone, "awake": self.awake})
+        json!({
+            "speakAll": self.speak_all, "voiceFrom": self.voice_from, "voice": self.voice, "pitch": self.pitch, "metallic": self.metallic, "onlyMe": self.only_me,
+            "windowsVoice": self.windows_voice, "voiceURL": self.voice_url, "voiceModel": self.voice_model, "voiceName": self.voice_name,
+            "small": {"from": q.from, "file": q.file, "url": q.url, "model": q.model, "chat": q.chat, "sure": q.sure}, "lend": self.lend, "overdrive": self.overdrive, "coder": self.coder, "coderModel": self.coder_model, "minds": minds, "coding": who(&self.coding), "long": who(&self.long), "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup, "steps": self.steps, "pointer": self.pointer, "spot": self.spot.map(|s| [s.0, s.1]), "listen": self.listen, "welcomed": self.welcomed, "phone": self.phone, "awake": self.awake})
     }
     pub fn load() -> Config {
         std::fs::read_to_string(dir().join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).map_or(Config::default(), |v| Config::from(&v))
@@ -189,6 +213,14 @@ mod tests {
         let m = |n: &str| Mind { name: n.into(), url: "https://a.b/v1".into(), model: "x".into(), kind: "openai".into(), ..Default::default() };
         let c = Config { small: Small { from: "server".into(), url: "u".into(), sure: 0.9, chat: true, ..Default::default() }, minds: vec![m("A"), Mind { off: true, ask: Asks::Never, ..m("B") }], pointer: 0.5, spot: Some((-20, 900)), listen: true, welcomed: true, ..Default::default() };
         assert_eq!(Config::from(&c.json()), c);
+    }
+    #[test]
+    fn voice_settings() {
+        let c = Config { speak_all: true, only_me: true, voice_from: "server".into(), voice: 9, pitch: 0.91, metallic: false,
+            windows_voice: "David".into(), voice_url: "http://localhost:9000".into(), voice_model: "v".into(), voice_name: "en".into(), ..Default::default() };
+        assert_eq!(Config::from(&c.json()), c);
+        let c = Config::from(&json!({"speak": true}));
+        assert_eq!(c, Config { speak: true, ..Default::default() });
     }
     #[test]
     fn an_older_file_is_understood() {

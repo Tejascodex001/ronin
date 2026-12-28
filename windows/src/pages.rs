@@ -12,7 +12,8 @@ use crate::sense::{self, News};
 use crate::wire::Model;
 use crate::switch::{self, Job};
 use crate::t3::{self, Worker};
-use crate::{ear, learn, local, login, quirks, terms, tools};
+use crate::voice::{self, server, Pack};
+use crate::{ear, learn, local, login, owner, quirks, terms, tools};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{mpsc::Sender, Arc};
@@ -107,10 +108,14 @@ pub enum Slot {
     QuickUrl,
     QuickModel,
     QuickKey,
+    VoiceUrl,
+    VoiceName,
+    VoiceModel,
+    VoiceKey,
 }
 impl Slot {
     pub fn hidden(self) -> bool {
-        matches!(self, Slot::Key | Slot::Secret | Slot::Token | Slot::OwnKey | Slot::QuickKey)
+        matches!(self, Slot::Key | Slot::Secret | Slot::Token | Slot::OwnKey | Slot::QuickKey | Slot::VoiceKey)
     }
 }
 /// None in the place of an act: it can't be clicked now.
@@ -181,7 +186,21 @@ pub enum Act {
     Startup(bool),
     Files(bool),
     Speak(bool),
+    SpeakAll(bool),
+    /// Where his voice comes from, and which one it is there.
+    VoiceFrom(&'static str),
+    VoiceIs(i32),
+    Metal(bool),
+    WindowsVoice(String),
+    VoiceName(String),
+    VoiceCheck,
+    VoiceNoKey,
     HearIt,
+    /// The voice model, and the small one that knows voices apart.
+    Pack(Pack, Get),
+    OnlyMe(bool),
+    Read(bool),
+    ForgetMe,
     Listen(bool),
     Hearing(Get),
     /// The brain on this PC.
@@ -264,6 +283,11 @@ pub enum Deed {
     Startup(bool),
     Files(bool),
     HearIt,
+    /// Ask the voice server which voices it has.
+    Voices,
+    Pack(Pack, Get),
+    /// Learn your voice, or leave that off.
+    Read(bool),
     Hearing(Get),
     Phone,
     Log,
@@ -402,6 +426,14 @@ pub struct Rest {
     /// How far the download of his hearing is.
     pub hearing: Option<String>,
     pub files: bool,
+    /// How far the download of a voice model is.
+    pub pack: Option<(Pack, f64)>,
+    /// How far you are with reading out loud.
+    pub read: Option<f64>,
+    /// The voices of Windows, and those of your own server.
+    pub voices: Vec<(String, String)>,
+    pub named: Vec<String>,
+    pub voiced: String,
     /// What went wrong with the last switch, and on which page.
     pub trouble: Option<(&'static str, String)>,
 }
@@ -490,6 +522,10 @@ impl Pages {
         self.typed.insert(Slot::Shortcut, keys(&self.config.hotkey));
         self.typed.insert(Slot::QuickUrl, self.config.small.url.clone());
         self.typed.insert(Slot::QuickModel, self.config.small.model.clone());
+        self.typed.insert(Slot::VoiceUrl, self.config.voice_url.clone());
+        self.typed.insert(Slot::VoiceName, self.config.voice_name.clone());
+        self.typed.insert(Slot::VoiceModel, self.config.voice_model.clone());
+        (self.rest.voiced, self.rest.named) = Default::default();
         self.rest.trouble = None;
         self.lights.clear();
         self.workers = t3::here().then(t3::workers);
@@ -520,8 +556,11 @@ impl Pages {
     }
     /// Something was typed. True: it is a setting.
     pub fn write(&mut self, s: Slot, t: &str) -> bool {
-        let was = self.config.small.clone();
+        let was = self.config.clone();
         match s {
+            Slot::VoiceUrl => self.config.voice_url = t.trim().into(),
+            Slot::VoiceName => self.config.voice_name = t.trim().into(),
+            Slot::VoiceModel => self.config.voice_model = t.trim().into(),
             Slot::QuickUrl => (self.config.small.url, self.config.small.sure) = (t.trim().into(), 0.0),
             Slot::QuickModel => (self.config.small.model, self.config.small.sure) = (t.trim().into(), 0.0),
             Slot::Name => self.mind.name = t.into(),
@@ -530,10 +569,10 @@ impl Pages {
             _ => {}
         }
         self.typed.insert(s, t.into());
-        if was != self.config.small {
+        if was.small != self.config.small {
             self.quick.verdict = None;
         }
-        was != self.config.small
+        was != self.config
     }
     pub fn view(&self) -> Vec<Group> {
         match self.page {
@@ -567,7 +606,7 @@ impl Pages {
         let mut l = vec![group("", vec![
             Row { bold: true, ..row("Welcome. You choose what Ronin runs on.", "Each part can be changed at any time. Only a brain is needed.").wide() },
             part("1. Brain", brains, !none, Brain),
-            part("2. Voice and ears", if self.config.speak { "He speaks, with the voice of Windows." } else { "He listens on this PC and answers in writing. He can also speak." }.into(), true, Voice),
+            part("2. Voice and ears", if self.config.speak { "He speaks. The voice can be his, one of this PC or your own server's." } else { "He listens on this PC and answers in writing. He can also speak, with the voice you like." }.into(), true, Voice),
         ], "")];
         if let Some(w) = &self.workers {
             l[0].rows.push(part("3. Coding", if w.is_empty() { "Not needed. With T3 Code he can hand big jobs to Claude, ChatGPT and others." } else { "Big jobs go to the programs you have in T3 Code." }.into(), !w.is_empty(), Coding));
@@ -743,14 +782,109 @@ impl Pages {
         vec![group("", vec![row("Overdrive", "He asks nothing and does everything you say.").on(on, Act::Overdrive)], foot), group("Ask me before he acts", l, "Each brain has its own setting. For one that belongs to a company, asking for serious things is a good start.\n\nSerious things: deleting, sending, buying, replacing files, and commands that change something.\n\nWhatever you pick, he always asks before opening a port, sending files away or running code straight from the internet. He never runs commands that could damage Windows, weaken its security or read your passwords.\n\nHe never opens password apps, and only reads your terminal windows.")]
     }
     fn voice(&self) -> Vec<Group> {
+        let c = &self.config;
+        let pick = |l: &[(&str, Act)], now: &str| Part::Pick(now.into(), l.iter().map(|x| (x.0.into(), Some(x.1.clone()))).collect());
+        let what = ["Only the short result", "Everything he writes"];
+        let says = Part::Pick(what[c.speak_all as usize].into(), if c.speak { what.iter().enumerate().map(|(i, t)| (t.to_string(), Some(Act::SpeakAll(i == 1)))).collect() } else { vec![] });
+        let from = [("Ronin (built in)", "ronin"), ("This PC", "windows"), ("My own voice server", "server")];
+        let mut l = vec![row("Voice from", "").with(pick(&from.map(|f| (f.0, Act::VoiceFrom(f.1))), from.iter().find(|f| f.1 == c.voice_from).map_or("", |f| f.0)))];
+        let mut foot = "";
+        match &*c.voice_from {
+            "windows" => {
+                let usual = (String::new(), "The usual one".to_string());
+                let all: Vec<_> = std::iter::once(&usual).chain(&self.rest.voices).collect();
+                let now = all.iter().find(|v| v.0 == c.windows_voice).map_or(&usual.1, |v| &v.1);
+                l.push(row("Voice", "").with(Part::Pick(now.clone(), all.iter().map(|v| (v.1.clone(), Some(Act::WindowsVoice(v.0.clone())))).collect())));
+            }
+            "server" => {
+                foot = "Any server that works like OpenAI's speech service will do, such as Svara. What he says is sent to it. If it doesn't answer, he uses the built-in voice.";
+                l.push(row("Address", "").with(self.field(Slot::VoiceUrl, "https://… or 192.168.1.20:8080")));
+                l.push(if self.rest.named.is_empty() {
+                    row("Voice name", "").with(self.field(Slot::VoiceName, "en_female"))
+                } else {
+                    let now = if c.voice_name.is_empty() { "Pick one" } else { &c.voice_name };
+                    row("Voice", "").with(Part::Pick(now.into(), self.rest.named.iter().map(|n| (n.clone(), Some(Act::VoiceName(n.clone())))).collect()))
+                });
+                l.push(row("Model", "").with(self.field(Slot::VoiceModel, "Only if your server needs it")));
+                let has = server::has_key(&*self.shell, &c.voice_url);
+                l.push(row("Key", "").with(self.field(Slot::VoiceKey, if has { "Saved in the Credential Manager" } else { "Only if your server needs it" })));
+                let mut r = quiet(&*self.rest.voiced);
+                if has {
+                    r = r.with(button("Remove key", Act::VoiceNoKey))
+                }
+                l.push(r.with(button("Check", Act::VoiceCheck)));
+            }
+            _ => {
+                if !Pack::Ronin.here() {
+                    l.push(self.pack(Pack::Ronin, "His voice", "Until it is on this PC, he speaks with the voice of Windows."));
+                }
+                l.push(row("Voice", "").with(pick(&voice::VOICES.map(|v| (v.1, Act::VoiceIs(v.0))), voice::VOICES.iter().find(|v| v.0 == c.voice).map_or("", |v| v.1))));
+                l.push(row("Metallic edge", "").on(c.metallic, Act::Metal));
+            }
+        }
+        l.push(row("Try it", "").with(button("Hear it", Act::HearIt)));
+        l.extend(self.trouble("voice"));
         vec![
-            group("Speaking", vec![
-                row("Speak answers out loud", "Off: he only writes, and the voice takes up no memory.").on(self.config.speak, Act::Speak),
-                row("Try it", "").with(button("Hear it", Act::HearIt)),
-            ], "He speaks with the voice of Windows. Another one can be picked in the Windows settings, under Time & language, Speech."),
-            group("Listening", vec![row("Microphone on when I open him", "").on(self.config.listen, Act::Listen)], "Hands-free, he hears everything said near the PC until you close him. Speech is turned into text on this PC."),
+            group("Speaking", vec![row("Speak answers out loud", "Off: he only writes, and the voice takes up no memory.").on(c.speak, Act::Speak), row("What he says", "").with(says)], ""),
+            group("His voice", l, foot),
+            group("Listening", vec![row("Microphone on when I open him", "").on(c.listen, Act::Listen)], "Hands-free, he hears everything said near the PC until you close him, and shows answers instead of speaking. Speech is turned into text on this PC."),
             self.ears(),
+            self.only(),
         ]
+    }
+    /// A model that has to be fetched first.
+    fn pack(&self, p: Pack, title: &str, note: &str) -> Row {
+        match self.rest.pack {
+            Some((q, x)) if p == q => going(title, x, Act::Pack(p, Get::Leave)),
+            on => row(title, note).with(when(&format!("Get it, {}", p.size()), on.is_none(), Act::Pack(p, Get::Get))),
+        }
+    }
+    /// "Only my voice": he learns it here, once.
+    fn only(&self) -> Group {
+        let known = owner::known();
+        let mut l = vec![];
+        if known {
+            l.push(row("Listen only to me", "Hands-free, he leaves alone what others and the TV say.").on(self.config.only_me, Act::OnlyMe));
+        }
+        let note = if known { "He knows it." } else { "Read a few lines out loud, about 15 seconds." };
+        if let Some(x) = self.rest.read {
+            l.push(row("Read this out loud", "").with(Part::Bar(x)).with(button("Cancel", Act::Read(false))));
+            l.push(row(owner::READ, "").joined());
+        } else {
+            let mut r = if Pack::Owner.here() { row("Your voice", note).with(button(if known { "Learn it again" } else { "Learn my voice" }, Act::Read(true))) } else { self.pack(Pack::Owner, "Your voice", note) };
+            if known {
+                r = r.with(button("Forget it", Act::ForgetMe))
+            }
+            l.push(r);
+        }
+        l.extend(self.trouble("owner"));
+        group("Only my voice", l, "This keeps other people out of the way, but it is no lock: a recording of you can get through. \"Stop\" works for everybody. With the keys held down he listens to whoever speaks. What he learns are numbers, not sound, and they stay on this PC.")
+    }
+    fn keep_voice_key(&mut self) {
+        let k = self.at(Slot::VoiceKey).to_string();
+        if k.is_empty() || server::base(&self.config.voice_url).is_err() {
+            return;
+        }
+        match server::set_key(&*self.shell, &self.config.voice_url, &k) {
+            Ok(()) => { self.typed.remove(&Slot::VoiceKey); }
+            Err(e) => self.rest.voiced = e,
+        }
+    }
+    /// What the voice server answered.
+    pub fn voices(&mut self, r: Result<Vec<String>, String>) -> Vec<Deed> {
+        let mut d = vec![];
+        match r {
+            Ok(l) => {
+                self.rest.voiced = format!("Connected, {} voices", l.len());
+                if !l.contains(&self.config.voice_name) {
+                    let n = l.iter().find(|n| n.starts_with("en")).or(l.first()).cloned().unwrap_or_default();
+                    self.keep(&mut d, |c| c.voice_name = n)
+                }
+                self.rest.named = l;
+            }
+            Err(e) => (self.rest.voiced, self.rest.named) = (e, vec![]),
+        }
+        d
     }
     fn words(&self) -> Vec<Group> {
         let mut add = Row { more: self.wrong.clone(), how: Tone::Red, ..Default::default() };
@@ -1202,7 +1336,31 @@ impl Pages {
             Act::Startup(v) => d.push(Deed::Startup(v)),
             Act::Files(v) => d.push(Deed::Files(v)),
             Act::Speak(v) => self.keep(&mut d, |c| c.speak = v),
-            Act::HearIt => d.push(Deed::HearIt),
+            Act::SpeakAll(v) => self.keep(&mut d, |c| c.speak_all = v),
+            Act::VoiceFrom(v) => self.keep(&mut d, |c| c.voice_from = v.into()),
+            Act::VoiceIs(v) => self.keep(&mut d, |c| c.voice = v),
+            Act::Metal(v) => self.keep(&mut d, |c| c.metallic = v),
+            Act::WindowsVoice(v) => self.keep(&mut d, |c| c.windows_voice = v),
+            Act::VoiceName(v) => self.keep(&mut d, |c| c.voice_name = v),
+            Act::VoiceCheck => {
+                self.keep_voice_key();
+                self.rest.voiced = "Checking…".into();
+                d.push(Deed::Voices)
+            }
+            Act::VoiceNoKey => {
+                let _ = server::set_key(&*self.shell, &self.config.voice_url, "");
+            }
+            Act::Pack(p, g) => d.push(Deed::Pack(p, g)),
+            Act::OnlyMe(v) => self.keep(&mut d, |c| c.only_me = v),
+            Act::Read(v) => d.push(Deed::Read(v)),
+            Act::ForgetMe => {
+                owner::forget();
+                self.keep(&mut d, |c| c.only_me = false)
+            }
+            Act::HearIt => {
+                self.keep_voice_key();
+                d.push(Deed::HearIt)
+            }
             Act::Listen(v) => self.keep(&mut d, |c| c.listen = v),
             Act::Hearing(g) => d.push(Deed::Hearing(g)),
             Act::Own(Get::Leave) | Act::LeaveOff => self.send(Order::Unfetch),
@@ -1915,6 +2073,41 @@ mod tests {
         let w = wish(None, &l("X", "npx -y server", "")).unwrap();
         assert_eq!((&*w.url, &*w.command), ("", "npx -y server"));
         assert!(wish(None, &l("X", "", "")).is_err());
+    }
+    #[test]
+    fn how_he_sounds() {
+        let (mut p, _rx, _) = made(two());
+        p.turn(Voice);
+        let picked = |p: &Pages, t: &str| parts(p).into_iter().find_map(|(n, x)| if let Part::Pick(now, l) = x { (n == t).then_some((now, l.len())) } else { None });
+        // Nothing to choose while he only writes.
+        assert_eq!(picked(&p, "What he says").unwrap(), ("Only the short result".into(), 0));
+        p.act(Act::Speak(true));
+        p.act(Act::SpeakAll(true));
+        assert_eq!(picked(&p, "What he says").unwrap(), ("Everything he writes".into(), 2));
+        assert_eq!(picked(&p, "Voice").unwrap(), ("A: deepest".into(), 3));
+        assert!(words(&p).contains("Until it is on this PC, he speaks with the voice of Windows."));
+        p.rest.voices = vec![("d".into(), "David (English)".into())];
+        p.act(Act::VoiceFrom("windows"));
+        assert_eq!(picked(&p, "Voice").unwrap(), ("The usual one".into(), 2));
+        p.act(Act::WindowsVoice("d".into()));
+        assert_eq!(picked(&p, "Voice").unwrap().0, "David (English)");
+        // A server of your own, with a key that goes into the safe.
+        p.act(Act::VoiceFrom("server"));
+        assert!(p.write(Slot::VoiceUrl, "localhost:8080"));
+        p.write(Slot::VoiceKey, "secret");
+        assert_eq!(press(&mut p, "Check"), [Deed::Voices]);
+        assert!(words(&p).contains("Checking…") && p.typed(Slot::VoiceKey).is_empty());
+        p.voices(Ok(vec!["de_1".into(), "en_female".into()]));
+        assert_eq!((p.config.voice_name.as_str(), picked(&p, "Voice").unwrap()), ("en_female", ("en_female".into(), 2)));
+        assert!(words(&p).contains("Connected, 2 voices"));
+        press(&mut p, "Remove key");
+        assert!(!parts(&p).iter().any(|x| matches!(&x.1, Part::Button(t, _) if t == "Remove key")));
+        p.voices(Err("The voice server is busy.".into()));
+        assert!(words(&p).contains("Voice name") && words(&p).contains("is busy"));
+        // While he learns your voice, the text to read stands there.
+        p.rest.read = Some(0.5);
+        assert!(words(&p).contains("remind me at half past six"));
+        assert_eq!(press(&mut p, "Cancel"), [Deed::Read(false)]);
     }
     #[test]
     fn who_codes_and_who_may_use_his_hands() {

@@ -110,7 +110,7 @@ impl Lay<'_> {
                 }
                 return;
             }
-            Part::Pick(v, l) => Bit { what: What::Menu(v.clone(), l.clone()), ..bit(Kind::Push, r, &if title.is_empty() { v.clone() } else { format!("{title}: {v}") }, f, Dress::Pick { value: v.clone(), ink: p.ink, back, circle: p.push }) },
+            Part::Pick(v, l) => Bit { what: What::Menu(v.clone(), l.clone()), grey: l.is_empty(), ..bit(Kind::Push, r, &if title.is_empty() { v.clone() } else { format!("{title}: {v}") }, f, Dress::Pick { value: v.clone(), ink: p.ink, back, circle: p.push }) },
             Part::Menu(t, l) => Bit { what: What::Menu(String::new(), l.clone()), grey: l.is_empty(), ..push(t, p.push, p.ink, true) },
             Part::More(t, l) => Bit { what: What::Menu(String::new(), l.clone()), ..bit(Kind::Push, r, t, f, Dress::Icon { sign: Sign::Dots, ink: p.quiet, back, side: 17 }) },
             Part::Icon(s, t, a) => Bit { what: act(a), grey: a.is_none(), ..bit(Kind::Push, r, t, f, Dress::Icon { sign: *s, ink: p.quiet, back, side: 16 }) },

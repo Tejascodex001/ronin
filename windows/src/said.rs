@@ -35,7 +35,7 @@ pub enum Do {
     Ask(String),
 }
 /// "Stop", also as "okay, can you stop". Alone it is now and then heard as "stock".
-fn halts(t: &str) -> bool {
+pub fn halts(t: &str) -> bool {
     has(t, r"^(?:(?:no|hey|ronin|ok|okay|please|just|can|could|you|now)[,. ]+)*(?:stop|wait|hold on|cancel|be quiet|quiet|enough)\b(?:[,. ]+(?:it|that|this|now|please|there|talking|a (?:second|moment|minute)))*[.!? ]*$|^stock[.!? ]*$")
 }
 /// "Keep listening" and "stop listening": the microphone stays on, or goes off.

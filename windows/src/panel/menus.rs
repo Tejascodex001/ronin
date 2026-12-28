@@ -20,6 +20,8 @@ enum Do {
     Brain(usize),
     Speak,
     Steps,
+    Voice(i32),
+    Metal,
     Folder,
     Log,
     /// Ends Overdrive.
@@ -49,6 +51,13 @@ impl Panel {
         if c.overdrive {
             add("Turn Overdrive off", true, Do::Calm);
         }
+        add("Voice >", false, Do::Nothing);
+        for (n, t) in crate::voice::VOICES {
+            add(t, c.voice == n, Do::Voice(n));
+        }
+        line(&mut add);
+        add("Metallic edge", c.metallic, Do::Metal);
+        add("<", false, Do::Nothing);
         line(&mut add);
         add("Open settings folder", false, Do::Folder);
         add("Show what he did", false, Do::Log);
@@ -85,6 +94,13 @@ impl Panel {
                 self.pages.config.steps ^= true;
                 self.kept();
                 self.leaf(false)
+            }
+            d @ (Do::Voice(_) | Do::Metal) => {
+                let c = &mut self.pages.config;
+                if let Do::Voice(n) = d { c.voice = n } else { c.metallic ^= true }
+                self.kept();
+                self.leaf(false);
+                win::voice::say(crate::voice::TRY, &self.pages.config)
             }
             Do::Calm => {
                 self.pages.config.overdrive = false;

@@ -28,6 +28,7 @@ pub mod note;
 mod picture;
 pub(crate) mod place;
 mod shell;
+pub mod sherpa;
 mod tree;
 pub mod voice;
 pub use input::{hotkey, Escape, Hotkey, Key};

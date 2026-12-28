@@ -82,6 +82,10 @@ mod work;
 
 fn main() {
     #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--voice-host") {
+        std::process::exit(win::sherpa::serve().is_err() as i32);
+    }
+    #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("--mcp") {
         if lend::pipe(&win::WinShell::new()).is_err() {
             eprintln!("Open Ronin and turn on Other agents in Settings.");
@@ -148,9 +152,8 @@ fn main() {
 #[cfg(windows)]
 mod panel;
 
-#[cfg(not(windows))]
-#[path = "win/voice.rs"]
 mod voice;
+mod owner;
 #[cfg(all(test, not(windows)))]
 #[path = "panel/words.rs"]
 mod words;

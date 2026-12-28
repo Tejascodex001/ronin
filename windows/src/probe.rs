@@ -887,6 +887,7 @@ pub fn run() -> Res<()> {
     test("Edge", &mut || edge(&mut d));
     test("panel demo", &mut || panel(&mut d));
     test("hearing", &mut hears);
+    test("his voice", &mut speaks);
     test("talking to the panel", &mut || talks(&mut d));
     test("videos", &mut films);
     test("recording the screen", &mut records);
@@ -932,13 +933,89 @@ fn places(d: &mut WinDesk) -> Res<()> {
 
 /// The voice of Windows says this into a file, with a little silence around it.
 fn spoken(text: &str) -> Res<Vec<i16>> {
+    spoken_by("", text)
+}
+fn spoken_by(who: &str, text: &str) -> Res<Vec<i16>> {
+    let who = if who.is_empty() { String::new() } else { format!("$s.SelectVoiceByHints('{who}');") };
     let f = std::env::temp_dir().join(format!("ronin-voice-{}.wav", std::process::id()));
-    let s = format!("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('{}',(New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,'Sixteen','Mono'))); $s.Speak('{text}'); $s.Dispose()", f.display());
+    let s = format!("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; {who} $s.SetOutputToWaveFile('{}',(New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,'Sixteen','Mono'))); $s.Speak('{text}'); $s.Dispose()", f.display());
     let o = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &s]).output().map_err(|e| e.to_string())?;
     let b = std::fs::read(&f).map_err(|_| format!("Windows said nothing: {}", String::from_utf8_lossy(&o.stderr)))?;
     let _ = std::fs::remove_file(f);
     let quiet = |s: f32| vec![0i16; (s * crate::ear::RATE as f32) as usize];
     Ok([quiet(0.5), crate::ear::unwav(&b)?, quiet(2.5)].concat())
+}
+/// His own voice, the one of Windows, and whether he knows one speaker from another.
+fn speaks() -> Res<()> {
+    use crate::{config::Config, owner, voice::Pack, win::{sherpa, voice}};
+    if !(Pack::Ronin.here() && Pack::Owner.here()) && std::env::var("GITHUB_ACTIONS").is_err() {
+        println!("His voice is not on this PC, so it is left out.");
+        return Ok(());
+    }
+    let stop = Default::default();
+    let mut c = Config { voice_from: "windows".into(), ..Default::default() };
+    let l = voice::voices();
+    println!("voices of Windows: {}", l.iter().map(|v| &v.1[..]).collect::<Vec<_>>().join(", "));
+    for (id, _) in &l {
+        c.windows_voice = id.clone();
+        let s = voice::make("This is how I sound now.", &c, &stop).ok_or("The voice of Windows said nothing.")?;
+        println!("  {:.1} s of sound at {} a second", s.samples.len() as f32 / s.rate as f32, s.rate);
+        ensure(s.samples.len() as f32 / s.rate as f32 > 0.8, "That was too short.")?;
+    }
+    for p in [Pack::Ronin, Pack::Owner] {
+        let (t, size) = (Instant::now(), p.size());
+        p.get(&stop, &mut |_| {})?;
+        println!("{p:?}, {size}, was here after {:.1?}", t.elapsed());
+    }
+    crate::ear::get(&Default::default(), &mut |_| {})?;
+    let say = "The report is ready, and your train leaves at nine.";
+    c = Config::default();
+    for (id, name) in crate::voice::VOICES {
+        c.voice = id;
+        let t = Instant::now();
+        let s = voice::make(say, &c, &stop).ok_or("He said nothing.")?;
+        ensure(s.rate == 24000 || s.rate == 44100, &format!("A strange rate: {}", s.rate))?;
+        let took = t.elapsed();
+        std::fs::write(format!("panel-voice-{id}.wav.png"), s.wav()).map_err(|e| e.to_string())?;
+        let sound: Vec<i16> = crate::voice::fit(&s.samples, s.rate, crate::ear::RATE as u32).iter().map(|v| (v * 32767.0) as i16).chain(vec![0; crate::ear::RATE]).collect();
+        let heard = crate::ear::hear(&sound, &[], &Default::default())?;
+        println!("{name}: {:.1} s of sound in {took:.1?}, heard as: {heard}", s.samples.len() as f32 / s.rate as f32);
+        ensure(crate::text::has(&heard, "report is ready.*train"), "His words can't be understood.")?;
+    }
+    crate::ear::end();
+    // Somebody reads the text out loud. After that he knows this voice from another one.
+    let (tx, rx) = std::sync::mpsc::channel();
+    for b in spoken_by("Male", owner::READ)?.chunks(800) {
+        let _ = tx.send(b.to_vec());
+    }
+    drop(tx);
+    let sound = owner::listen(&rx, &stop, &mut |_| {})?;
+    let t = Instant::now();
+    let mine = owner::learn(&sound, |x| sherpa::of(x, &stop))?;
+    println!("learned a voice from {:.1} s in {:.1?}", sound.len() as f32 / crate::ear::RATE as f32, t.elapsed());
+    for (who, yes) in [("Male", true), ("Female", false)] {
+        for text in ["What is the weather in London tomorrow?", "Close this window and open my mail.", "Stop the music please."] {
+            let t = Instant::now();
+            let r = owner::same(&mine, &owner::voiced(&spoken_by(who, text)?), |x| sherpa::of(x, &stop)).ok_or("There was nothing to compare.")?;
+            println!("{who}: {:.2} in {:.0?}: {text}", r.1, t.elapsed());
+            ensure(r.0 == yes, "He took one voice for the other.")?;
+        }
+    }
+    sherpa::end();
+    // The line itself: this machine may have no loudspeaker, and he must not wait for one that isn't there.
+    voice::say("One.", &c);
+    voice::say("Two.", &c);
+    let t = Instant::now();
+    let mut loud = 0.0f32;
+    while voice::busy() && t.elapsed().as_secs() < 30 {
+        loud = loud.max(voice::level());
+        pause(30);
+    }
+    println!("two sentences were over after {:.1?}, loudest {loud:.2}, he said: {:?}", t.elapsed(), voice::now());
+    ensure(!voice::busy(), "He never ended.")?;
+    voice::say("This is cut off before it is over, whatever comes after it.", &c);
+    voice::hush();
+    ensure(!voice::busy() && !voice::sounds(), "He didn't fall silent.")
 }
 fn hears() -> Res<()> {
     use crate::ear;
@@ -1256,7 +1333,7 @@ fn panel(d: &mut WinDesk) -> Res<()> {
             bad.push(name.to_string());
         }
     };
-    for (name, f) in [("card", card as fn(&mut WinDesk, u64) -> Res<()>), ("list", list), ("side jobs", beside), ("file menu", about), ("pages", pages), ("brains", brains), ("quick model", quick_model), ("overdrive", overdrive), ("service", service), ("phone", phone), ("links", links), ("closing", closing)] {
+    for (name, f) in [("card", card as fn(&mut WinDesk, u64) -> Res<()>), ("list", list), ("side jobs", beside), ("file menu", about), ("pages", pages), ("brains", brains), ("quick model", quick_model), ("voice", voice), ("overdrive", overdrive), ("service", service), ("phone", phone), ("links", links), ("closing", closing)] {
         let r = f(d, id);
         step(name, r);
         // The next one finds the card open and nothing else in the way.
@@ -1428,6 +1505,31 @@ fn quick_model(d: &mut WinDesk, id: u64) -> Res<()> {
         ensure(all(d, w)?.contains(what), &format!("{name} does not show: {what}"))?;
     }
     Ok(())
+}
+/// The Voice page, for each place his voice can come from.
+fn voice(d: &mut WinDesk, id: u64) -> Res<()> {
+    let w = settings(d, id)?;
+    page(d, w, "Voice")?;
+    for (was, name, file, what) in [("Ronin (built in)", "This PC", "pc", "The usual one"), ("This PC", "My own voice server", "server", "Address"), ("My own voice server", "Ronin (built in)", "ronin", "Metallic edge")] {
+        tap(d, w, &format!("Voice from: {was}"))?;
+        let m = popup(d, id)?;
+        tap(d, m, name)?;
+        pause(300);
+        save(d, w, &format!("voice-{file}"))?;
+        let l = all(d, w)?;
+        ensure(l.contains(what), &format!("{name} does not show: {what}, only: {l}"))?;
+    }
+    d.wheel(w, crate::desk::Way::Down, crate::desk::Far::End)?;
+    pause(300);
+    save(d, w, "voice-end")?;
+    let l = all(d, w)?;
+    ensure(l.contains("Your voice"), &format!("Only my voice is not there: {l}"))?;
+    d.keys(w, "esc")?;
+    // The same three behind "Voice" at his icon.
+    tell(id, WM_APP + 2, WM_CONTEXTMENU);
+    let m = popup(d, id)?;
+    ensure(d.look(m)?.items.iter().any(|i| i.name == "Voice"), "The menu has no Voice.")?;
+    d.keys(m, "esc")
 }
 /// It goes on only after a question, shows on the card, and the menu ends it.
 fn overdrive(d: &mut WinDesk, id: u64) -> Res<()> {

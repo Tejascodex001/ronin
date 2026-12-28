@@ -323,6 +323,10 @@ struct Panel {
     ears: hearing::Hearing,
     question: Option<Question>,
     sides: Vec<Beside>,
+    /// What came of a job beside, to be told in a quiet moment.
+    later: Vec<(String, Instant)>,
+    /// How much of the answer was said out loud.
+    telling: crate::voice::Aloud,
     working: bool,
     you: String,
     heard: String,
@@ -414,15 +418,17 @@ impl Panel {
     fn busy(&self) -> bool {
         self.working || self.question.is_some()
     }
-    fn speaks(&self) -> bool {
-        let n = win::voice::now();
-        !n.0.is_empty() && n.1 == 0.0
+    /// Said out loud, if you want that.
+    fn aloud(&self, l: &[String]) {
+        for t in l.iter().filter(|_| self.pages.config.speak) {
+            win::voice::say(t, &self.pages.config)
+        }
     }
     fn mood(&self) -> Mood {
         match () {
             _ if self.question.is_some() => Mood::Asking,
             _ if self.ears.held => Mood::Listening,
-            _ if self.speaks() => Mood::Speaking,
+            _ if win::voice::sounds() || !self.working && win::voice::busy() => Mood::Speaking,
             _ if self.working && self.steps.is_empty() => Mood::Thinking,
             _ if self.working => Mood::Working,
             _ if self.ears.live => Mood::Listening,
@@ -441,9 +447,7 @@ impl Panel {
         let t = if still { 1.0 } else { self.born.elapsed().as_secs_f32() };
         let level = match mood {
             Mood::Listening => win::mic::LOUD.load(Ordering::Relaxed) as f32 / 1000.0,
-            // The voice of Windows doesn't tell how loud it is, so this only looks like speaking.
-            Mood::Speaking if !still => 0.2 + 0.6 * ((t * 7.3).sin() * (t * 2.9).sin()).abs(),
-            Mood::Speaking => 0.5,
+            Mood::Speaking => win::voice::level(),
             _ => 0.0,
         };
         let new = Look { mood, glad, level, t: if moves { t } else { 1.0 }, still };
@@ -476,12 +480,26 @@ impl Panel {
     /// Twice a second: what only shows for a while goes.
     fn tick(&mut self) {
         self.feel();
+        // A job beside is told in a quiet moment: not into your words, nor into his own.
+        self.later.retain(|l| l.1.elapsed().as_secs() < 120);
+        if !self.later.is_empty() && !win::voice::busy() && self.heard.is_empty() && !self.ears.held && self.question.is_none() && !(self.working && !self.answer.is_empty()) {
+            let t = self.later.remove(0).0;
+            self.aloud(&[t])
+        }
+        if self.ears.tried.is_some_and(|t| t.elapsed().as_secs() >= 4) {
+            self.ears.tried = None;
+            let t = win::voice::trouble();
+            if self.pages.config.voice_from == "server" && !t.is_empty() {
+                self.pages.rest.voiced = format!("{t} You heard the built-in voice.");
+                self.leaf(false)
+            }
+        }
         let since = self.hint.1.elapsed().as_secs();
         if !self.hint.0.is_empty() && since >= 8 {
             self.hint.0.clear();
             self.draw();
         }
-        let idle = self.look.mood == Mood::Idle && !self.typing && self.draft.is_empty() && !self.sides.iter().any(Beside::on);
+        let idle = self.look.mood == Mood::Idle && !self.typing && self.draft.is_empty() && !self.sides.iter().any(Beside::on) && self.later.is_empty();
         if self.open && idle && self.quiet.elapsed().as_secs() >= if self.hits.is_empty() { 14 } else { 40 } && unsafe { GetForegroundWindow() } != self.h {
             self.hide()
         }
@@ -519,8 +537,8 @@ impl Panel {
         if over && !gone {
             let b = self.sides.iter().find(|b| b.id == id).unwrap();
             if b.state != State::Stopped {
-                if self.pages.config.speak && !self.working {
-                    win::voice::say(&format!("{}. {}", b.title, b.text));
+                if self.pages.config.speak {
+                    self.later.push((format!("{}. {}", b.title.replace('…', ""), crate::voice::gist(&b.text)), Instant::now()))
                 }
                 self.quiet = Instant::now();
                 return self.peek();
@@ -631,7 +649,7 @@ impl Panel {
     }
     /// One tap: stops him if he is busy, closes him if he is open, and otherwise opens him.
     fn tap(&mut self) {
-        if self.busy() || self.speaks() {
+        if self.busy() || win::voice::busy() {
             self.stop(true)
         } else if self.open {
             self.close()
@@ -650,7 +668,7 @@ impl Panel {
             self.esc = None;
             self.stop(true);
             self.close()
-        } else if self.busy() || self.speaks() {
+        } else if self.busy() || win::voice::busy() {
             self.stop(true)
         } else {
             self.close()
@@ -740,6 +758,7 @@ impl Panel {
         match event {
             Event::Begun(t) => {
                 win::voice::hush();
+                self.telling = Default::default();
                 self.working = true;
                 self.heard.clear();
                 self.answer.clear();
@@ -770,12 +789,13 @@ impl Panel {
                 if self.answer == s {
                     return;
                 }
+                let l = self.telling.words(&s, self.pages.config.speak_all);
+                self.aloud(&l);
                 self.answer = s;
             }
             Event::Answer { text, by, ok } => {
-                if self.pages.config.speak {
-                    win::voice::say(&text)
-                }
+                let l = self.telling.end(&text, self.pages.config.speak_all);
+                self.aloud(&l);
                 (self.answer, self.by) = (text, by);
                 self.glad = ok.then(Instant::now);
                 self.quiet = Instant::now();
@@ -793,9 +813,7 @@ impl Panel {
                     Event::Choice { id, title, detail, options } => (id, title, detail, false, options),
                     _ => return,
                 };
-                if self.pages.config.speak {
-                    win::voice::say(&[vec![title.clone()], options.iter().take(6).map(|o| o.0.clone()).collect()].concat().join(". "))
-                }
+                self.aloud(std::slice::from_ref(&title));
                 self.filter.clear();
                 self.rows.clear();
                 self.question = Some(Question { id, title, detail, serious, options, since: Instant::now() });
@@ -859,6 +877,7 @@ impl Panel {
                 Err(e) => return self.say(e),
             }
             self.pages.rest.files = win::menu::on();
+            self.pages.rest.voices = win::voice::voices();
             unsafe {
                 SetTimer(Some(self.h), TICK, 500, None);
             }
@@ -975,7 +994,15 @@ impl Panel {
                     self.pages.rest.trouble = win::menu::set(on).err().map(|e| ("files", e));
                     self.pages.rest.files = win::menu::on();
                 }
-                Deed::HearIt => win::voice::say("This is how I sound now."),
+                Deed::HearIt => {
+                    win::voice::hush();
+                    win::voice::retry();
+                    win::voice::say(crate::voice::TRY, &self.pages.config);
+                    self.ears.tried = Some(Instant::now())
+                }
+                Deed::Voices => self.voices(),
+                Deed::Pack(p, g) => self.pack(p, g),
+                Deed::Read(on) => self.read(on),
                 Deed::Hearing(Get::Get) => self.get_hearing(),
                 Deed::Hearing(Get::Leave) => self.leave_hearing(),
                 Deed::Hearing(Get::Drop) => self.lose_hearing(),
@@ -1098,6 +1125,8 @@ pub fn run(link: Link) -> Res<()> {
             ears: hearing::Hearing::new(h),
             question: None,
             sides: vec![],
+            later: vec![],
+            telling: Default::default(),
             working: false,
             you: String::new(),
             heard: String::new(),
