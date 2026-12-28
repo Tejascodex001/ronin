@@ -88,11 +88,23 @@ pub(crate) fn drain(mut r: impl Read + Send + 'static, into: std::sync::Weak<Mut
     })
 }
 /// What a small program prints, without a window. Nothing when it isn't there, fails, or takes longer than this.
-pub(crate) fn answer(mut c: Command, seconds: u64) -> Option<String> {
-    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+pub(crate) fn answer(c: Command, seconds: u64) -> Option<String> {
+    collect(c, seconds, None)
+}
+/// Some programs explain a refusal on standard error. Keep that too, even on a nonzero exit.
+pub(crate) fn output(c: Command, seconds: u64, stop: &Stop) -> Option<String> {
+    collect(c, seconds, Some(stop))
+}
+fn collect(mut c: Command, seconds: u64, stop: Option<&Stop>) -> Option<String> {
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(if stop.is_some() { Stdio::piped() } else { Stdio::null() });
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
     let mut p = c.spawn().ok()?;
+    let errors = p.stderr.take().map(|stream| std::thread::spawn(move || {
+        let mut bytes = vec![];
+        let _ = stream.take(300_000).read_to_end(&mut bytes);
+        bytes
+    }));
     let out = p.stdout.take()?;
     let read = std::thread::spawn(move || {
         let mut t = vec![];
@@ -101,8 +113,9 @@ pub(crate) fn answer(mut c: Command, seconds: u64) -> Option<String> {
     });
     let end = Instant::now() + Duration::from_secs(seconds);
     let ok = loop {
+        if stop.is_some_and(|s|s.load(SeqCst)) { break false }
         match p.try_wait() {
-            Ok(Some(s)) => break s.success(),
+            Ok(Some(s)) => break s.success() || stop.is_some(),
             Ok(None) if Instant::now() < end && !read.is_finished() => std::thread::sleep(Duration::from_millis(5)),
             // It said all it had to say, and only has to end.
             Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(1)),
@@ -111,7 +124,10 @@ pub(crate) fn answer(mut c: Command, seconds: u64) -> Option<String> {
     };
     let _ = p.kill();
     let _ = p.wait();
-    ok.then(|| read.join().ok().map(|t| String::from_utf8_lossy(&t).into_owned())).flatten()
+    if !ok { return None }
+    let mut bytes = read.join().ok()?;
+    if let Some(errors) = errors { bytes.extend(errors.join().ok()?) }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 pub fn run(c: &str, dir: &Path, seconds: u64, stop: &Stop, step: &dyn Fn(&str)) -> String {
     if stop.load(SeqCst) {

@@ -24,16 +24,16 @@ impl Did {
     }
 }
 /// Tools that change something, or work something out.
-const ACTS: [&str; 24] = ["add_event", "change_event", "add_reminder", "local_server", "test_page", "test_site", "write_sheet", "write_document", "write_slides", "notes_done", "run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
+const ACTS: [&str; 26] = ["blender", "test_app", "add_event", "change_event", "add_reminder", "local_server", "test_page", "test_site", "write_sheet", "write_document", "write_slides", "notes_done", "run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
 /// Tools that only look. Anything else may have made the change he speaks of.
-const LOOKS: [&str; 23] = ["connections", "calendar_events", "find_contact", "recent_work", "gather", "start_research", "point_out", "test_page", "test_site", "read_document", "find_duplicates", "notes_todo", "read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
+const LOOKS: [&str; 24] = ["test_app", "connections", "calendar_events", "find_contact", "recent_work", "gather", "start_research", "point_out", "test_page", "test_site", "read_document", "find_duplicates", "notes_todo", "read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
 
 pub fn acted(d: &Did) -> bool {
     d.is(&ACTS) || d.name == "use_connection" && crate::links::acts(d.args["tool"].as_str().unwrap_or(""))
 }
 /// It made or changed something itself. A command counts as looking: it is what he proves things with.
 pub fn changed(d: &Did) -> bool {
-    acted(d) && !d.is(&["run_command", "test_page", "test_site"])
+    acted(d) && !d.is(&["run_command", "test_app", "test_page", "test_site"])
 }
 /// Worth a look: it did something, and either took a few steps or was asked for several things.
 pub fn due(did: &[Did], asked: &str) -> bool {

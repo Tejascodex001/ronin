@@ -13,7 +13,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-mod auth;
+pub(crate) mod auth;
 mod http;
 mod mirror;
 mod net;

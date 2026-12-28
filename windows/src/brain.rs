@@ -53,7 +53,7 @@ fn sizes(m: &Mind) -> &'static Sizes {
 pub fn kit(m: &Mind, c: &Config) -> Vec<&'static Tool> {
     let s = slim(m);
     let (up, others) = (switch::stronger(m, c).is_some(), switch::several(c));
-    tools::ALL.iter().filter(|t| (t.slim || !s) && (up || t.name != "stronger_brain") && (others || t.name != "switch_brain")).chain(crate::links::tools()).collect()
+    tools::ALL.iter().filter(|t| (t.slim || !s) && (t.name != "blender" || crate::blender::program().is_some()) && (t.name != "test_app" || crate::android::sdk().is_some()) && (up || t.name != "stronger_brain") && (others || t.name != "switch_brain")).chain(crate::links::tools()).collect()
 }
 fn think(m: &Mind) -> String {
     std::env::var("RONIN_THINK").ok().filter(|_| testing()).unwrap_or(if slim(m) { "none" } else { "low" }.into())
@@ -585,6 +585,7 @@ impl Brain {
         self.now = self.history.clone();
         // The time rides with the message, not in the instructions: those must stay the same, or the server reads everything again.
         self.tell(format!("({}) {ask}", crate::pc::clock()));
+        let mut repairs = Vec::new();
         let (mut turn, mut nudges, mut checks, mut blank) = (0, 0, 0, 0);
         let mut seen: Vec<String> = vec![];
         let (mut stuck, mut doubted, mut denied) = (false, false, false);
@@ -620,7 +621,8 @@ impl Brain {
             if let Some(a) = asking.take() {
                 self.waited(a, 20)?;
             }
-            let show = undone.is_none() && !hold && !empty && held.is_empty() && kept.is_empty();
+            let torn = crate::blender::loose(&self.did).filter(|s| !end && repairs.len() < 2 && !repairs.contains(s));
+            let show = torn.is_none() && undone.is_none() && !hold && !empty && held.is_empty() && kept.is_empty();
             let mut a = match self.stream(m, &sys, &kit, end, show) {
                 Ok(a) => a,
                 Err(e) => {
@@ -714,6 +716,13 @@ impl Brain {
                     continue;
                 }
                 let first_try = held.is_empty() && kept.is_empty() && !a.long;
+                if let Some(t) = torn.as_ref().filter(|_| !a.long && !nothing) {
+                    repairs.push(t.clone());
+                    held.clear();
+                    kept.clear();
+                    self.tell(format!("(The app: the user has not seen that answer yet. Blender still measures this:\n{t}\nPut it right now, with move or ring for whole things. Only if the user wants it exactly so, say the answer again.)"));
+                    continue;
+                }
                 if blind && first_try && !nothing {
                     doubted = true;
                     self.log("  check: only read, not shown");
@@ -766,7 +775,7 @@ impl Brain {
                 kept = std::mem::take(&mut held);
                 kept_at = self.did.len();
                 self.log("  check: not done yet, going on");
-            } else if (hold || empty || undone.is_some()) && kept.is_empty() {
+            } else if (hold || empty || torn.is_some() || undone.is_some()) && kept.is_empty() {
                 self.out(&content);
             }
             if self.spoke {

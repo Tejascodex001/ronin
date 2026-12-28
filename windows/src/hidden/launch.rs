@@ -26,7 +26,7 @@ pub fn browser() -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-fn find_windows(exe: &str, rel: &str) -> Option<PathBuf> {
+pub(crate) fn find_windows(exe: &str, rel: &str) -> Option<PathBuf> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
 

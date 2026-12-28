@@ -52,7 +52,7 @@ impl Tool {
 }
 
 macro_rules! tools {
-    ($($slim:ident $name:literal $about:literal [$($n:literal $t:literal $a:literal $must:literal),*])*) => {
+    ($($slim:ident $name:literal $about:tt [$($n:literal $t:literal $a:literal $must:literal),*])*) => {
         &[$(Tool { name: $name, about: $about, needs: &[$(($n, $t, $a, $must)),*], slim: slim!($slim) }),*]
     };
 }
@@ -112,6 +112,8 @@ pub const ALL: &[Tool] = tools! {
     big "write_slides" "Make a PowerPoint file, the whole deck in one call. Gather the facts first, then little per slide: a title that says the point and at most five short lines." ["path" "string" "Ends in .pptx" true, "slides" "steps" "In their order, the first is the title slide. Each one {title, text:one point per line, notes} and what it needs of {picture:a file, or two to four words for a free one from the web, chart:name: number per line, table:rows with | between the cells, number:one big number, label, quote, author, left_title, left, right_title, right}" true, "look" "string" "dark or light" false, "colour" "string" "Such as #4FB3BF" false]
     big "read_document" "Read a PDF, Word, Excel, PowerPoint, OpenDocument or RTF file, a scan or a picture, or find words in it. Excel comes with the cell before each value." ["path" "string" "The file" true, "find" "string" "Only the pages, slides, rows or lines with these words" false, "from" "integer" "Page, slide, row or line to begin at" false, "sheet" "string" "Only this sheet" false]
     big "local_server" "Start a server on this PC to try out a website or app, such as npm run dev or python -m http.server 8000. It keeps running while you go on, and answers with its address. Only this PC can reach it." ["action" "string" "start, log (what it printed) or stop" true, "command" "string" "The command, for start" false, "folder" "string" "Full path of the project's folder, for start" false, "port" "integer" "The port, when it matters or when several run" false, "network" "boolean" "true only when the user wants to open it on another device, such as their phone" false]
+    big "blender" (crate::blender::ABOUT) ["code" "string" "Python for the open scene. Leave out to only look" false, "open" "string" "Full path of a .blend file to open first" false, "render" "string" "look for a private preview, or full .png or .mp4 path" false, "full" "boolean" "Film in full size" false, "export" "string" "Full .glb, .stl, .obj, .ply, .fbx, .usd or .usdz path" false, "save" "string" "Full .blend path, only when the user wants it kept" false]
+    big "test_app" "Try out a phone app like a person does, on an Android emulator without a window. Build the app first. Also try turning the phone, leaving the app, and wrong input." ["app" "string" "Installed app name, package, full .apk path or built project. Leave out to go on" false, "device" "string" "Emulator or real phone, only when the user names one" false, "steps" "steps" "Up to 25 steps like test_page with do, name or number, text, keys, direction, seconds. Also rotate or home to leave and come back" false, "picture" "boolean" "true to also see it" false]
     big "test_page" "Try out a web page like a person does, in your own hidden browser without the user's sign-ins: a page from local_server, a page file, or a public site. You get its controls, its text, what each step did, and every error it reported. The page stays open for the next call, so go on without url. Test both sizes, use every control, and check that results are right, not only that something happened." ["url" "string" "Address or full path of the page, to open it. Leave out to go on with the open page" false, "size" "string" "desktop or phone" false, "steps" "steps" "What to do in order. Each one of {do:click,name} {do:type,name,text} {do:select,name,text} {do:press,keys,name} {do:scroll,direction} {do:wait,seconds,text} {do:back}; number, from the last list, can stand for name" false, "picture" "boolean" "true to also see it, to judge how it looks" false]
     big "test_site" "Test a whole website or web app fast. With only url it walks through all pages at computer and phone size, and answers with their controls and all that is broken. With plan it runs all your checks by itself, each in a fresh browser, and answers which are wrong and what the page showed then. So for any test bigger than a few clicks: first url alone, then ONE plan with every check you can think of (each function, wrong and empty input, limits, phone size), then test_page only to look closer at what went wrong." ["url" "string" "Address or full path of the front page" true, "plan" "string" "Plain lines, for example:\n# Sign up works (both)\nopen /signup\ntype Email = a@b.co\nchoose Country = India\nclick Sign up\nsee Welcome\nnot see Error\nA new # line starts the next check; (phone) or (both) sets the size. Other lines: press enter, value Total = 12 (or on, off, disabled, empty), count Apple = 2, at /home, wait 2, back, reload. Lines under \"# before each\" come first in every check, such as signing in. Names are those of the controls; every check ends with what must be seen." false]
     big "switch_brain" "Change which AI model answers the user in Ronin, when they ask for that: \"use Claude 2\", \"go back to DeepSeek\". This is about you, not about a setting in another app. Never look for files or windows to do it." ["name" "string" "Such as Claude 2 or DeepSeek" true, "always" "boolean" "true when they want it as the default, also tomorrow" false]
@@ -227,6 +229,7 @@ pub struct Hands {
     pub day: crate::day::Shown,
     /// The tabs as he was shown them last, for their numbers.
     pub tabs: Vec<crate::tabs::Shown>,
+    pub android: crate::android::Session,
     /// The page he tries out.
     pub tester: crate::hidden::Tester,
     /// The mouse and the keyboard. Jobs have them for one step, then it is the next one's turn.
@@ -237,7 +240,7 @@ pub struct Hands {
 }
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
-        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
+        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), android: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// You want to be asked before every change.
     pub fn careful(&self) -> bool {
@@ -296,6 +299,7 @@ impl Hands {
         self.known.clear();
         self.kept.clear();
         self.todos = Default::default();
+        self.android = Default::default();
         self.tester.close();
         crate::servers::end(None);
         self.picture = None;
@@ -326,7 +330,7 @@ fn link(a: &Args) -> Result<Url, String> {
 const YOURS: &[&str] = &["connections", "use_connection", "calendar_events", "change_event", "reminders", "find_contact", "tabs", "recent_work", "read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 const WINDOWS: &[&str] = &["tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 /// These need the mouse, the keyboard or the window in front, so only one job at a time does them.
-const HANDS: &[&str] = &["tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "quit_app", "arrange_window"];
+const HANDS: &[&str] = &["blender", "tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "quit_app", "arrange_window"];
 
 /// A Yes for a command that names this file was for what stood in it then.
 fn changed(h: &mut Hands, p: &std::path::Path) {
@@ -743,6 +747,8 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
                 None => "They picked none of them. Go on without it if you can, else end here and say what you left out.".into(),
             }
         }
+        "blender" => crate::blender::work(h, a).unwrap_or_else(|e| e),
+        "test_app" => crate::android::work(h, a).unwrap_or_else(|e| e),
         "test_page" => crate::hidden::page(h, a),
         "test_site" => crate::hidden::site(h, a),
         "read_clipboard" => {

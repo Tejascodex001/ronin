@@ -60,6 +60,7 @@ pub fn tool(name: &str, a: &Args, r: &str, took: Duration) {
     add(&line(name, a, r, took))
 }
 fn line(name: &str, a: &Args, r: &str, took: Duration) -> String {
+    if matches!(name, "test_app" | "blender") { return format!("  {name} -> {} letters ({:.1}s)", letters(r), took.as_secs_f64()) }
     let said: String = a.0.as_object().into_iter().flatten().filter(|(k, v)| PLAIN.contains(&k.as_str()) && !v.is_null()).map(|(k, v)| format!(" {k}={}", first(&v.as_str().map_or(v.to_string(), String::from), 160))).collect();
     let head = r.lines().next().unwrap_or("");
     let got = if QUIET.contains(&name) && letters(head) > 60 || name == "read_clipboard" { format!("{} letters", letters(r)) } else { first(head, 160).to_string() };

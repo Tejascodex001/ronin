@@ -1,6 +1,9 @@
 #![allow(dead_code)]
 // No black window beside the panel. What the tests print still arrives, because they read it through a pipe.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod android;
+mod blender;
+mod reader;
 mod address;
 mod art;
 mod brain;

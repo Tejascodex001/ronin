@@ -1,11 +1,11 @@
 //! A browser of his own, out of sight, without your sign-ins: Edge, which every Windows has, or Chrome.
 //! One runs for all jobs, and ends with its last page. Each page has its own cookies and its own way out (see wall.rs).
 mod keys;
-mod launch;
+pub(crate) mod launch;
 mod site;
 mod tester;
 mod wall;
-mod ws;
+pub(crate) mod ws;
 
 pub use site::site;
 pub use tester::{page, Tester};
