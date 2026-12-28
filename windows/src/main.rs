@@ -14,6 +14,7 @@ mod fake;
 mod fetch;
 mod files;
 mod glass;
+mod index;
 mod guard;
 mod hidden;
 mod local;

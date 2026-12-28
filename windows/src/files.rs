@@ -1,5 +1,6 @@
 //! Reading, finding and changing files. Nothing is ever lost: an old version goes to the Recycle Bin before the first change in an answer.
 use crate::desk::Shell;
+use crate::index;
 use crate::paths::{self, elsewhere, may_change, real, secret, short};
 use crate::text::{first, letters, re, safe};
 use crate::tools::{LOCKED, SETTINGS};
@@ -462,7 +463,7 @@ pub(crate) fn walk_but(root: &Path, skip: &[&str], seconds: u64, see: &mut dyn F
     }
     true
 }
-pub fn find(name: &str, root: &Path) -> String {
+pub fn find(name: &str, root: &Path, shell: &dyn Shell) -> String {
     if closed(root) {
         return LOCKED.into();
     }
@@ -478,6 +479,18 @@ pub fn find(name: &str, root: &Path) -> String {
         }
         l.len() < 2000
     });
+    if !whole && l.len() < 2000 {
+        // Windows may know the rest.
+        let had: HashSet<String> = l.iter().map(|x| x.0.clone()).collect();
+        for p in index::paths(&shell.index(&index::named(&want, root)).unwrap_or_default(), root) {
+            let Ok(m) = std::fs::metadata(&p) else { continue };
+            let when = m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            let t = format!("{}{}, {}", short(&p), if m.is_dir() { "/" } else { "" }, ago(when));
+            if !had.contains(&t) {
+                l.push((t, when));
+            }
+        }
+    }
     l.sort_by(|a, b| b.1.cmp(&a.1));
     let cut = if whole { "" } else { "\n[I stopped before the end. Name a smaller folder to look through all of it.]" };
     if l.is_empty() {
@@ -485,7 +498,7 @@ pub fn find(name: &str, root: &Path) -> String {
     }
     format!("{} found, newest first:\n{}{cut}", l.len(), l.iter().take(40).map(|x| x.0.as_str()).collect::<Vec<_>>().join("\n"))
 }
-pub fn search(what: &str, root: &Path, kind: &str) -> String {
+pub fn search(what: &str, root: &Path, kind: &str, shell: &dyn Shell) -> String {
     if closed(root) {
         return LOCKED.into();
     }
@@ -536,8 +549,17 @@ pub fn search(what: &str, root: &Path, kind: &str) -> String {
         })
     };
     let cut = if whole { "" } else { "\n[I stopped before the end. Name a smaller folder to look through all of it.]" };
+    // The words in Word, Excel and PDF files, and in what was not reached.
+    let mut more = vec![];
+    if let Some(q) = Some(plain && root.is_dir()).filter(|y| *y).and_then(|_| index::inside(what, root, &k)) {
+        more = index::paths(&shell.index(&q).unwrap_or_default(), root);
+        // A text file that was read and had no such line has only something like it.
+        more.retain(|p| p.is_file() && !hits.iter().any(|h| h.0 == *p) && (!whole || crate::papers::kind(p).is_some()));
+        more.truncate(20);
+    }
+    let also = if more.is_empty() { String::new() } else { format!("Windows' index says these have it too. See the place with read_document and find:\n{}", more.iter().map(|p| short(p)).collect::<Vec<_>>().join("\n")) };
     if hits.is_empty() {
-        return format!("Nothing found for \"{what}\" in {}.{cut}", short(root));
+        return if also.is_empty() { format!("Nothing found for \"{what}\" in {}.{cut}", short(root)) } else { also + cut };
     }
     hits.sort_by(|a, b| b.1.cmp(&a.1));
     let n: usize = hits.iter().map(|h| h.2.len()).sum();
@@ -551,12 +573,37 @@ pub fn search(what: &str, root: &Path, kind: &str) -> String {
         left -= l.len();
         out += &format!("\n\n{}\n{}", short(p), l.join("\n"));
     }
+    if !also.is_empty() {
+        out += &format!("\n\n{also}");
+    }
     out + cut
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Windows knows the words in a Word file. What it says is still held against the rules, and against what is really there.
+    #[test]
+    fn the_index_of_windows_helps() {
+        let d = paths::home().join(format!("ronin-test-index-{}", std::process::id()));
+        std::fs::create_dir_all(d.join(".ssh")).unwrap();
+        for (n, t) in [("plan.docx", "x"), ("a.txt", "golden parsnips here"), ("b.txt", "only parsnips"), ("passwords.docx", "x"), (".ssh/c.docx", "x")] {
+            std::fs::write(d.join(n), t).unwrap();
+        }
+        let url = |p: &Path| format!("file:{}", p.to_string_lossy().replace('\\', "/"));
+        let l: Vec<String> = ["plan.docx", "a.txt", "b.txt", "passwords.docx", ".ssh/c.docx", "gone.docx"].iter().map(|n| url(&d.join(n))).chain([url(&paths::home().join("Other"))]).collect();
+        let mut pc = crate::fake::TestShell::default();
+        pc.index = Some(l.join("\n"));
+        let r = search("golden parsnips", &d, "", &pc);
+        let more = search("golden carrots", &d, "", &pc);
+        let none = search("golden carrots", &d, "", &crate::fake::TestShell::default());
+        let pattern = search("gold.*carrots", &d, "", &pc);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(r.starts_with("1 lines in 1 files") && r.contains("1: golden parsnips here") && r.contains("read_document and find:") && r.trim_end().ends_with("plan.docx"), "{r}");
+        assert!(more.starts_with("Windows' index says") && more.trim_end().ends_with("plan.docx") && !more.contains("b.txt") && !more.contains("passwords"), "{more}");
+        assert!(none.starts_with("Nothing found") && pattern.starts_with("Nothing found"), "{none} {pattern}");
+    }
+
     #[test]
     fn letters_stay_as_they_were() {
         for (b, k) in [(b"caf\xe9 \x80".to_vec(), Kind::Old), (vec![0xFF, 0xFE, b'a', 0, b'\n', 0], Kind::Wide), ("héé".as_bytes().to_vec(), Kind::Utf8), (vec![0xEF, 0xBB, 0xBF, b'x'], Kind::Marked)] {
@@ -577,6 +624,7 @@ mod tests {
     }
     #[test]
     fn guards_keep_and_walk() {
+        let none = crate::fake::TestShell::default();
         if std::env::var_os("RONIN_TEST_FILES").is_none() {
             let root = std::env::temp_dir().join(format!("ronin-files-{}", std::process::id()));
             let home = root.join("home");
@@ -639,14 +687,14 @@ mod tests {
         assert!(movefile(&note, &other).contains("Something is already at"));
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep");
         assert!(trash(&desk, &shell).contains("main folder"));
-        assert!(find("id_rsa", &work).starts_with("Nothing called"));
+        assert!(find("id_rsa", &work, &none).starts_with("Nothing called"));
         #[cfg(unix)]
         {
             let target_dir = home.join("ext");
             std::fs::create_dir_all(&target_dir).unwrap();
             std::fs::write(target_dir.join("needle.txt"), "x").unwrap();
             std::os::unix::fs::symlink(&target_dir, work.join("lnk")).unwrap();
-            assert!(find("needle", &work).starts_with("Nothing called"));
+            assert!(find("needle", &work, &none).starts_with("Nothing called"));
         }
     }
 }

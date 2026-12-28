@@ -484,6 +484,36 @@ fn controls(d: &mut WinDesk, test: &str) -> Res<()> {
     }
     Ok(())
 }
+/// A Word file is found by words inside it. Where Windows keeps no index, that is said and nothing else.
+fn indexed(s: &WinShell) -> Res<()> {
+    let d = crate::paths::home().join("Documents").join(format!("ronin-index-{}", std::process::id()));
+    // A PC at home has it running. On the server that runs these checks it is an extra, and only there it is switched on.
+    if std::env::var("GITHUB_ACTIONS").is_ok() {
+        let t = Instant::now();
+        let r = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", "Install-WindowsFeature Search-Service | Out-Null; Set-Service WSearch -StartupType Automatic; Start-Service WSearch; (Get-Service WSearch).Status"]).output();
+        println!("index switched on in {:.0?}: {}", t.elapsed(), r.map_or(String::new(), |o| String::from_utf8_lossy(&o.stdout).trim().to_string()));
+    }
+    if let Err(e) = s.index(&crate::index::named(&["x".into()], &crate::paths::home())) {
+        println!("There is no index on this PC: {e}");
+        return Ok(());
+    }
+    std::fs::create_dir_all(&d).map_err(|_| "Cannot make a folder.")?;
+    let made = crate::making::letter(&d.join("Garden plan.docx"), &serde_json::json!({"text": "# Garden\nPlant the golden parsnips in May."}));
+    let t = Instant::now();
+    let mut r = String::new();
+    while made.is_ok() && t.elapsed().as_secs() < 60 {
+        let one = Instant::now();
+        r = crate::files::search("golden parsnips", &d, "", s);
+        if r.contains("Garden plan.docx") {
+            println!("the index knew the new file after {:.1?}, and answered in {:.0?}", t.elapsed(), one.elapsed());
+            break;
+        }
+        pause(1500);
+    }
+    let _ = std::fs::remove_dir_all(&d);
+    made?;
+    ensure(r.contains("Garden plan.docx"), &format!("The index did not find it: {r}"))
+}
 fn recycle(s: &WinShell) -> Res<()> {
     let name = format!("ronin-recycle-{}.txt", std::process::id());
     let file = std::env::temp_dir().join(&name);
@@ -634,6 +664,7 @@ pub fn run() -> Res<()> {
         ensure(gone && back, &format!("New desktop empty: {gone}, back again: {back}."))
     });
     println!("brightness  {:?}", s.light());
+    test("the index of Windows", &mut || indexed(&s));
     test("recycle and restore", &mut || recycle(&s));
     test("clipboard", &mut || {
         s.set_clipboard("Ronin 🍃")?;

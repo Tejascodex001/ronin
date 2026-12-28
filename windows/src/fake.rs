@@ -13,6 +13,8 @@ pub struct TestShell {
     sound: Mutex<(u32, bool)>,
     light: Mutex<u32>,
     pub keys: Mutex<HashMap<String, String>>,
+    /// What the index answers, whatever it is asked.
+    pub index: Option<String>,
 }
 impl Shell for TestShell {
     fn open_url(&self, url: &str) -> Res<()> {
@@ -26,6 +28,9 @@ impl Shell for TestShell {
     fn open_file(&self, p: &Path) -> Res<()> {
         println!("  opened: {}", p.display());
         Ok(())
+    }
+    fn index(&self, _: &str) -> Res<String> {
+        self.index.clone().ok_or("There is no index here.".into())
     }
     fn trash(&self, p: &Path) -> Res<()> {
         let bin = self.bin.clone().or_else(|| Some(config::trial()?.join("Bin"))).ok_or("There is no Recycle Bin here.")?;

@@ -142,6 +142,9 @@ impl Shell for WinShell {
             Ok(())
         })
     }
+    fn index(&self, sql: &str) -> Res<String> {
+        index::ask(sql)
+    }
     fn light(&self) -> Res<u32> {
         place::light()
     }

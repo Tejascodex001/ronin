@@ -16,6 +16,7 @@ use windows::{
 };
 
 pub(crate) mod glass;
+mod index;
 mod input;
 pub mod letters;
 mod picture;

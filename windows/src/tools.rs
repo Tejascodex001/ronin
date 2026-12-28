@@ -80,7 +80,7 @@ pub const ALL: &[Tool] = tools! {
     small "read_page" "Read a public web page yourself, or a PDF or Office file on the web." ["url" "string" "Full link" true, "from" "integer" "Read on from here" false]
     small "list_folder" "List what is in a folder." ["path" "string" "The folder" true, "kind" "string" "Only this ending, such as pdf" false]
     small "find_files" "Find files and folders by name." ["name" "string" "Words of the name" true, "folder" "string" "Where; the user's own folder if left out" false]
-    big "search_files" "Find text inside files. Gives files, line numbers and lines." ["text" "string" "The text" true, "folder" "string" "Where" true, "kind" "string" "Only this ending, such as py" false]
+    big "search_files" "Find text inside files, also in Word, Excel and PDF files. Gives files, line numbers and lines." ["text" "string" "The text" true, "folder" "string" "Where" true, "kind" "string" "Only this ending, such as py" false]
     small "read_file" "Read a file, with line numbers. In a picture it reads the words." ["path" "string" "The file" true, "from" "integer" "First line" false, "to" "integer" "Last line" false]
     small "write_file" "Write a text file. The old one goes to the Recycle Bin." ["path" "string" "The file" true, "text" "string" "All of its text" true, "add" "boolean" "Add to its end instead" false]
     big "edit_file" "Change a part of a text file." ["path" "string" "The file" true, "old" "string" "The text as it stands there, exact, and enough of it to be the only place" true, "new" "string" "What to put there" true, "all" "boolean" "Every place" false]
@@ -486,11 +486,11 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         "notes_done" => crate::notes::done(h, a),
         "find_files" => {
             front.step(&format!("Looking for {}", a.text("name")));
-            files::find(&a.text("name"), &home("folder"))
+            files::find(&a.text("name"), &home("folder"), &*shell)
         }
         "search_files" => {
             front.step(&format!("Searching for {}", first(&a.text("text"), 40)));
-            files::search(&a.body("text"), &home("folder"), &a.text("kind"))
+            files::search(&a.body("text"), &home("folder"), &a.text("kind"), &*shell)
         }
         "read_file" | "read_document" => {
             let p = at("path");

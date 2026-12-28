@@ -178,6 +178,10 @@ pub trait Shell: Send + Sync {
         Err("That browser is not here.".into())
     }
     fn open_file(&self, p: &Path) -> Res<()>;
+    /// What the index of Windows answers, a file a line.
+    fn index(&self, _sql: &str) -> Res<String> {
+        Err("There is no index here.".into())
+    }
     /// Into the Recycle Bin, never past it: an error when the drive has none or the file is too big for it.
     fn trash(&self, p: &Path) -> Res<()>;
     fn clipboard(&self) -> Res<String>;
