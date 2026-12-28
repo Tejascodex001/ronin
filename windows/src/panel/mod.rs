@@ -19,8 +19,9 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
-        System::{LibraryLoader::*, Registry::*, Threading::*},
+        System::{Com::*, LibraryLoader::*, Registry::*, Threading::*},
         UI::{
+            Accessibility::{CAccPropServices, IAccPropServices, PROPID_ACC_NAME},
             Controls::{RichEdit::*, SetWindowTheme, EM_SETLIMITTEXT},
             HiDpi::*,
             Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
@@ -103,6 +104,21 @@ fn child(h: HWND, id: i32, class: PCWSTR, name: &str, style: u32) -> Res<HWND> {
             None,
         )
         .map_err(|_| "Cannot make a control.".into())
+    }
+}
+fn label(c: HWND, name: &str) {
+    unsafe {
+        if let Ok(props) =
+            CoCreateInstance::<_, IAccPropServices>(&CAccPropServices, None, CLSCTX_INPROC_SERVER)
+        {
+            let _ = props.SetHwndPropStr(
+                c,
+                OBJID_CLIENT.0 as u32,
+                CHILDID_SELF,
+                PROPID_ACC_NAME,
+                &HSTRING::from(name),
+            );
+        }
     }
 }
 fn button(h: HWND, id: i32, name: &str) -> Res<HWND> {
@@ -380,6 +396,7 @@ impl Panel {
         {
             if let Some(q) = self.question.take() {
                 self.send(Order::Reply { id: q.id, yes });
+                self.step = "Working".into();
                 self.layout();
                 self.draw();
             }
@@ -450,7 +467,7 @@ impl Panel {
             self.layout()
         }
         self.draw();
-        if self.question.is_some() {
+        if self.question.is_some() && layout {
             self.open()
         } else if !self.working
             && self.settings.is_none()
@@ -612,6 +629,7 @@ pub fn run(link: Link) -> Res<()> {
             if ready {
                 return Ok(());
             }
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             LoadLibraryW(w!("Msftedit.dll")).map_err(|_| "Cannot load RichEdit.")?;
             child(h, STEP, w!("STATIC"), "Ronin", 0)?;
             child(
@@ -621,6 +639,7 @@ pub fn run(link: Link) -> Res<()> {
                 "",
                 WS_TABSTOP.0 | WS_VSCROLL.0 | (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32,
             )?;
+            label(ctrl(h, ANSWER), "Answer");
             send(ctrl(h, ANSWER), EM_SETLIMITTEXT, 0x7ffffffe, 0);
             let ask = child(
                 h,
@@ -629,6 +648,7 @@ pub fn run(link: Link) -> Res<()> {
                 "",
                 WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32,
             )?;
+            label(ask, "Ask Ronin");
             send(
                 ask,
                 windows::Win32::UI::Controls::EM_SETCUEBANNER,
@@ -715,7 +735,7 @@ pub fn run(link: Link) -> Res<()> {
                 }
                 if let Some(q) = &panel.question {
                     if q.since.elapsed() < Duration::from_millis(600)
-                        || msg.lParam.0 & (1 << 30) != 0
+                        || (matches!(key, 13 | 32 | 78 | 89) && msg.lParam.0 & (1 << 30) != 0)
                     {
                         continue;
                     }
@@ -738,6 +758,9 @@ pub fn run(link: Link) -> Res<()> {
         let _ = DeleteObject(panel.font.into());
         let _ = DeleteObject(COLORS.get().2.into());
         let _ = CloseHandle(mutex);
+        if ready {
+            CoUninitialize()
+        }
         Ok(())
     }
 }

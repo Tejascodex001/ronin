@@ -160,7 +160,7 @@ impl Panel {
         for id in ASK..=ANSWER {
             show(ctrl(h, id), false)
         }
-        combo(h, LIST)?;
+        label(combo(h, LIST)?, "Brains in order");
         for (id, s) in [
             (UP, "Up"),
             (DOWN, "Down"),
@@ -173,6 +173,7 @@ impl Panel {
             button(h, id, s)?;
         }
         let preset = combo(h, PRESET)?;
+        label(preset, "Preset");
         for (name, _, _) in PRESETS {
             append(preset, name)
         }
@@ -205,6 +206,16 @@ impl Panel {
                         | if id == KEY { ES_PASSWORD as _ } else { 0 },
                 )?;
             }
+        }
+        for (id, name) in [
+            (NAME, "Name"),
+            (URL, "Address"),
+            (MODEL, "Model"),
+            (KIND, "Kind"),
+            (KEY, "New key"),
+            (HOTKEY, "Shortcut"),
+        ] {
+            label(ctrl(h, id), name)
         }
         set(ctrl(h, HOTKEY), &self.config.hotkey);
         for (id, label, v) in [

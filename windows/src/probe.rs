@@ -413,6 +413,28 @@ pub fn run() -> Res<()> {
     ensure(failed == 0, &format!("{failed} checks failed."))
 }
 
+fn answer(id: u64) -> Res<String> {
+    let mut buffer = [0u16; 4096];
+    let mut n = 0;
+    unsafe {
+        let h = GetDlgItem(Some(HWND(id as _)), 18).map_err(|_| "Cannot find the answer.")?;
+        if SendMessageTimeoutW(
+            h,
+            WM_GETTEXT,
+            WPARAM(buffer.len()),
+            LPARAM(buffer.as_mut_ptr() as _),
+            SMTO_ABORTIFHUNG,
+            500,
+            Some(&mut n),
+        )
+        .0 == 0
+        {
+            return Err("Cannot read the answer.".into());
+        }
+    }
+    Ok(String::from_utf16_lossy(&buffer[..n.min(buffer.len())]))
+}
+
 fn panel(d: &mut WinDesk) -> Res<()> {
     let app = own("--panel-demo")?;
     let start = Instant::now();
@@ -442,6 +464,37 @@ fn panel(d: &mut WinDesk) -> Res<()> {
         "Blank panel.",
     )?;
     std::fs::write("panel.png", bytes).map_err(|_| "Cannot save the panel picture.")?;
+    ensure(
+        answer(id)?.contains("Ready to help"),
+        "Demo answer is missing.",
+    )?;
+    let field = item(&l, |i| i.kind == "field" && !i.password && i.writes)?;
+    let detail = "Keep **these** marks";
+    d.write(id, field, detail, true)?;
+    d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
+    let start = Instant::now();
+    while !answer(id)?.contains(detail) {
+        ensure(start.elapsed().as_secs() < 3, "Question lost its text.")?;
+        pause(20)
+    }
+    d.keys(id, "enter")?;
+    pause(200);
+    ensure(
+        answer(id)?.contains(detail),
+        "Early Enter answered the question.",
+    )?;
+    pause(500);
+    d.keys(id, "enter")?;
+    pause(220);
+    ensure(answer(id)?.trim() == "No", "Enter did not say No.")?;
+    let l = d.look(id)?;
+    d.press(id, item(&l, |i| i.name == "Settings")?, Press::Once)?;
+    pause(220);
+    let settings = d.look(id)?;
+    item(&settings, |i| i.password)?;
+    item(&settings, |i| i.name == "Save")?;
+    d.press(id, item(&settings, |i| i.name == "Cancel")?, Press::Once)?;
+    pause(100);
     d.keys(id, "esc")?;
     pause(180);
     ensure(
