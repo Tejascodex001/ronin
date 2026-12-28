@@ -4,18 +4,21 @@ on:
     branches: [windows]
 permissions:
   contents: read
-concurrency:
-  group: windows
-  cancel-in-progress: true
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: windows
+        shell: bash
     steps:
-      - uses: actions/checkout@v4
+      # Some of the test files for macOS have names that Windows doesn't allow, so only the folders needed here are fetched.
+      - name: Fetch
+        run: |
+          git init -q . && git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git config core.protectNTFS false && git config core.autocrlf false
+          git sparse-checkout set windows app/bench/tricks app/bench/providers
+          git fetch -q --depth 1 origin "$GITHUB_SHA" && git checkout -q FETCH_HEAD && ls
       - uses: actions/cache@v4
         with:
           path: |
@@ -24,6 +27,9 @@ jobs:
           key: win-${{ hashFiles('windows/Cargo.lock') }}
           restore-keys: win-
       - run: cargo build --release
+        working-directory: windows
       - run: cargo test --release
+        working-directory: windows
       - name: Work real windows
         run: ./target/release/ronin.exe --probe
+        working-directory: windows
