@@ -178,7 +178,20 @@ impl Automation {
                     look.cut = true;
                     break;
                 }
-                let top = unsafe { ui.ElementFromHandleBuildCache(root, &c) };
+                // Explorer can replace its view while a folder is opening.
+                let mut top = unsafe { ui.ElementFromHandleBuildCache(root, &c) };
+                for _ in 0..2 {
+                    if !top
+                        .as_ref()
+                        .is_err_and(|e| e.code().0 as u32 == UIA_E_ELEMENTNOTAVAILABLE)
+                        || start.elapsed() >= Duration::from_millis(1600)
+                        || pid(root) == 0
+                    {
+                        break;
+                    }
+                    wait(90);
+                    top = unsafe { ui.ElementFromHandleBuildCache(root, &c) };
+                }
                 let top = match top {
                     Ok(v) => v,
                     Err(_) if root != h => {

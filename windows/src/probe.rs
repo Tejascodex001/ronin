@@ -39,7 +39,9 @@ fn find(d: &mut WinDesk, name: &str) -> Res<u64> {
 }
 fn look(d: &mut WinDesk, h: u64, label: &str) -> Res<Look> {
     let start = Instant::now();
-    let l = d.look(h)?;
+    let l = d
+        .look(h)
+        .map_err(|e| format!("look {label}  {:.2?}  {e}", start.elapsed()))?;
     println!(
         "look {label}  {:.2?}  {} items  cut={}",
         start.elapsed(),
@@ -69,6 +71,8 @@ impl Drop for Program {
 fn launch(name: &str, args: &[&str]) -> Res<Program> {
     Command::new(name)
         .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .map(Program)
         .map_err(|_| "Could not start the test program.".into())
