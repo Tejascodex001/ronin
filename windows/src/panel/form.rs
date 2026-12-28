@@ -83,7 +83,7 @@ impl Lay<'_> {
             Part::Menu(t, _) => (Some(self.wide(t, f) + self.p(40)), self.p(24)),
             Part::More(..) | Part::Icon(..) => (Some(self.p(24)), self.p(24)),
             Part::Field(..) => (None, self.p(18)),
-            Part::Button(t, _) | Part::Main(t, _) => (Some(self.wide(t, f) + self.p(24)), self.p(24)),
+            Part::Button(t, _) | Part::Main(t, _) => (Some(self.wide(t, f) + self.p(if t == "Back" { 40 } else { 24 })), self.p(24)),
             Part::Link(t, _) => (Some(self.wide(t, f) + self.p(4)), self.p(18)),
             Part::Say(m, t, _) => (Some(self.wide(t, f) + 2 + if *m == Mark::None { 0 } else { self.p(20) }), self.p(18)),
         }
@@ -94,7 +94,7 @@ impl Lay<'_> {
         let p = *self.paint;
         let h = self.size(x).1;
         let r = (at, mid - h / 2, wide, h);
-        let push = |t: &str, fill: Color, ink: Color, menu: bool| bit(Kind::Push, r, t, f, Dress::Push { fill, ink, back, round: self.p(6), sign: None, menu });
+        let push = |t: &str, fill: Color, ink: Color, menu: bool| bit(Kind::Push, r, t, f, Dress::Push { fill, ink, back, round: self.p(6), sign: (t == "Back").then_some(Sign::Left), menu });
         let act = |a: &Option<crate::pages::Act>| a.clone().map_or(What::Nothing, What::Act);
         let b = match x {
             Part::Switch(on, a) => Bit { what: What::Act(a.clone()), ..bit(Kind::Turn, r, title, f, Dress::Turn { on: *on, fill: if !*on { p.off } else if matches!(a, crate::pages::Act::Overdrive(_)) { p.orange } else { p.accent }, knob: p.knob, back }) },
@@ -113,8 +113,8 @@ impl Lay<'_> {
             Part::Pick(v, l) => Bit { what: What::Menu(v.clone(), l.clone()), grey: l.is_empty(), ..bit(Kind::Push, r, &if title.is_empty() { v.clone() } else { format!("{title}: {v}") }, f, Dress::Pick { value: v.clone(), ink: p.ink, back, circle: p.push }) },
             Part::Menu(t, l) => Bit { what: What::Menu(String::new(), l.clone()), grey: l.is_empty(), ..push(t, p.push, p.ink, true) },
             Part::More(t, l) => Bit { what: What::Menu(String::new(), l.clone()), ..bit(Kind::Push, r, t, f, Dress::Icon { sign: Sign::Dots, ink: p.quiet, back, side: 17 }) },
-            Part::Icon(s, t, a) => Bit { what: act(a), grey: a.is_none(), ..bit(Kind::Push, r, t, f, Dress::Icon { sign: *s, ink: p.quiet, back, side: 16 }) },
-            Part::Button(t, a) => Bit { what: act(a), grey: a.is_none(), ..push(t, p.push, p.ink, false) },
+            Part::Icon(s, t, a) => Bit { what: act(a), grey: a.is_none(), tip: about(*s, t).into(), ..bit(Kind::Push, r, t, f, Dress::Icon { sign: *s, ink: p.quiet, back, side: 16 }) },
+            Part::Button(t, a) => Bit { what: act(a), grey: a.is_none(), tip: if let Some(crate::pages::Act::SignIn(w)) = a { w.opens().into() } else { String::new() }, ..push(t, p.push, p.ink, false) },
             Part::Main(t, a) => Bit { what: act(a), grey: a.is_none(), main: true, ..push(t, p.accent, WHITE, false) },
             Part::Link(t, a) => Bit { what: What::Act(a.clone()), ..bit(Kind::Push, r, t, f, Dress::Link { ink: p.link, back }) },
             Part::Field(s, v, hint) => Bit { key: Key::Slot(*s), what: What::Slot(*s), hint: hint.clone(), ..bit(Kind::Field { hidden: s.hidden(), right: !left }, r, v, f, Dress::Words { ink: p.ink, back }) },
@@ -220,6 +220,18 @@ impl Lay<'_> {
             end += w + gap;
         }
         self.y = top + high + self.p(10) + if r.joined { 0 } else { self.p(1) };
+    }
+}
+/// What a sign tells while the mouse rests on it: the same ones as on the Mac.
+fn about(s: Sign, name: &str) -> &'static str {
+    match s {
+        Sign::Up => "Ask this one earlier",
+        Sign::Stop => "Stop",
+        Sign::Play => "Run now",
+        Sign::Again => "Resume",
+        Sign::Pause => "Pause",
+        Sign::Bin if name.starts_with("Delete ") => "Delete",
+        _ => "",
     }
 }
 /// The whole page at this width: its parts, what is drawn behind them, and how high it is.

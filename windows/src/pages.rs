@@ -1135,7 +1135,7 @@ impl Pages {
             group("A login you already have", vec![
                 login(login::Who::Claude, "Your own Claude login, through the Claude Code program.", "Needs Anthropic's Claude Code program, signed in once."),
                 login(login::Who::ChatGpt, "Your own ChatGPT login, through OpenAI's Codex program.", "Needs OpenAI's Codex program, signed in once."),
-            ], "Ronin never sees your password or login. Gemini logins can't be his brain: Google doesn't let other apps think with them. Use a free Gemini key instead, below."),
+            ], "Ronin never sees your password or login. Gemini and Antigravity logins can't be his brain: Google doesn't let other apps think with them. Use a free Gemini key instead, below. For coding jobs Antigravity works, through T3 Code."),
             group("Your own model", own, ""),
             group("A key from an AI company", COMPANIES.iter().map(|c| offer(c.name, &if c.about.is_empty() { format!("You pay {} for what you use.", c.maker) } else { c.about.to_string() }, true, c.mind())).collect(), ""),
         ]

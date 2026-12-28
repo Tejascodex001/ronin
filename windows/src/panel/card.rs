@@ -210,6 +210,7 @@ impl Panel {
             end -= p(7) + w;
             Bit { key: Key::Id(STOP), ..bit(Kind::Push, (end, a.y, w, high), "Stop", face(110).bold(), Dress::Push { fill: skin.over(0.14), ink: skin.ink, back: base, round: p(11), sign: Some(Sign::Stop), menu: false }) }
         });
+        self.board.over = None;
         if self.pages.config.overdrive {
             // Black on orange, as a warning. While he works only the flash, to leave room.
             let orange = if skin.plain { skin.ink } else { (255, 159, 10) };
@@ -219,6 +220,7 @@ impl Panel {
             end -= p(7) + w;
             let h = th + p(4);
             let y = a.y + (high - h) / 2;
+            self.board.over = Some(((end, y, w, h), "He asks nothing before he acts. Settings, Safety turns it off.".into()));
             a.shapes.push(Shape::Block((end, y, w, h), h / 2, orange));
             if self.working {
                 a.shapes.push(Shape::Sign(Sign::Bolt, (end + (w - p(11)) / 2, y + (h - p(11)) / 2, p(11), p(11)), black));
@@ -324,7 +326,7 @@ impl Panel {
             }
             let h = ty + p(8) - y;
             if s.on() {
-                a.put(id + 3, bit(Kind::Push, (left + wide - p(30), y + (h - p(20)) / 2, p(22), p(20)), &format!("Stop {}", bare(&s.title)), face(110), Dress::Icon { sign: Sign::Stop, ink: skin.ink(0.7, back), back, side: 12 }));
+                a.put(id + 3, bit(Kind::Push, (left + wide - p(30), y + p(8) + (line - p(20)) / 2, p(22), p(20)), &format!("Stop {}", bare(&s.title)), face(110), Dress::Icon { sign: Sign::Stop, ink: skin.ink(0.7, back), back, side: 12 }));
             }
             a.block((left, y, wide, h), 8, back);
             // The block lies under the sign.

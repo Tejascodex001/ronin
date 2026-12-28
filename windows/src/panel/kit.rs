@@ -506,9 +506,11 @@ pub(super) struct Bit {
     /// Enter presses it.
     pub main: bool,
     pub hint: String,
+    /// Shown while the mouse rests on it.
+    pub tip: String,
 }
 pub(super) fn bit(kind: Kind, at: Spot, text: &str, face: Face, dress: Dress) -> Bit {
-    Bit { key: Key::Any, kind, at, text: text.into(), face, dress, what: What::Nothing, grey: false, main: false, hint: String::new() }
+    Bit { key: Key::Any, kind, at, text: text.into(), face, dress, what: What::Nothing, grey: false, main: false, hint: String::new(), tip: String::new() }
 }
 /// A list made elsewhere is drawn like this.
 pub(super) fn own(h: HWND, d: Dress, f: Face, dpi: u32) {
@@ -540,6 +542,11 @@ pub(super) struct Board {
     pub bits: Vec<(Bit, HWND)>,
     /// Those with a number that aren't needed now.
     spare: Vec<(Bit, HWND)>,
+    /// A drawn part that tells something while the mouse rests on it.
+    pub over: Option<(Spot, String)>,
+    /// All that is told that way, and the window that does it.
+    tips: Vec<(isize, Spot, String)>,
+    teller: HWND,
 }
 impl Drop for Board {
     fn drop(&mut self) {
@@ -551,7 +558,7 @@ impl Drop for Board {
 }
 impl Board {
     pub fn new(h: HWND) -> Board {
-        Board { h, bits: vec![], spare: vec![] }
+        Board { h, bits: vec![], spare: vec![], over: None, tips: vec![], teller: HWND::default() }
     }
     pub fn dpi(&self) -> u32 {
         unsafe { GetDpiForWindow(self.h) }.max(96)
@@ -657,7 +664,37 @@ impl Board {
                 let _ = InvalidateRect(Some(self.h), None, false);
             }
         }
+        self.told(top);
         Ok(())
+    }
+    /// The small words that come up while the mouse rests on something.
+    fn told(&mut self, top: i32) {
+        // One that can't be pressed gets no mouse, but what it lies on does.
+        let mut l: Vec<_> = self.bits.iter().filter(|b| !b.0.tip.is_empty()).map(|(b, h)| (if b.grey { 0 } else { h.0 as isize }, (b.at.0, b.at.1 - top, b.at.2, b.at.3), b.tip.clone())).collect();
+        l.extend(self.over.iter().map(|o| (0, o.0, o.1.clone())));
+        if l == self.tips {
+            return;
+        }
+        unsafe {
+            if !self.teller.is_invalid() {
+                let _ = DestroyWindow(self.teller);
+            }
+            self.teller = if l.is_empty() { HWND::default() } else { CreateWindowExW(WS_EX_TOPMOST, w!("tooltips_class32"), None, WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP | TTS_NOPREFIX), 0, 0, 0, 0, Some(self.h), None, None, None).unwrap_or_default() };
+        }
+        for (n, (h, r, t)) in l.iter().enumerate().filter(|_| !self.teller.is_invalid()) {
+            let mut s: Vec<u16> = t.encode_utf16().chain([0]).collect();
+            let i = TTTOOLINFOW {
+                cbSize: size_of::<TTTOOLINFOW>() as _,
+                uFlags: if *h == 0 { TTF_SUBCLASS } else { TTF_SUBCLASS | TTF_IDISHWND },
+                hwnd: self.h,
+                uId: if *h == 0 { n } else { *h as _ },
+                rect: RECT { left: r.0, top: r.1, right: r.0 + r.2, bottom: r.1 + r.3 },
+                lpszText: windows::core::PWSTR(s.as_mut_ptr()),
+                ..Default::default()
+            };
+            send(self.teller, TTM_ADDTOOLW, 0, &i as *const _ as _);
+        }
+        self.tips = l;
     }
     /// The part with this number, made if it isn't there yet.
     pub fn fixed(&mut self, id: i32, kind: Kind) -> HWND {

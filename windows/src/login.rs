@@ -35,6 +35,14 @@ fn folder(m: &Mind) -> Option<PathBuf> {
     m.url.strip_prefix(AT).filter(|f| !f.is_empty()).map(PathBuf::from)
 }
 impl Who {
+    /// Told while the mouse rests on the button to sign in.
+    pub fn opens(self) -> &'static str {
+        match (self.exe().is_some(), self) {
+            (true, _) => "Opens the sign-in page in your browser",
+            (_, Claude) => "Needs Anthropic's Claude Code program",
+            _ => "Needs OpenAI's Codex program",
+        }
+    }
     pub fn word(self) -> &'static str {
         if self == Claude { "Claude" } else { "ChatGPT" }
     }

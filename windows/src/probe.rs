@@ -1445,6 +1445,23 @@ fn pages(d: &mut WinDesk, id: u64) -> Res<()> {
     }
     page(d, w, "Schedules")?;
     ensure(all(d, w)?.contains("water the plants"), "The job at its time is not on its page.")?;
+    // The mouse rests on a sign, and a word about it comes up. Only on a test machine: here the mouse is yours.
+    if test {
+        let i = d.look(w)?.items.into_iter().find(|i| i.name == "Pause water the plants").ok_or("The sign to pause has no name.")?;
+        for n in 0..3 {
+            let _ = unsafe { SetCursorPos(i.at.0 + i.at.2 / 2 + n, i.at.1 + i.at.3 / 2) };
+            pause(100);
+        }
+        pause(1200);
+        snap("panel-tip.png")?;
+        let mut t = None;
+        let up = std::iter::from_fn(|| unsafe {
+            t = FindWindowExW(None, t, w!("tooltips_class32"), None).ok();
+            t
+        })
+        .any(|h| unsafe { IsWindowVisible(h) }.as_bool());
+        ensure(up, "Nothing came up while the mouse rested on the sign to pause.")?;
+    }
     // A switch does what it says, and the menu knows it.
     page(d, w, "General")?;
     let l = d.look(w)?;
