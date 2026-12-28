@@ -85,3 +85,5 @@ mod voice;
 
 #[cfg(any(test, kani))]
 mod proofs;
+#[cfg(test)]
+mod random;

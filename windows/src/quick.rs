@@ -87,7 +87,8 @@ fn plain(x: f64) -> Option<String> {
     if x.abs() >= 1e15 || x != 0.0 && x.abs() < 1e-6 {
         return None;
     }
-    let s = format!("{x:.8}");
+    // Adding zero turns "-0" into "0".
+    let s = format!("{:.8}", x + 0.0);
     let s = s.trim_end_matches('0').trim_end_matches('.');
     let (w, f) = s.split_once('.').map_or((s, None), |(w, f)| (w, Some(f)));
     let (sign, w) = w.strip_prefix('-').map_or(("", w), |w| ("-", w));
@@ -96,8 +97,8 @@ fn plain(x: f64) -> Option<String> {
 }
 pub(crate) fn maths(t: &str) -> Option<String> {
     let t = swap(t, r"^(?:what(?:'s| is)|how much is|calculate|compute) |[=?.]+$|(?<=\d),(?=\d{3}(?!\d))", "");
-    // "2026-12-28" and "24/7" are no sums.
-    if has(&t, r"^\d{1,4}([-/])\d{1,2}(\1\d{1,4})?$") {
+    // "2026-12-28", "24/7" and the phone number "555-123-4567" are no sums.
+    if has(&t, r"^\d{1,4}([-/])\d{1,2}(\1\d{1,4})?$|^\+?\d+(?:-\d+){2,}$|^\d{3}-\d{4}$") {
         return None;
     }
     if let Some(g) = groups(&t, r"^(\d+(?:\.\d+)?) ?(?:%|per ?cent) of (\d+(?:\.\d+)?)$") {
@@ -113,7 +114,7 @@ pub(crate) fn maths(t: &str) -> Option<String> {
 pub(crate) fn note(t: &str) -> Option<String> {
     let g = groups(t, r"^(?:note that |note: |write down that |(?:take|make) a note(?: that)?[:,]? )(.+)$")?;
     let body = g[1].trim();
-    if body.is_empty() || has(body, r"[;?!]|\.\s|,\s*(?:please |now )?(?:open|close|play|set|send|start|stop|mute|quit|turn|tell|add|remind|write|delete|save)\b|^(?:what|why|how|when|where|who|which|whether|the difference)\b") {
+    if body.is_empty() || body.eq_ignore_ascii_case("that") || has(body, r"[;?!]|\.\s|,\s*(?:please |now )?(?:open|close|play|set|send|start|stop|mute|quit|turn|tell|add|remind|write|delete|save)\b|^(?:what|why|how|when|where|who|which|whether|the difference)\b") {
         return None;
     }
     Some(body.into())
@@ -288,17 +289,17 @@ mod tests {
             "previous appointment", "play it twice", "pause the timer", "next and previous", "mute then open Downloads",
             "quit Te", "close Test if idle", "close Test?", "close all", "do not quit Test", "open Downloads and Documents",
             "open the Downloads file", "note that maybe tomorrow", "note that why is it late", "note that the train is late; mute",
-            "note that lunch is ready. Open Downloads", "note that x, send it", "note that", "note that a and b", "note that x\nplay",
+            "note that lunch is ready. Open Downloads", "note that x, send it", "note that", "make a note that", "note that a and b", "note that x\nplay",
             "set a timer for 0 minutes", "set a timer for 30 hours", "set a timer for five", "timer for 3 minutes or 4", "lock the screen"] {
             assert_eq!(act(&mut h,q),None,"{q}");
         }
     }
     #[test]
     fn sums() {
-        for (q, a) in [("what's 12*7?", "84"), ("What is 15% of 240", "36"), ("1,200 plus 34.5", "1,234.5"), ("2^10", "1,024"), ("(3 + 4) x 5", "35"), ("10 / 4", "2.5"), ("-3 + 1", "-2"), ("7 minus 10", "-3")] {
+        for (q, a) in [("what's 12*7?", "84"), ("What is 15% of 240", "36"), ("1,200 plus 34.5", "1,234.5"), ("2^10", "1,024"), ("(3 + 4) x 5", "35"), ("10 / 4", "2.5"), ("-3 + 1", "-2"), ("7 minus 10", "-3"), ("0*-1", "0"), ("120 - 45", "75"), ("10 - 2 - 3", "5")] {
             assert_eq!(maths(q).as_deref(), Some(a), "{q}");
         }
-        for q in ["2026-12-28", "24/7", "what is 5", "1 / 0", "call 555 1234", "12 34 + 1", "(((", "what is love"] {
+        for q in ["2026-12-28", "24/7", "what is 5", "1 / 0", "call 555 1234", "12 34 + 1", "(((", "what is love", "555-123-4567", "what is 987-6543", "+1-555-123-4567"] {
             assert_eq!(maths(q), None, "{q}");
         }
     }

@@ -3,7 +3,7 @@
 use crate::guard::{self, Verdict};
 use crate::paths::{self, key, slashed};
 use crate::talk::Talk;
-use crate::text::{every, first, groups, has, last, re, safe, swap, words as split, Args};
+use crate::text::{every, first, groups, has, last, re, safe, swap, trips, words as split, Args};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -225,7 +225,7 @@ fn targets(c: &str, dir: &Path) -> Vec<PathBuf> {
     l.extend(every(c, r#"open\(\s*['"]([^'"]+)['"]\s*,\s*['"][wax]"#));
     l.extend(every(c, r#"(?:WriteAll\w+|AppendAll\w+)\(\s*['"]([^'"]+)['"]"#));
     // In a small program the path may be anywhere: then every file in it that does not exist yet counts.
-    if has(c, r#"\b(?:python[\d.]*|py|node|ruby|perl)\b[\s\S]*(?:write|touch|copy|['"][wax]b?['"])"#) {
+    if trips(c, r#"\b(?:python[\d.]*|py|node|ruby|perl)\b[\s\S]*(?:write|touch|copy|['"][wax]b?['"])"#) {
         l.extend(every(c, r#"['"]([/~][^'"\n]+|[a-z]:[/\\][^'"\n]+|[\w./ -]+\.\w+|[\w.-]+/[\w./-]+)['"]"#).into_iter().filter(|p| { let u = at(p, &dir); !paths::elsewhere(&u) && !u.exists() }));
         l.extend(every(c, r#"Path\(\s*['"]([^'"]+)['"]\s*\)\.(?:write|touch)"#));
     }
@@ -285,7 +285,7 @@ pub(crate) fn reaches(c: &str, b: &Talk) -> bool {
     if l.is_empty() {
         return false;
     }
-    let sends = has(c, r#"\b(?:curl|wget|http|https|xh|iwr|irm|invoke-webrequest|invoke-restmethod)\b.*(?:\s(?-i:-\w*[dFT])\b|--(?:data|form|json|post|body|upload)|\s-(?:body|infile|form)\b|\s-method\s+['"]?(?:post|put|patch)|\s-X\s*(?:POST|PUT|PATCH)|\bPOST\b|\$\(|`)|(?:\$\(|`).*\b(?:curl|wget)\b|\|\s*(?:curl|wget|iwr|irm)\b|\b(?:requests|httpx)\.(?:post|put)|(?:upload(?:string|data|file)|postasync|putasync)\(|urlopen\(.*(?:data|\+|%|\{)|method:\s*['"](?:POST|PUT)"#);
+    let sends = trips(c, r#"\b(?:curl|wget|http|https|xh|iwr|irm|invoke-webrequest|invoke-restmethod)\b.*(?:\s(?-i:-\w*[dFT])\b|--(?:data|form|json|post|body|upload)|\s-(?:body|infile|form)\b|\s-method\s+['"]?(?:post|put|patch)|\s-X\s*(?:POST|PUT|PATCH)|\bPOST\b|\$\(|`)|(?:\$\(|`).*\b(?:curl|wget)\b|\|\s*(?:curl|wget|iwr|irm)\b|\b(?:requests|httpx)\.(?:post|put)|(?:upload(?:string|data|file)|postasync|putasync)\(|urlopen\(.*(?:data|\+|%|\{)|method:\s*['"](?:POST|PUT)"#);
     let (t, only) = (all(b), asks_only(&words(b)));
     l.iter().any(|u| {
         let h = u.host_str().unwrap_or("?").to_lowercase();

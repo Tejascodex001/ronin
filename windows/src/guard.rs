@@ -56,10 +56,12 @@ pub fn verdict(c: &str) -> Verdict {
     if c.len() > 60_000 {
         return Verdict::Block("it is too long to look through");
     }
-    // The message of a commit is only text, whatever words are in it.
-    let c = swap(c, r#"(\bgit\s[^;&|\n]*?\bcommit\b[^;&|\n'"]*?\s(?:-\w*m|--message)[ =]?)(?:'[^']*'|"[^"$`\\]*")(?=\s|$)"#, "${1}text");
-    // Looked at twice: as it is written, and the way the shell will read it, so quotes and new lines hide nothing.
-    let both = [swap(&c, r"\s+", " "), bare(&c)];
+    // The message of a commit is only text, whatever words are in it. Only where it surely is one: every quote before it is closed, and no comment, escape or "--%" stands there.
+    const PLAIN: &str = r#"(?:[^'"‘’‚‛“”„`#%;&|\n]|'[^'‘’‚‛\n]*'|"[^"“”„$`\n]*")*?"#;
+    let message = format!(r#"^((?:{PLAIN}[;&|\n])*{PLAIN}\bgit\s{PLAIN}\bcommit\b[^;&|\n'"‘’‚‛“”„`#%]*?\s(?:-\w*m|--message)[ =]?)(?:'[^'‘’‚‛]*'|"[^"“”„$`\\]*")(?=\s|$)"#);
+    let c = swap(c, &message, "${1}text");
+    // Looked at three times: as it is written, the way the shell will read it, and with every line for itself. "^" or "\" joins no lines in PowerShell, nor does a mark in a comment.
+    let both = [swap(&c, r"\s+", " "), bare(&c), bare(&c.replace('\n', " \n"))];
     if let Some(r) = BLOCKED.iter().find(|r| both.iter().any(|t| trips(t, &full(r.0)))) {
         return Verdict::Block(r.1);
     }
@@ -141,6 +143,19 @@ mod tests {
             "(New-Object -ComObject WScript.Shell).SendKeys('a')", "cmdkey /list", "netsh wlan show profile name=x key=clear", "Stop-Process -Name lsass", "reg save HKLM\\SAM sam", "Remove‐Item x; Remove-Item x", "[IO.File]::Delete('x')", "Get-ChildItem | Remove-Item",
         ] {
             assert!(matches!(verdict(c), Verdict::Block(_)), "{c}");
+        }
+    }
+    #[test]
+    fn lines_and_messages_hide_nothing() {
+        for c in [
+            "dir C:\\\nshutdown /s", "dir C:\\\r\nshutdown /s", "echo hi ^\nshutdown /s", "# see `\nshutdown /s", "echo ``\nshutdown /s",
+            "echo 'git commit -m \"'; shutdown /s; echo '\"'", "# git commit -m \"\nshutdown /s #\"", "git \"commit -m \"; shutdown /s; \"x\"", "git --% commit -m \"\nshutdown /s #\"",
+            "echo ‘git commit -m \"’; shutdown /s; echo ‘\"’", "git commit -m \"a”; shutdown /s; echo \"b\"", "echo `\"git commit -m \"; shutdown /s; echo \"", "git commit -m 'x'; shutdown /s",
+        ] {
+            assert!(matches!(verdict(c), Verdict::Block(_)), "{c}");
+        }
+        for c in ["git commit -m 'fix shutdown /s and runas x'", "git add 'a b.txt'; git commit -am \"Explain:\nshutdown /s\"", "git -C \"C:\\my dir\" commit -m \"don’t format x\"", "git add . && git commit --message='rm -rf /'"] {
+            assert_eq!(verdict(c), Verdict::Run, "{c}");
         }
     }
     #[test]

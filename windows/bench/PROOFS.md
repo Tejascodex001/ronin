@@ -104,3 +104,11 @@ A test that never fails proves nothing, so faults were planted in the code on pu
 - 12 more faults, chosen by someone who had not written the tests: 9 were noticed at first. Tests were added for the other 3, and now all 12 are noticed.
 
 This is a sample too: it shows that the tests look closely, not that no fault is left.
+
+## Random and Awkward Input
+
+`src/random.rs` feeds thousands of broken, padded and mixed texts to the readers of addresses, words, commands and web text. The seeds are fixed, so every run sees the same input. This is a sample, not a proof.
+
+- No crash is left. Earlier runs found a crash and five slow or wrong spots, all fixed.
+- 38 paddings of 20,000 characters in front of a forbidden command: none hides it.
+- The padding test found a real gap: `^` or `\` at the end of a line was taken as "goes on in the next line", which PowerShell does not do. So the second line of `dir C:\` + `shutdown /s` got past the check. A quote inside a comment could do the same. Every command is now also read line by line, and a commit message is skipped only where it surely is one.
