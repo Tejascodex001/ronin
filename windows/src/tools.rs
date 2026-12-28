@@ -254,7 +254,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
     let at = |k: &str| paths::path(&a.text(k));
     let home = |k: &str| if a.text(k).is_empty() { paths::home() } else { paths::path(&a.text(k)) };
     let count = |k: &str| a.int(k).filter(|n| *n > 0).map(|n| n as usize);
-    let done = |r: Res<()>, t: String| r.map_or_else(|e| e, |_| t);
+    let done = |r: Res<()>, t: String| r.map_or_else(failed, |_| t);
     match name {
         "look_at_screen" => {
             front.step("Looking at the window");
@@ -278,7 +278,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             format!("The user says it is done.\n{}", screen::look(h, &Args(json!({}))))
         }
         "open_url" => match link(a) {
-            Err(e) => e,
+            Err(e) => failed(e),
             Ok(u) if !h.may_open(&u) => NO.into(),
             Ok(u) => {
                 front.step(&format!("Opening {}", u.host_str().unwrap_or("a page")));
@@ -457,6 +457,11 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         "pc_status" => crate::pc::status(),
         _ => format!("There is no tool \"{name}\"."),
     }
+}
+pub const FAILED: &str = "That did not work: ";
+/// What a step answers when it could not be taken. It starts in a way that `check` knows, so that nobody calls it done.
+pub fn failed(e: String) -> String {
+    if e.starts_with("Nothing ") || [NO, outside::NO, SETTINGS, LOCKED].iter().any(|p| e.starts_with(p)) { e } else { format!("{FAILED}{e}") }
 }
 fn append(p: &std::path::Path, t: &str) -> String {
     let go = || -> std::io::Result<()> {

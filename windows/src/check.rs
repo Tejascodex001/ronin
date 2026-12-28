@@ -16,7 +16,11 @@ impl Did {
     }
     /// The app itself says that nothing came of it.
     fn refused(&self) -> bool {
-        ["Nothing ", "Not scrolled", "The arguments were not", tools::NO, outside::NO, tools::SETTINGS, tools::LOCKED].iter().any(|p| self.result.starts_with(p))
+        // A command may well print "Nothing to do" when all is well.
+        if self.name == "run_command" && self.result.starts_with("Nothing ") {
+            return self.result.starts_with("Nothing was done: ");
+        }
+        ["Nothing ", tools::FAILED, "Not scrolled", "The arguments were not", tools::NO, outside::NO, tools::SETTINGS, tools::LOCKED].iter().any(|p| self.result.starts_with(p))
     }
 }
 /// Tools that change something, or work something out.
@@ -52,7 +56,7 @@ pub fn open(did: &[Did]) -> Vec<String> {
         if ["grep", "rg", "diff", "cmp", "test", "[", "pgrep", "findstr", "fc", "robocopy"].contains(&tool.as_str()) && has(head, r"^(?:It )?(?:failed|stopped|ended) with[^0-9]*1\b|^Exit code 1\b") {
             continue;
         }
-        let failed = head.starts_with("Nothing was done") || has(head, r"^(?:It )?(?:failed|stopped|ended) (?:with|after)|^Exit code [1-9]|^The arguments were not");
+        let failed = head.starts_with("Nothing was done") || head.starts_with(tools::FAILED) || d.name == "do_steps" && has(&d.result, r"(?m)^Step \d+ was not done, and nothing after it|^The window closed after step \d+, so the steps") || has(head, r"^(?:It )?(?:failed|stopped|ended) (?:with|after)|^Exit code [1-9]|^The arguments were not");
         let now = failed.then(|| format!("{}: {}", d.name, first(head, 160)));
         match bad.iter_mut().find(|b| b.0 == key) {
             Some(b) => b.1 = now,
@@ -82,9 +86,15 @@ pub fn look(asked: &str, did: &[Did]) -> String {
 }
 /// The last thing he tried to do was refused or failed, in the app's own words.
 pub fn undone(did: &[Did]) -> Option<String> {
+    let opens = |d: &&Did| d.is(&["open_app", "open_url", "open_file"]);
+    let shut = |d: &Did| d.refused() || has(&d.result, r"^There is (?:no|nothing at) |^Opening that would ") || d.name == "open_app" && !d.result.contains(" is open");
+    // What failed to open, unless something else was done after it.
+    if let Some(d) = did.iter().rev().find(|d| acted(d) || opens(d)).filter(|d| opens(d) && shut(d)) {
+        return Some(first(d.result.lines().next().unwrap_or(""), 160).to_string());
+    }
     let d = did.iter().rev().find(|d| acted(d))?;
     let file = d.is(&["write_file", "edit_file", "move_file", "trash_file", "make_folder", "take_note"]);
-    let there = has(&d.result, r"\b(?:already|the same)\b");
+    let there = has(&d.result, r"\b(?:already|the same)\b") && !has(&d.result, r"^There is no |can't be read: ");
     (d.refused() || file && !made(d) && !there || !open(std::slice::from_ref(d)).is_empty()).then(|| first(d.result.lines().next().unwrap_or(""), 160).to_string())
 }
 /// Said to him when he calls it done all the same.
@@ -98,7 +108,7 @@ pub fn truth(why: &str) -> String {
 /// The user speaks of getting rid of something, and not of leaving it alone.
 pub fn bins(asked: &str) -> bool {
     const BIN: &str = r"(?:delet|remov|trash|bin\b|recycle|throw|toss|discard|get(?:ting)? rid|clean|clear|tidy|wip(?:e|ing)|eras|dispos|empty|dedup|duplicat)";
-    has(asked, &format!(r"\b{BIN}")) && !has(asked, &format!(r"\b(?:do not|don['’]?t|never|without|not)\s+(?:\w+\s+){{0,2}}{BIN}"))
+    has(asked, &format!(r"\b{BIN}")) && !has(asked, &format!(r"^\W*(?:how|what|why|when|where|who|which)\b|\b(?:do not|don['’]?t|never|without|not|nothing)\s+(?:\w+\s+){{0,4}}{BIN}"))
 }
 pub fn made(d: &Did) -> bool {
     if d.is(&LOOKS) || d.refused() {
@@ -128,8 +138,8 @@ pub fn wants(asked: &str) -> bool {
 }
 /// "Fixed", "I've changed it", "Done": he says that it is different now.
 pub fn claims(said: &str) -> bool {
-    groups(said, r"(?:^|[.!\n]\s*|\b(?:i|i['’]ve|i have|it['’]?s|is|are|was|were|has been|have been|all|now)\s+(?:now |just |also |been )?)(?:done|fixed|corrected|repaired|changed|updated|edited|replaced|renamed|moved|deleted|removed|tidied|cleaned|sorted|installed|saved|added|written|wrote|created|made|built|put|finished)\b").is_some()
-        && !has(said, r"\b(?:nothing|not|no|couldn['’]?t|can['’]?t|didn['’]?t|already|without)\b")
+    groups(said, r"(?:^|[.!\n]\s*|\b(?:i|i['’]ve|i have|it['’]?s|is|are|was|were|has been|have been|all|now)\s+(?:now |just |also |been )?)(?:done|fixed|corrected|repaired|changed|updated|edited|replaced|renamed|moved|deleted|removed|tidied|cleaned|sorted|installed|saved|added|written|wrote|created|made|built|put|finished|completed|all set|opened|launched|open)\b").is_some()
+        && !has(&swap(said, r"\bno (?:errors?|problems?|issues?)\b", ""), r"\b(?:nothing|not|no|(?:could|ca|did|does|is|was|are|were|has|have|wo)n['’]?t|cannot|unable|failed|already|without)\b")
 }
 /// They want something in front of their eyes: "show me the comments", "scroll down to the reviews". "Show me how" wants words.
 pub fn sees(asked: &str) -> bool {
@@ -155,6 +165,43 @@ pub fn fine(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn words_that_only_look_like_it() {
+        for s in ["I don't want you to delete it", "There is nothing to delete", "How do I remove the background noise?", "what does trash mean", "never ever try to remove it"] {
+            assert!(!bins(s), "{s}");
+        }
+        for s in ["Not that one, delete the other", "delete a.txt, not b.txt", "please remove the old copies"] {
+            assert!(bins(s), "{s}");
+        }
+        for s in ["All set!", "Completed.", "I've saved the note. There were no errors.", "Notepad is open.", "I opened it."] {
+            assert!(claims(s), "{s}");
+        }
+        for s in ["I could not save it.", "There is no such program.", "It did not open.", "Notepad isn't open.", "I was unable to get it open."] {
+            assert!(!claims(s), "{s}");
+        }
+        assert!(undone(&[did("run_command", json!({"command": "make"}), "Nothing to be done for 'all'.")]).is_none());
+        assert!(undone(&[did("edit_file", json!({}), "There is no already.txt.")]).is_some());
+        assert!(undone(&[did("open_file", json!({}), "There is nothing at C:/a.txt.")]).is_some());
+        let (no, ok) = ("There is no program \"Notepad\".", "Notepad is open and in front.\nx");
+        assert!(undone(&[did("open_app", json!({}), no)]).is_some());
+        assert!(undone(&[did("open_app", json!({}), no), did("open_app", json!({}), ok)]).is_none());
+        // Opening something does not hide that the file was not saved.
+        assert!(undone(&[did("write_file", json!({}), "Nothing was saved: disk full."), did("open_app", json!({}), ok)]).is_some());
+    }
+    #[test]
+    fn a_step_that_failed_is_seen() {
+        for e in ["Stopped.", "That window took too long to answer. Look at it before you try again: part of it may have happened.", "This window is gone.", tools::NO] {
+            for name in ["click", "type_text", "press_key", "drag", "do_steps", "set_clipboard", "draft_email"] {
+                assert!(undone(&[did(name, json!({}), &tools::failed(e.into()))]).is_some(), "{name}: {e}");
+            }
+        }
+        let some = "1. Clicked OK.\nStep 2 was not done, and nothing after it: Stopped.";
+        assert!(undone(&[did("do_steps", json!({}), some)]).is_some());
+        assert!(undone(&[did("do_steps", json!({}), "1. Clicked.\nThe window closed after step 1, so the steps after it were not done. Look at the screen first.")]).is_some());
+        // A page that says the same is no failure, and a later try that worked ends it.
+        assert!(undone(&[did("click", json!({}), "Clicked Next.\nStep 2 was not done, and nothing after it: x")]).is_none());
+        assert!(undone(&[did("do_steps", json!({}), some), did("do_steps", json!({}), "1. Clicked OK.")]).is_none());
+    }
     use serde_json::json;
     fn did(name: &str, args: Value, result: &str) -> Did {
         Did { name: name.into(), args, result: result.into() }

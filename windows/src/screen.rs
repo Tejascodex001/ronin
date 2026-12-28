@@ -613,7 +613,7 @@ pub fn act(h: &mut Hands, name: &str, a: &Args) -> String {
         "drag" => drag(h, a),
         _ => steps(h, a),
     };
-    let r = r.unwrap_or_else(|e| e);
+    let r = r.unwrap_or_else(crate::tools::failed);
     if h.screen.now.and_then(|id| h.screen.seen.get(&id)).is_some_and(|s| s.look.items.iter().any(|i| person(&i.name))) && !r.contains(FOR_USER) {
         return format!("{r}\n[{FOR_USER}]");
     }
