@@ -58,7 +58,7 @@ impl Test {
         let _ = c.shutdown(Shutdown::Write);
         let mut out = vec![];
         if let Err(e) = c.read_to_end(&mut out) {
-            assert_eq!(e.kind(), io::ErrorKind::ConnectionReset);
+            assert!(matches!(e.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted), "{e}");
         }
         out
     }

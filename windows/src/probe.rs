@@ -712,6 +712,26 @@ pub fn run() -> Res<()> {
         win::note::clear();
         Ok(())
     });
+    test("files opened lately", &mut || {
+        use windows::{core::HSTRING, Win32::UI::Shell::{SHAddToRecentDocs, SHARD_PATHW}};
+        let f = crate::paths::known("Documents").join(format!("Miete über {}.txt", std::process::id()));
+        std::fs::write(&f, "x").map_err(|_| "Cannot write the file.")?;
+        let name = HSTRING::from(f.as_os_str());
+        unsafe { SHAddToRecentDocs(SHARD_PATHW.0 as _, Some(name.as_ptr().cast())) };
+        let (start, shell) = (Instant::now(), WinShell::new());
+        let found = loop {
+            let l = crate::desk::Shell::recent(&shell);
+            if l.iter().any(|x| crate::paths::key(&x.0) == crate::paths::key(&f) && (crate::pc::unix() - x.1).abs() < 120) {
+                break Ok(println!("{} files, the new one among them after {:.0?}", l.len(), start.elapsed()));
+            }
+            if start.elapsed().as_secs() > 10 {
+                break Err(format!("The file is not among those opened lately: {l:?}"));
+            }
+            pause(100)
+        };
+        let _ = std::fs::remove_file(f);
+        found
+    });
     test("programs from winget", &mut || {
         let run = |c: &str| crate::programs::clean(&crate::commands::run(c, &crate::paths::home(), 90, &Default::default(), &|_| {}));
         let t = run(&crate::programs::command("show", "VideoLAN.VLC"));

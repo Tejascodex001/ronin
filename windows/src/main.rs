@@ -57,6 +57,7 @@ mod web;
 #[cfg(windows)]
 mod win;
 mod wire;
+mod work;
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--read-paper") {

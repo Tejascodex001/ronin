@@ -183,6 +183,10 @@ pub trait Shell: Send + Sync {
         Err("There is no index here.".into())
     }
     /// Into the Recycle Bin, never past it: an error when the drive has none or the file is too big for it.
+    /// The files opened last, with the time in seconds since 1970, as Windows remembers them.
+    fn recent(&self) -> Vec<(std::path::PathBuf, i64)> {
+        vec![]
+    }
     fn trash(&self, p: &Path) -> Res<()>;
     fn clipboard(&self) -> Res<String>;
     fn set_clipboard(&self, t: &str) -> Res<()>;

@@ -122,6 +122,7 @@ pub const ALL: &[Tool] = tools! {
     big "start_research" "Begin deep research on a topic or question. Returns the steps to follow." ["question" "string" "What to find out" true, "parts" "string" "The 3 to 7 smaller questions that together answer it fully, separated by |. Think of what the user would ask next: how it works, numbers, costs, dates, choices, problems, what experts disagree on" true]
     big "gather" "Run several web searches at once and read the best pages and PDFs at the same time. Returns what they say. Much faster than web_search and read_page one by one." ["searches" "string" "3 to 6 different, specific searches, separated by |" true]
     big "save_report" "Save a research report and open it for the user." ["title" "string" "Short title" true, "markdown" "string" "The report in Markdown, or its next piece" true, "more" "boolean" "true when more pieces of this report follow. Leave out on the last one" false]
+    big "recent_work" "What the user worked on in the last days, in one go: the files they had open, and the commits under their own name in all their projects. For \"what did I do yesterday\", a stand-up, a weekly report, or a file they had open lately and can't find." ["days" "integer" "How many days back, 1 to 31, today included. 2 when they say nothing" false]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -309,7 +310,7 @@ fn link(a: &Args) -> Result<Url, String> {
     Url::parse(&t).ok().filter(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| h.contains('.') || h == "localhost" || h.starts_with('['))).ok_or("That is no link to a web page.".into())
 }
 /// These read something of yours, or a stranger's words on your screen.
-const YOURS: &[&str] = &["read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
+const YOURS: &[&str] = &["recent_work", "read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 const WINDOWS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 /// These need the mouse, the keyboard or the window in front, so only one job at a time does them.
 const HANDS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "quit_app", "arrange_window"];
@@ -685,6 +686,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         "start_research" => crate::research::start(h, a),
         "gather" => crate::research::gather(h, a),
         "save_report" => crate::research::save(h, a),
+        "recent_work" => crate::work::done(h, a),
         "ask_user" => {
             let l: Vec<(String, String)> = a.0["options"].as_array().into_iter().flatten().map(|o| match o.as_str() {
                 Some(s) => (s.trim().to_string(), String::new()),

@@ -85,6 +85,29 @@ impl Shell for WinShell {
     fn open_file(&self, p: &Path) -> Res<()> {
         open(p.to_str().ok_or("Cannot read that file name.")?)
     }
+    fn recent(&self) -> Vec<(std::path::PathBuf, i64)> {
+        let Some(d) = std::env::var_os("APPDATA").map(|d| Path::new(&d).join("Microsoft\\Windows\\Recent")) else { return vec![] };
+        let mut l: Vec<_> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "lnk")).filter_map(|p| Some((p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64, p))).collect();
+        l.sort_by(|a, b| b.0.cmp(&a.0));
+        l.truncate(300);
+        // A thread of its own, for the one who asks may need the other kind of COM. The file itself is not touched: it may be on a server that is gone.
+        let read = move || unsafe {
+            let up = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let out = l.into_iter().filter_map(|(t, p)| {
+                let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+                windows::core::Interface::cast::<IPersistFile>(&link).ok()?.Load(&HSTRING::from(p.as_os_str()), STGM_READ).ok()?;
+                let (mut to, mut info) = ([0u16; 1024], windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW::default());
+                link.GetPath(&mut to, &mut info, 0).ok()?;
+                let to = String::from_utf16_lossy(&to[..to.iter().position(|c| *c == 0)?]);
+                (!to.is_empty() && info.dwFileAttributes & 0x10 == 0).then(|| (to.into(), t))
+            }).collect();
+            if up {
+                CoUninitialize();
+            }
+            out
+        };
+        std::thread::spawn(read).join().unwrap_or_default()
+    }
     fn trash(&self, p: &Path) -> Res<()> {
         let p = std::path::absolute(p).map_err(|_| "Cannot find that file.")?;
         thread::spawn(move || unsafe {

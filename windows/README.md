@@ -61,6 +61,12 @@ once, reads the best pages, looks again where something is thin or disputed, and
 saves a report in Documents, *Ronin Research*. It links only to pages he really
 read, and says what he could not find out.
 
+## What did I do yesterday?
+
+Ask **what did I work on this week?** and he tells it from the files you had
+open and, if you write programs, the commits under your own name. What others
+did in the same projects he keeps apart.
+
 ## He learns
 
 After a job that worked he writes down which way it went, without your names

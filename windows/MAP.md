@@ -110,7 +110,7 @@ Read from the code of both apps on 28 December 2026.
 | Try out a phone app | Missing | Android only. iPhone simulators need a Mac |
 | Hand coding jobs to T3 Code, see and answer coding agents | Missing | Medium |
 | Lend his eyes and hands to other agents | Missing | Medium |
-| What you worked on in the last days | Missing | Medium |
+| What you worked on in the last days | Has | Files Windows remembers as opened, and your own commits. What you asked in T3 Code is missing |
 | Build in Blender | Missing | Medium; Blender's own side is the same on Windows |
 | Connected services: Notion, Gmail, Slack and more | Missing | Large, and it opens many doors at once, a Google calendar too |
 

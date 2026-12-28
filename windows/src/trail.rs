@@ -12,7 +12,7 @@ const KEEP: usize = 400_000;
 /// Only these say what a step was about without giving away what stands in your files.
 const PLAIN: &[&str] = &["app", "name", "item", "x", "y", "how", "keys", "way", "to", "pages", "path", "from", "query", "site", "command", "percent", "mute", "action", "number", "picture", "url", "browser", "folder", "kind", "port", "seconds", "minutes", "at", "days", "every", "where", "page", "enter", "add", "all", "title"];
 /// The first line of these is somebody's text already.
-const QUIET: &[&str] = &["gather", "start_research", "read_page", "read_file", "read_document", "read_clipboard", "run_command", "find_files", "list_folder", "web_search", "search_files", "find_duplicates", "notes_todo", "notes_done", "local_server", "test_page", "test_site", "look_at_screen", "schedules"];
+const QUIET: &[&str] = &["recent_work", "gather", "start_research", "read_page", "read_file", "read_document", "read_clipboard", "run_command", "find_files", "list_folder", "web_search", "search_files", "find_duplicates", "notes_todo", "notes_done", "local_server", "test_page", "test_site", "look_at_screen", "schedules"];
 
 pub fn file() -> PathBuf {
     crate::config::dir().join("activity.log")

@@ -3,8 +3,7 @@ use crate::address::{place, Place};
 use crate::config::Mind;
 use crate::wire::{Stop, Wire};
 use serde_json::Value;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
 
 const PORTS: [(u16, &str); 5] = [(11434, "Ollama"), (1234, "LM Studio"), (8080, "llama.cpp"), (8000, "vLLM"), (8888, "Model server")];
 #[derive(Debug, Clone, PartialEq)]
@@ -55,27 +54,8 @@ fn status() -> Option<Value> {
         return None;
     }
     let mut c = Command::new(exe);
-    c.args(["status", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
-    let mut p = c.spawn().ok()?;
-    let mut out = p.stdout.take()?;
-    let read = std::thread::spawn(move || {
-        let mut t = vec![];
-        let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut out, 8_000_000), &mut t);
-        t
-    });
-    let end = Instant::now() + Duration::from_secs(5);
-    while !read.is_finished() {
-        if Instant::now() > end {
-            let _ = p.kill();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let _ = p.kill();
-    let _ = p.wait();
-    serde_json::from_slice(&read.join().ok()?).ok()
+    c.args(["status", "--json"]);
+    serde_json::from_str(&crate::commands::answer(c, 5)?).ok()
 }
 /// Your own computers that are on. Those of other people, and phones, are left alone.
 fn mates(j: &Value) -> Vec<(String, String)> {
