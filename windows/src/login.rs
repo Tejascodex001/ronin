@@ -121,12 +121,16 @@ impl Drop for Running {
     }
 }
 /// Runs it to its end, for at most this long. Each line it says is told at once.
-fn run(mut c: Command, most: Duration, stop: &Stop, tell: &mut dyn FnMut(&str)) -> Result<(bool, String), String> {
+fn run(c: Command, most: Duration, stop: &Stop, tell: &mut dyn FnMut(&str)) -> Result<(bool, String), String> {
+    ask(c, most, stop, None, tell)
+}
+/// The same, and what comes from `more` is typed into it, a line each time.
+fn ask(mut c: Command, most: Duration, stop: &Stop, more: Option<&Receiver<String>>, tell: &mut dyn FnMut(&str)) -> Result<(bool, String), String> {
     let mut p = Running::start(&mut c)?;
     // The browser it opens is yours and stays. The line to it stays open too: some leave when it closes.
     #[cfg(windows)]
     crate::served::free(&p.job);
-    let _line = p.child.stdin.take();
+    let mut line = p.child.stdin.take();
     let (tx, rx) = channel::<String>();
     for r in [p.child.stdout.take().map(|o| Box::new(o) as Box<dyn Read + Send>), p.child.stderr.take().map(|e| Box::new(e) as _)].into_iter().flatten() {
         let tx = tx.clone();
@@ -139,6 +143,9 @@ fn run(mut c: Command, most: Duration, stop: &Stop, tell: &mut dyn FnMut(&str)) 
     drop(tx);
     let (t0, mut all, mut over) = (Instant::now(), String::new(), false);
     loop {
+        if let (Some(w), Some(s)) = (&mut line, more.and_then(|m| m.try_recv().ok())) {
+            let _ = w.write_all(format!("{s}\n").as_bytes()).and_then(|_| w.flush());
+        }
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(l) => {
                 tell(&l);
@@ -167,8 +174,8 @@ pub fn signed_in(m: &Mind) -> Result<(bool, String), String> {
     let j: Value = t.find('{').and_then(|i| serde_json::Deserializer::from_str(&t[i..]).into_iter().next()?.ok()).unwrap_or_default();
     Ok((j["loggedIn"] == true, [&j["email"], &j["subscriptionType"]].iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(", ")))
 }
-/// Its program opens the company's page in your browser, and you sign in there.
-pub fn sign_in(m: &Mind, stop: &Stop, tell: &mut dyn FnMut(String)) -> Result<String, String> {
+/// Its program opens the company's page in your browser, and you sign in there. `code`: what you paste when the page can't hand it over by itself.
+pub fn sign_in(m: &Mind, stop: &Stop, code: &Receiver<String>, tell: &mut dyn FnMut(String)) -> Result<String, String> {
     let w = who(m).ok_or("That brain has no login.")?;
     let home = folder(m);
     if let Some(h) = &home {
@@ -178,7 +185,7 @@ pub fn sign_in(m: &Mind, stop: &Stop, tell: &mut dyn FnMut(String)) -> Result<St
     c.args(if w == Claude { &["auth", "login"][..] } else { &["login"] }).current_dir(empty());
     tell(format!("Your browser opens the page of {}. Sign in there, then come back.", if w == Claude { "Anthropic" } else { "OpenAI" }));
     let mut said = false;
-    run(c, Duration::from_secs(900), stop, &mut |l| {
+    ask(c, Duration::from_secs(900), stop, Some(code), &mut |l| {
         if let Some(g) = crate::text::groups(l, r"(https://(?:claude\.ai|claude\.com|platform\.claude\.com|console\.anthropic\.com|auth\.openai\.com)/\S+)").filter(|_| !said) {
             said = true;
             tell(format!("Sign in on the page that opens in your browser. If none came, open this one: {}", g[1]));
@@ -785,6 +792,21 @@ while True:
         fn result(&mut self, r: &Reply, t: &str) -> Value {
             json!({"role": "tool", "tool_call_id": r.calls[0].id, "content": t})
         }
+    }
+    #[test]
+    fn a_pasted_code_reaches_the_program() {
+        let mut c = Command::new("python3");
+        if cfg!(windows) {
+            c = Command::new("python");
+        }
+        c.args(["-c", "print('ready', flush=True); print('got ' + input())"]);
+        let (tx, rx) = channel();
+        let r = ask(c, Duration::from_secs(20), &Stop::default(), Some(&rx), &mut |l| {
+            if l == "ready" {
+                tx.send("ab#cd".to_string()).unwrap()
+            }
+        });
+        assert_eq!(r.unwrap().1, "ready\ngot ab#cd\n");
     }
     #[test]
     fn both_logins_talk_and_use_tools() {

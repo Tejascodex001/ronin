@@ -89,6 +89,8 @@ pub enum Slot {
     Key,
     Model,
     Login,
+    /// What the page of the company shows when it can't hand it over by itself.
+    Code,
     Shortcut,
     Word,
     Sounds,
@@ -209,6 +211,8 @@ pub enum Act {
     More(bool),
     SignIn(login::Who),
     Again(String),
+    /// The code for the sign-in was pasted.
+    Code,
     LeaveOff,
     Copy(String),
     Open(String),
@@ -765,6 +769,9 @@ impl Pages {
                     r = r.with(button("Copy the link", Act::Copy(u.into())));
                 }
                 l.push(r.with(button("Cancel", Act::LeaveOff)));
+                if login::who(m) == Some(login::Who::Claude) {
+                    l.push(Row { left: vec![self.field(Slot::Code, "Only if the page shows a code: paste it here")], right: vec![Part::Main("Send".into(), (!self.at(Slot::Code).trim().is_empty()).then_some(Act::Code))], ..Default::default() }.joined());
+                }
                 l.push(Row { more: "Your browser uses the account it is signed in to now. For another one, copy the link and open it in a private window.".into(), how: Tone::Quiet, ..Default::default() }.joined());
             }
             _ => {
@@ -1129,6 +1136,11 @@ impl Pages {
                 self.typed.remove(&Slot::Login);
                 self.sign(m, true);
             }
+            Act::Code => {
+                if let Some(c) = self.typed.remove(&Slot::Code) {
+                    self.send(Order::Code(c.trim().into()))
+                }
+            }
             Act::Again(n) => {
                 if let Some(m) = self.config.minds.iter().find(|m| m.name == n).cloned() {
                     self.sign(m, false)
@@ -1207,6 +1219,7 @@ impl Pages {
     fn sign(&mut self, m: Mind, new: bool) {
         self.trouble.clear();
         self.note.clear();
+        self.typed.remove(&Slot::Code);
         self.send(Order::SignIn(Box::new(m.clone())));
         self.coming = Some(Coming::Login(m, new));
     }
@@ -1567,6 +1580,10 @@ mod tests {
         assert!(words(&p).contains("Sign in to Work in your browser"));
         p.hear(&Event::Fetched { text: "Open https://claude.ai/x to sign in".into(), done: false, ok: false });
         assert!(parts(&p).iter().any(|x| x.1 == button("Copy the link", Act::Copy("https://claude.ai/x".into()))));
+        assert!(parts(&p).iter().any(|x| matches!(&x.1, Part::Main(n, None) if n == "Send")));
+        p.write(Slot::Code, " ab#cd ");
+        press(&mut p, "Send");
+        assert!(p.at(Slot::Code).is_empty() && rx.try_iter().any(|o| matches!(o, Order::Code(c) if c == "ab#cd")));
         p.hear(&Event::Fetched { text: "Left off.".into(), done: true, ok: false });
         assert_eq!(p.config.minds.len(), 2);
         assert!(rx.try_iter().any(|o| matches!(o, Order::Tidy)));

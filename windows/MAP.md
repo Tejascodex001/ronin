@@ -94,7 +94,7 @@ Read from the code of both apps on 28 December 2026.
 | Look up a person in the contacts | Partly | In the Outlook on the PC, also the company's address book. No others |
 | Fill in an email draft | Has | |
 | Take a note, remember a fact | Has | |
-| See and forget single remembered facts in Settings | Has | Also in the menu of his icon |
+| See and forget single remembered facts in Settings | Has | |
 | To-dos in Obsidian notes | Has | Any folder of Markdown notes; the old version goes to the Recycle Bin |
 | Jobs at a set time, repeated jobs, watching a page | Has | |
 
@@ -112,7 +112,7 @@ Read from the code of both apps on 28 December 2026.
 | Lend his eyes and hands to other agents | Missing | Medium |
 | What you worked on in the last days | Has | Files Windows remembers as opened, and your own commits. What you asked in T3 Code is missing |
 | Build in Blender | Missing | Medium; Blender's own side is the same on Windows |
-| Connected services: Notion, Gmail, Slack and more | Has | In the menu of his icon, Connections, or say "connect Notion". The same list as on the Mac, any other service that speaks MCP, and programs on this PC. Sign-ins lie in the Credential Manager. On the Mac such a program runs behind a wall; here it can read your files, and the window says so |
+| Connected services: Notion, Gmail, Slack and more | Has | In Settings, Connections, or say "connect Notion". The same list as on the Mac, any other service that speaks MCP, and programs on this PC. Sign-ins lie in the Credential Manager. On the Mac such a program runs behind a wall; here it can read your files, and the page says so |
 
 ## Brains
 
@@ -127,7 +127,7 @@ Read from the code of both apps on 28 December 2026.
 | Switch brains by saying so, or for one job only | Has | "Switch to Claude 2", "use DeepSeek for this", "switch back" |
 | Hand hard jobs to a stronger brain | Has | Asks once. Programming and long jobs share one choice; how well each brain did is not counted |
 | A private brain on this device only | Has | A different, small text model that uses his tools |
-| Asking first, set for each brain | Has | In the menu of his icon |
+| Asking first, set for each brain | Has | In Settings, Safety |
 
 ## Safety
 
@@ -144,21 +144,24 @@ Read from the code of both apps on 28 December 2026.
 
 | On the Mac | Windows | What is missing, and how it could be done |
 | --- | --- | --- |
-| Commands from your phone over Tailscale, with a code to connect | Has | In the menu of his icon, Phone. The Android app is offered when ronin.apk lies beside Ronin |
+| Commands from your phone over Tailscale, with a code to connect | Has | In Settings, Phone. The Android app is offered when ronin.apk lies beside Ronin |
 | Yes, No and Stop in the phone's notifications | Has | Through the same Android app |
 
 ## Looks and settings
 
 | On the Mac | Windows | What is missing, and how it could be done |
 | --- | --- | --- |
-| Panel with answers and steps, dark and light | Has | |
-| His face with the straw hat, moods, to drag anywhere | Missing | Medium; today a small icon beside the clock |
-| Results you can click: links, files, apps | Has | Links, and files by their name or path, right in the answer. What would run something is only shown in its folder |
-| Switch the small steps off | Has | In the menu of his icon |
+| Panel with answers and steps, dark and light | Has | The same card, colours and words |
+| His face with the straw hat, moods, to drag anywhere | Has | The same drawing, beside the card and on the desktop |
+| The settings window with its pages | Has | The same pages, groups and words. Left out: what Windows can't do yet, see above |
+| Results you can click: links, files, apps | Has | Links, and files by their name or path, right in the answer instead of in a list below it. What would run something is only shown in its folder |
+| Switch the small steps off | Has | |
 | Change the shortcut, start when you sign in | Has | |
-| "What he did", a log to look into | Has | In the menu of his icon |
-| A first page that helps to set him up | Has | The first time he opens, and when something needs a brain and there is none: your Claude or ChatGPT plan, a free one on this PC, a key, or a model you run yourself |
-| Quick switches in the icon's menu | Has | Asking, reading aloud, small steps; schedule, memory and the log |
+| "What he did", a log to look into | Has | |
+| A first page that helps to set him up | Has | "Set up" opens the first time, as on the Mac |
+| Quick switches in the icon's menu | Has | The same lines. "Voice" and "Overdrive" come with those features |
+
+What Windows forces to look different: the letters are Segoe UI and Consolas, for Apple's may only be used on Apple's computers, and so are the line icons, which come from Lucide; the title bar and the menus are Windows' own; the shortcut is Ctrl+Alt+Space.
 
 ## What Windows has of its own
 

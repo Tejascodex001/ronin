@@ -1249,6 +1249,13 @@ fn links(d: &mut WinDesk, id: u64) -> Res<()> {
     let at = l.items.iter().find(|i| i.name == "Answer").ok_or("The answer has no name.")?.at;
     d.press_at(id, at.0 + 24, at.1 + 10, Press::Once)?;
     let pad = find(d, "Ronin demo")?;
+    d.close(pad)?;
+    pause(300);
+    // The same from the list of what he found.
+    let l = d.look(id)?;
+    ensure(l.items.iter().any(|i| i.name == "Their page, example.com"), "The page he found is not on the card.")?;
+    d.press(id, item(&l, |i| i.name.starts_with("Ronin demo.txt, ")).map_err(|_| "The file he found is not on the card.")?, Press::Once)?;
+    let pad = find(d, "Ronin demo")?;
     d.close(pad)
 }
 /// Esc closes it, and starting him a second time opens the same card again.

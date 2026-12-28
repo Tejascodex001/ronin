@@ -221,6 +221,7 @@ pub fn save(h: &mut Hands, a: &Args) -> String {
     let Some(f) = f.filter(|f| std::fs::create_dir_all(&dir).is_ok() && std::fs::write(f, page(&title, &t)).is_ok()) else { return failed("The report could not be saved in Documents.".into()) };
     h.research.draft.clear();
     h.front.thing(&f);
+    h.front.found(&[crate::web::Hit { title: title.clone(), link: f.display().to_string(), note: "Report in Documents, Ronin Research".into() }]);
     let seen = h.shell.open_file(&f).is_ok();
     let mut r = format!("Saved{}: {}", if seen { " and opened" } else { "" }, f.display());
     if gone > 0 {

@@ -1,8 +1,9 @@
 # Ronin for Windows
 
-Ronin is a desktop assistant. Press **Ctrl+Alt+Space** to show or hide him.
-Type a request and press Enter. Esc hides the panel. To stop work, click
-**Stop** or press Esc twice quickly.
+Ronin is a desktop assistant. He sits on your screen as a small round icon:
+drag him anywhere. Click him, or press **Ctrl+Alt+Space**, and type a request;
+Enter sends it. Esc closes the card. To stop work, click **Stop** or press Esc
+twice quickly. A right-click on him opens the menu, with **Settings**.
 
 ## Getting started
 
@@ -13,42 +14,39 @@ the C++ build tools and the Windows SDK. In this folder, run
 Try “volume 30”, “open Downloads” or “set a timer for five minutes”.
 These work without a brain. Keep Ronin running for timers.
 
-For longer requests Ronin needs a brain. The first time it opens, it asks
-which one: your Claude or ChatGPT plan, a free one on this PC, a key from an
-AI company, or a model you run yourself. Pick one and it takes you there. With
-**Later** you go on without. It asks again when a request needs one.
-The logins need Claude Code or OpenAI's Codex on the PC, and Ronin never sees
-your password. The free one can stop halfway and go on later.
-In **Settings** you can add more, or a second account of the same company.
-**Save + try** tests the selected brain.
-With several brains you can say "switch to Claude 2", "use DeepSeek for
-this", or "use Opus for hard jobs".
-Ronin tries brains in order. If you want requests to stay on your PC,
-keep only the private brain in the list. Web searches still go online.
+For longer requests Ronin needs a brain. The first time, the settings open at
+**Set up**. Choose one there: your Claude or ChatGPT login, a small free one
+on this PC, a key from an AI company, or a model you run yourself. The logins
+need Claude Code or OpenAI's Codex on the PC, and Ronin never sees your
+password. The free one can stop halfway and go on later. In **Settings,
+Brain** you can add more, or a second account of the same company. **Save**
+tries a brain out first. With several brains you can say "switch to Claude 2",
+"use DeepSeek for this", or "use Opus for hard jobs". Ronin tries brains in
+order. If you want requests to stay on your PC, keep only the private brain in
+the list. Web searches still go online.
 
 ## Talking to him
 
-Hold Ctrl+Alt+Space and talk; let go and he begins. The first time he asks
-to fetch a small speech model (about 200 MB, less on a weak PC). Your voice
-never leaves the PC. Say or type "keep listening" and the microphone stays
-on until you say "stop listening". The line at the top of his window shows
-it for as long as it is on. If he keeps getting a name wrong, tell him how
-it is written.
+Hold Ctrl+Alt+Space and talk; let go and he begins. The first time, the
+settings open at **Voice**, where you fetch a small speech model (about 200
+MB, less on a weak PC). Your voice never leaves the PC. Say or type "keep
+listening" and the microphone stays on until you say "stop listening". The
+microphone on the card is green for as long as it is on. If he keeps getting a
+name wrong, tell him how it is written.
 
 ## Commands from your phone
 
-Install Tailscale on the PC and the phone and sign in to the same account.
-Right-click Ronin's icon beside the clock, open **Phone** and switch on
-**Commands from my phone**. Then click **Connect a phone** and scan the
-picture. Whoever is connected can give commands to this PC. Remove a lost
-phone in the same menu.
+Install Tailscale on the PC and the phone and sign in to the same account. In
+**Settings, Phone** switch on **Give commands from my phone**. Then click
+**Connect a phone** and scan the picture. Whoever is connected can give
+commands to this PC. Remove a lost phone on the same page.
 
 ## Files and programs
 
-Right-click the icon and tick **"Ask Ronin" in the menu of files**. Then
+In **Settings, General** switch on **"Ask Ronin" in the menu of files**. Then
 right-click any file or folder, choose **Ask Ronin** and write what you
 want to know. On Windows 11 it stands under **Show more options**. You can
-also drag files onto his window. With nothing written he tells you what
+also drag files onto his card. With nothing written he tells you what
 the file is.
 
 He can install, update and remove programs through winget, the store for
@@ -81,11 +79,11 @@ only read; a new event opens filled in and you press Save.
 
 ## Connected services
 
-Right-click Ronin's icon, **Connections**, or say "connect Notion". With a
+Open **Settings, Connections**, or say "connect Notion". With a
 connection he works faster in that app than by clicking; none is needed.
 Notion, Todoist, Linear, Jira and others need one click: you sign in on their
 own page and choose what he may do. Gmail, Google Drive, Slack, Asana, GitHub
-and Zapier need a little setup once, and a window tells you how. You can also
+and Zapier need a little setup once, and the page tells you how. You can also
 add any service that speaks MCP, or a program on this PC that does.
 What he sends, changes or deletes there he asks you first. Sign-ins stay in
 Windows' Credential Manager and go only to the service they belong to.
@@ -111,22 +109,21 @@ say **learn this** right after you explained something.
 Ronin can work with files, look up pages, use the clipboard and operate
 controls in open windows. Some programs hide their controls. He cannot
 control a window running as administrator from a normal session.
-**Read aloud** uses the voice on your PC.
+**Speak answers out loud** uses the voice on your PC.
 
 **There is no sandbox on Windows.** Commands run with your permissions.
 Ronin shows commands in full and asks first, except for a short list of
 read-only commands and repeats you already approved for that request.
-Read the whole question before saying Yes. Use **Ask each time** for
-extra checks on window actions. A brain you use online can receive
+Read the whole question before saying Yes. In **Settings,
+Safety** pick **Always** and he asks before anything he changes. A brain you use online can receive
 text and pictures from the work you ask Ronin to do.
 
 ## Removing Ronin
 
-Turn off **Start with Windows** and save, and take the tick from
-**"Ask Ronin" in the menu of files**. Select the private brain and
-choose **Remove** to delete its download. **Remove his hearing** is in the
-menu at his icon, under **Talk to him**. **Unlist** only takes a brain
-out of the list. Quit Ronin from the tray.
+In Settings, **General**, turn off **Open Ronin when I log in** and
+**"Ask Ronin" in the menu of files**. **Delete the files** stands beside the
+private brain, on the page **Brain**, and beside his hearing, on the page
+**Voice**. Then quit Ronin from the menu of his icon.
 
 Delete the executable and any build folder you no longer need. Remove
 these items if you no longer want their contents.

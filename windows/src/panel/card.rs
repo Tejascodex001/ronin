@@ -229,6 +229,17 @@ impl Panel {
             let at = place(&a);
             a.y += gap + self.boxed(&mut a, ANSWER, at, tall, p(170));
         }
+        // What he found, each to be clicked. Not beside a list to pick from.
+        if !self.picks() {
+            let high = p(4) * 2 + p(1) + measure("A", face(120).bold(), dpi, 9999).1 + measure("A", face(105), dpi, 9999).1;
+            for (i, h) in self.hits.iter().take(HITS).enumerate() {
+                let y = a.y + if i == 0 { gap } else { p(2) };
+                let note = if h.link.starts_with("http") { crate::address::host(&h.link) } else { h.note.clone() };
+                let d = Dress::Hit { title: h.title.clone(), note: note.clone(), ink: skin.ink, quiet: skin.ink(0.5, base), back: base };
+                a.put(HIT + i as i32, bit(Kind::Push, (left, y, wide, high), &format!("{}, {note}", h.title), face(120).bold(), d));
+                a.y = y + high;
+            }
+        }
         self.beside_him(&mut a, left, wide);
         let tinted = if skin.plain { base } else { mix(base, skin.tint, 0.14) };
         if self.question.as_ref().is_some_and(|q| q.options.is_empty()) {

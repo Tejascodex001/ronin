@@ -86,6 +86,9 @@ const STEP: i32 = 50;
 /// The jobs beside his own: the title, the step, the result and what stops it.
 const SIDE: i32 = 60;
 const SIDES: usize = 8;
+/// The first five of what he found.
+const HIT: i32 = 100;
+const HITS: usize = 5;
 /// The mark on a message that carries a file's path from "Ask Ronin".
 const ABOUT: usize = 0x726f_6e69;
 thread_local! {
@@ -307,6 +310,7 @@ struct Panel {
     by: String,
     steps: Vec<String>,
     answer: String,
+    hits: Vec<crate::web::Hit>,
     hint: (String, Instant),
     /// What stands in the two fields.
     draft: String,
@@ -459,7 +463,7 @@ impl Panel {
             self.draw();
         }
         let idle = self.look.mood == Mood::Idle && !self.typing && self.draft.is_empty() && !self.sides.iter().any(Beside::on);
-        if self.open && idle && self.quiet.elapsed().as_secs() >= 14 && unsafe { GetForegroundWindow() } != self.h {
+        if self.open && idle && self.quiet.elapsed().as_secs() >= if self.hits.is_empty() { 14 } else { 40 } && unsafe { GetForegroundWindow() } != self.h {
             self.hide()
         }
         if self.book.is_some() && self.pages.tick() {
@@ -720,6 +724,7 @@ impl Panel {
                 self.working = true;
                 self.heard.clear();
                 self.answer.clear();
+                self.hits.clear();
                 self.by.clear();
                 self.steps.clear();
                 self.hint.0.clear();
@@ -735,6 +740,7 @@ impl Panel {
                 self.things.truncate(60);
                 return;
             }
+            Event::Hits(l) => self.hits = l,
             Event::Step(s) => {
                 if self.steps.last() == Some(&s) {
                     return;
@@ -802,6 +808,11 @@ impl Panel {
             MIC => self.live(!self.ears.live),
             YES | NO => self.pick((id == YES) as usize),
             ASK => self.settle(),
+            _ if (HIT..HIT + HITS as i32).contains(&id) => {
+                if let Some(h) = self.hits.get((id - HIT) as usize) {
+                    follow(if h.link.starts_with("http") { words::Goal::Page(h.link.clone()) } else { words::Goal::File(h.link.clone().into()) })
+                }
+            }
             _ if (SIDE..SIDE + 4 * SIDES as i32).contains(&id) => {
                 let n = self.sides.len().saturating_sub(SIDES) + (id - SIDE) as usize / 4;
                 let Some(s) = self.sides.get_mut(n) else { return true };
@@ -1063,6 +1074,7 @@ pub fn run(link: Link) -> Res<()> {
             by: String::new(),
             steps: vec![],
             answer: String::new(),
+            hits: vec![],
             hint: (String::new(), now),
             draft: String::new(),
             filter: String::new(),
@@ -1346,7 +1358,9 @@ pub fn demo() -> Res<()> {
                     let f = std::env::temp_dir().join("Ronin demo.txt");
                     let _ = std::fs::write(&f, "It opened.");
                     let _ = tx.send(Event::Begun(s));
-                    let _ = tx.send(Event::Thing(f));
+                    let _ = tx.send(Event::Thing(f.clone()));
+                    let hit = |title: &str, link: String, note: &str| crate::web::Hit { title: title.into(), link, note: note.into() };
+                    let _ = tx.send(Event::Hits(vec![hit("Ronin demo.txt", f.display().to_string(), "~\\Temp · just now"), hit("Their page", "https://example.com/a".into(), "")]));
                     let _ = tx.send(Event::Answer { text: "Ronin demo.txt is **ready**. More is on [their page](https://example.com/a), and in ~\\ too.".into(), by: "Ronin".into(), ok: true });
                     let _ = tx.send(Event::Idle);
                 }

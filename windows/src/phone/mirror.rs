@@ -65,6 +65,7 @@ impl Mirror {
                 v.hits.retain(|h| *h != n);
                 v.hits.insert(0, n);
             }
+            Event::Hits(l) => v.hits = l.iter().map(|h| h.title.clone()).collect(),
             Event::Idle => v.busy = false,
             Event::Side { title, state: state @ (Side::Done | Side::Failed), text, .. } => {
                 let t = format!("{title}: {}{text}", if *state == Side::Done { "" } else { "it didn't work. " });

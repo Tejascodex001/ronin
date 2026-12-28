@@ -36,6 +36,8 @@ pub enum Order {
     Check { mind: Box<crate::config::Mind>, key: Option<String>, how: How },
     /// Sign in to Claude or ChatGPT with the company's own program; `Event::Fetched` tells how it goes, `Unfetch` leaves off.
     SignIn(Box<crate::config::Mind>),
+    /// The code that the page of the company shows when it can't hand it over by itself.
+    Code(String),
     /// Sign out of the logins that were taken off the list.
     Tidy,
     /// Look for models on this PC and your own computers; `Event::Near` comes back.
@@ -84,6 +86,8 @@ pub enum Event {
     Over(u64),
     /// A file he worked with. Its name in an answer can be clicked.
     Thing(std::path::PathBuf),
+    /// What he found: files and pages to click, the best first.
+    Hits(Vec<crate::web::Hit>),
     /// Models found near you, after `Order::Near`.
     Near(Vec<crate::near::Found>),
     /// The settings were changed by what you said.
@@ -204,6 +208,11 @@ impl Front for Stage {
     }
     fn thing(&self, p: &std::path::Path) {
         self.send(Event::Thing(p.into()));
+    }
+    fn found(&self, l: &[crate::web::Hit]) {
+        if self.side.is_none() && !l.is_empty() {
+            self.send(Event::Hits(l.iter().take(8).cloned().collect()));
+        }
     }
     fn command(&self, detail: &str) -> bool {
         self.confirm("Run this command?", detail, true)
@@ -496,6 +505,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
         .stack_size(256 << 10)
         .spawn(move || {
             let mut leave = Stop::default();
+            let mut code = None::<std::sync::mpsc::Sender<String>>;
             let (mut part, mut links) = (Stop::default(), 0);
             while let Ok(o) = inbox.recv() {
                 match o {
@@ -607,13 +617,20 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                         let Ok(one) = GETTING.try_lock() else { continue };
                         drop(one);
                         leave = Stop::default();
+                        let (tx, typed) = channel();
+                        code = Some(tx);
                         let (stage, leave) = (stage.clone(), leave.clone());
                         let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
                             let _one = GETTING.lock().unwrap_or_else(|e| e.into_inner());
-                            let r = login::sign_in(&m, &leave, &mut |t| stage.send(Event::Fetched { text: t, done: false, ok: false }));
+                            let r = login::sign_in(&m, &leave, &typed, &mut |t| stage.send(Event::Fetched { text: t, done: false, ok: false }));
                             let (ok, text) = (r.is_ok(), r.unwrap_or_else(|e| e));
                             stage.send(Event::Fetched { text: format!("{}: {text}", m.name), done: true, ok });
                         });
+                    }
+                    Order::Code(c) => {
+                        if let Some(tx) = &code {
+                            let _ = tx.send(c);
+                        }
                     }
                     Order::Tidy => {
                         // Not while somebody signs in: that one stands in no list yet.

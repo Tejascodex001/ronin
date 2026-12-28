@@ -249,6 +249,8 @@ pub(super) enum Dress {
     Link { ink: Color, back: Color },
     Pick { value: String, ink: Color, back: Color, circle: Color },
     Turn { on: bool, fill: Color, knob: Color, back: Color },
+    /// Something he found: its name, and small below it where it is.
+    Hit { title: String, note: String, ink: Color, quiet: Color, back: Color },
     /// The rows to pick from: number, title and note.
     Rows { rows: Rc<Vec<(usize, String, String)>>, tint: Color, ink: Color, quiet: Color, back: Color, over: Color },
     Side { rows: Rc<Vec<pages::Page>>, paint: Box<Paint> },
@@ -256,7 +258,7 @@ pub(super) enum Dress {
 impl Dress {
     fn back(&self) -> Color {
         match self {
-            Dress::Words { back, .. } | Dress::Push { back, .. } | Dress::Icon { back, .. } | Dress::Link { back, .. } | Dress::Pick { back, .. } | Dress::Turn { back, .. } | Dress::Rows { back, .. } => *back,
+            Dress::Words { back, .. } | Dress::Push { back, .. } | Dress::Icon { back, .. } | Dress::Link { back, .. } | Dress::Pick { back, .. } | Dress::Turn { back, .. } | Dress::Hit { back, .. } | Dress::Rows { back, .. } => *back,
             Dress::Side { paint, .. } => paint.bar,
         }
     }
@@ -336,6 +338,14 @@ fn dress(h: HWND, dc: HDC, r: RECT, now: Now) {
             ring(&mut c, p(6.0));
             blit(dc, r.left, r.top, &c);
             return words(dc, value, f, dpi, faint(*ink, *back), (r.left, r.top, w - p(26.0) as i32, t), DT_RIGHT | DT_END_ELLIPSIS);
+        }
+        Dress::Hit { title, note, ink, quiet, back } => {
+            ring(&mut c, p(6.0));
+            blit(dc, r.left, r.top, &c);
+            let ink = if now.down { mix(*ink, *back, 0.4) } else { *ink };
+            let (top, one) = (r.top + p(4.0) as i32, measure("A", f, dpi, 9999).1);
+            words(dc, title, f, dpi, ink, (r.left, top, w, one), DT_LEFT | DT_END_ELLIPSIS);
+            return words(dc, note, face(105), dpi, *quiet, (r.left, top + one + p(1.0) as i32, w, measure("A", face(105), dpi, 9999).1), DT_LEFT | DT_PATH_ELLIPSIS);
         }
         Dress::Turn { on, fill, knob, back } => {
             let (long, high) = (p(36.0).min(fw), p(16.0).min(ft));

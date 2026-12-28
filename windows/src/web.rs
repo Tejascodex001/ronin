@@ -86,8 +86,10 @@ struct Got {
     text: String,
     kind: String,
 }
+#[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
     pub title: String,
+    /// Its address, or the whole path of a file.
     pub link: String,
     pub note: String,
 }

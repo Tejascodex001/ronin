@@ -157,6 +157,8 @@ pub trait Front: Send + Sync {
     fn settle(&self, _f: &dyn Fn(&mut Config)) {}
     /// A file he worked with, so that its name in the answer can be clicked.
     fn thing(&self, _p: &std::path::Path) {}
+    /// What he found, to be clicked.
+    fn found(&self, _l: &[web::Hit]) {}
     /// What is scheduled. Only the talk in the panel has it.
     fn plans(&self) -> Option<Arc<crate::engine::Keeper>> {
         None
@@ -341,6 +343,16 @@ fn things(name: &str, a: &Args, r: &str) -> Vec<std::path::PathBuf> {
     };
     // A folder may be called like any word.
     l.into_iter().filter(|p| p.extension().is_some() && p.is_file() && !paths::secret(p)).collect()
+}
+/// The files in what the search for them says, as things to click.
+pub(crate) fn hits(r: &str) -> Vec<web::Hit> {
+    let one = |l: &str| {
+        let (p, when) = l.rsplit_once(", ")?;
+        let p = paths::path(p);
+        let title = p.file_name()?.to_string_lossy().into_owned();
+        (p.exists() && !paths::secret(&p)).then(|| web::Hit { title, note: format!("{} · {when}", short(p.parent().unwrap_or(&p))), link: p.display().to_string() })
+    };
+    r.lines().skip(1).filter_map(one).take(8).collect()
 }
 pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
     let t0 = std::time::Instant::now();
@@ -561,6 +573,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             if l.is_empty() {
                 return "The search gave nothing. Try other words, or read a page you know.".into();
             }
+            front.found(&l);
             l.iter().map(|x| format!("{}\n{}\n{}", x.title, x.link, x.note)).collect::<Vec<_>>().join("\n\n")
         }
         "read_page" => match link(a) {
@@ -588,7 +601,9 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         "notes_done" => crate::notes::done(h, a),
         "find_files" => {
             front.step(&format!("Looking for {}", a.text("name")));
-            files::find(&a.text("name"), &home("folder"), &*shell)
+            let r = files::find(&a.text("name"), &home("folder"), &*shell);
+            front.found(&hits(&r));
+            r
         }
         "search_files" => {
             front.step(&format!("Searching for {}", first(&a.text("text"), 40)));
@@ -961,4 +976,17 @@ fn a_yes_ends_with_its_request() {
     call(&mut h, "run_command", &a);
     assert_eq!(front.0.load(SeqCst), 2);
     std::fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn what_a_search_finds_can_be_clicked() {
+    let d = std::env::temp_dir().join(format!("ronin-hits-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("budget, new.txt"), "1").unwrap();
+    let shell = crate::fake::TestShell::default();
+    let l = hits(&files::find("budget", &d, &shell));
+    assert_eq!(l.len(), 1);
+    assert_eq!((l[0].title.as_str(), l[0].note.ends_with(" · just now")), ("budget, new.txt", true));
+    assert!(std::path::Path::new(&l[0].link).exists());
+    assert!(hits(&files::find("nowhere", &d, &shell)).is_empty());
+    std::fs::remove_dir_all(d).unwrap();
 }

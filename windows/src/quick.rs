@@ -216,6 +216,9 @@ pub fn act(h: &mut Hands, said: &str) -> Option<String> {
         return None;
     }
     if !has(said.trim(), SECOND) {
+        if let Some(a) = files(h, &t) {
+            return Some(a);
+        }
         let d = understand(h, &t, &mut None)?;
         return run(h, d).map(|r| r.unwrap_or_else(|e| e));
     }
@@ -262,6 +265,20 @@ fn several(h: &mut Hands, t: &str) -> Option<Vec<Deed>> {
     }
     let fine = plan.len() == 1 && matches!(plan[0], Deed::Tool("open_url", _)) || plan.len() > 1 && (0..plan.len()).all(|i| (0..i).all(|j| pair(&plan[j], &plan[i])));
     fine.then_some(plan)
+}
+/// "Find the file budget": he shows them to be clicked. Anything finer than a name, and a name that is nowhere, is for the brain.
+fn files(h: &mut Hands, t: &str) -> Option<String> {
+    let g = groups(t, r"(?i)^(?:find|where is|where's|locate) (?:the |my |a )?(?:(?:file|document|folder)s? (?:called |named |about )?)?(.+?)(?: files?| documents?| folder)?$")?;
+    if !has(t, r"\b(?:files?|documents?|folder|pdf)\b") || has(&g[1], r"\b(?:newest|latest|last|recent|oldest|biggest|largest|smallest|every|all|in|from|with|that|which|where|on|inside|bigger|older|newer|files?|documents?|folders?)\b") {
+        return None;
+    }
+    let r = tools::call(h, "find_files", &Args(json!({"name": g[1]})));
+    let l = tools::hits(&r);
+    let n: usize = r.split(' ').next()?.parse().ok()?;
+    Some(match (n, l.first()?) {
+        (1, f) => format!("Found one: {}.", f.title),
+        (n, f) => format!("Found {n}. The newest is {}.", f.title),
+    })
 }
 /// Does it. An error is something he tried that failed; nothing at all means the brain should look at it.
 fn run(h: &mut Hands, d: Deed) -> Option<Result<String, String>> {
