@@ -7,7 +7,7 @@ BOXES = [  # column, top, height, title, lines, round
     (C, 10, 60, "You", ["voice, typing or phone"], True),
     (C, 120, 70, "1. Fixed rules", ["plain commands, no model"], False),
     (C, 250, 70, "2. Quick model", ["everyday words"], False),
-    (C, 380, 90, "3. Brain", ["Claude, ChatGPT, others,", "or private on this Mac"], False),
+    (C, 380, 90, "3. Brain", ["Claude, ChatGPT, others,", "or private on this device"], False),
     (C, 550, 70, "Safety rules", ["go ahead, ask you, or never"], False),
     (C, 670, 90, "Tools", ["screen, browser, files, commands,", "calendar, documents, video"], False),
     (C, 810, 60, "Your device", ["the web and your services"], True),

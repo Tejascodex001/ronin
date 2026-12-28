@@ -34,7 +34,7 @@
 <rect x="270" y="380" width="280" height="90" rx="8" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
 <text x="410" y="410" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">3. Brain</text>
 <text x="410" y="430" text-anchor="middle" fill="#9198a1">Claude, ChatGPT, others,</text>
-<text x="410" y="450" text-anchor="middle" fill="#9198a1">or private on this Mac</text>
+<text x="410" y="450" text-anchor="middle" fill="#9198a1">or private on this device</text>
 <rect x="270" y="550" width="280" height="70" rx="8" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
 <text x="410" y="580" text-anchor="middle" fill="#f0f6fc" font-weight="600" font-size="16">Safety rules</text>
 <text x="410" y="600" text-anchor="middle" fill="#9198a1">go ahead, ask you, or never</text>
