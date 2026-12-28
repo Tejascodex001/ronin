@@ -43,6 +43,14 @@ pub fn dir() -> PathBuf {
 pub fn trial() -> Option<PathBuf> {
     std::env::var_os("RONIN_TRIAL").filter(|t| !t.is_empty()).map(PathBuf::from)
 }
+/// Set by the flags the tests use. The app itself never listens to the test settings.
+static TESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn testing() -> bool {
+    TESTING.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn test() {
+    TESTING.store(true, std::sync::atomic::Ordering::Relaxed)
+}
 impl Config {
     pub fn from(v: &Value) -> Config {
         let d = Config::default();

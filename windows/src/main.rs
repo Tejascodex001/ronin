@@ -1,9 +1,27 @@
+#![allow(dead_code)]
+mod address;
+mod config;
+mod desk;
+mod engine;
+mod guard;
+mod outside;
+mod paths;
 #[cfg(windows)]
 mod probe;
+mod quirks;
+mod repair;
+mod talk;
+mod text;
+mod tools;
+#[cfg(windows)]
+mod win;
+mod wire;
 
 fn main() {
     #[cfg(windows)]
-    if std::env::args().nth(1).as_deref()==Some("--fixture"){std::process::exit(if unsafe{probe::fixture()}.is_ok(){0}else{1});}
+    if std::env::args().nth(1).as_deref() == Some("--fixture") {
+        std::process::exit(if unsafe { probe::fixture() }.is_ok() { 0 } else { 1 });
+    }
     #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("--probe") {
         std::process::exit(match probe::run() {
@@ -16,6 +34,3 @@ fn main() {
     }
     println!("Ronin for Windows {}", env!("CARGO_PKG_VERSION"));
 }
-#[cfg(windows)]
-mod win;
-mod desk;
