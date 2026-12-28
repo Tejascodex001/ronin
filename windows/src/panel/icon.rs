@@ -34,8 +34,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
         }
         WM_LBUTTONUP => {
+            // Letting go of the mouse clears it.
+            let pull = PULL.take();
             let _ = ReleaseCapture();
-            match PULL.take() {
+            match pull {
                 Some((_, _, true)) => post(main, MOVED, 0),
                 Some(_) => post(main, TOGGLE, 0),
                 None => {}
