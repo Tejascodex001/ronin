@@ -184,6 +184,29 @@ Ronin listens only on the Mac's Tailscale address, never on the Wi-Fi or the int
 
 To build the Android app: `cd android && ./gradlew assembleRelease`, copy the result to `android/ronin.apk`, and the next `app/build.sh` puts it into Ronin. Without a signing key named in `android/local.properties` it is signed with your debug key.
 
+## How it fits together
+
+```mermaid
+flowchart TD
+    you(["<b>You</b><br/>voice, typing or phone"]) --> rules["<b>1. Fixed rules</b><br/>plain commands, no model"]
+    rules -- "knows it" --> now["<b>Done at once</b><br/>open, scroll, volume"]
+    rules -- "doesn't" --> quick["<b>2. Quick model</b><br/>everyday words"]
+    quick -- "sure" --> now
+    quick -- "not sure" --> brain["<b>3. Brain</b><br/>Claude, ChatGPT, others,<br/>or private on this Mac<br/><i>with notes of what worked</i>"]
+    brain -- "asks for a tool" --> safe{{"<b>Safety rules</b><br/>go ahead, ask you, or never"}}
+    agents(["<b>Other agents</b><br/>over MCP"]) --> safe
+    safe --> tools["<b>Tools</b><br/>screen, with sharp eyes<br/>browser, files, commands<br/>calendar, documents, video"]
+    tools -- "what happened" --> brain
+    tools <--> mac[("Your Mac, the web,<br/>your services")]
+    brain --> check["<b>Last look</b><br/>is it really done?<br/>If not, back to the brain"]
+    check --> answer(["<b>Answer</b><br/>on the panel, and spoken"])
+    now --> answer
+```
+
+Plain commands are done at once and never reach a model. The brain gets everything the first two steps can't do. It never touches the Mac itself: it asks for a tool, and the safety rules decide. Other agents go through the same rules, and get only the screen. The quick model and the sharp eyes are optional; without them, the brain does that work.
+
+Not in the picture: live talk, which is off by default. It sends your voice and screen to Google and uses the same tools and rules.
+
 ## What is where
 
 | File | What it does |
