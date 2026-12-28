@@ -11,6 +11,10 @@ const HOMES: &[(&str, &str)] = &[
     ("youtube", "https://www.youtube.com/"), ("gmail", "https://mail.google.com/"), ("google", "https://www.google.com/"), ("google maps|maps", "https://www.google.com/maps"),
     ("github", "https://github.com/"), ("wikipedia", "https://www.wikipedia.org/"), ("whatsapp web", "https://web.whatsapp.com/"), ("chatgpt", "https://chatgpt.com/"), ("netflix", "https://www.netflix.com/"),
 ];
+/// A site that opens by its name alone.
+pub fn home(n: &str) -> bool {
+    HOMES.iter().any(|(k, _)| k.split('|').any(|k| k.eq_ignore_ascii_case(n.trim())))
+}
 fn number(s: &str) -> Option<f64> {
     const N: [&str; 21] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
     let s = s.to_lowercase();

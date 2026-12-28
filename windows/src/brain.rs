@@ -100,6 +100,8 @@ pub fn system(m: &Mind) -> String {
     let mem = tools::memory();
     let mem = mem.trim();
     let tail = if mem.is_empty() { String::new() } else { format!("\nWhat you remember about the user:\n{}", last(mem, if slim(m) { 600 } else { 4000 })) };
+    let known = crate::terms::note();
+    let tail = if known.is_empty() || slim(m) { tail } else { format!("{tail}\n{known}") };
     if slim(m) {
         return format!("You are Ronin, an assistant on the user's Windows PC. Answer in one or two short plain sentences.
 Use a tool when the user wants something done or when you need to know something; never say you did it unless a tool result says so.

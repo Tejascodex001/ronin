@@ -56,7 +56,7 @@ pub fn run() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |n: &str| args.iter().any(|a| a == n);
     let value = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
-    if !["--said", "--tool", "--guard", "--ask", "--ask-many", "--quick", "--check", "--show-config", "--get-brain", "--drop-brain", "--local-prompt"].iter().any(|n| has(n)) {
+    if !["--said", "--tool", "--guard", "--ask", "--ask-many", "--quick", "--check", "--show-config", "--get-brain", "--drop-brain", "--get-hearing", "--hear", "--local-prompt"].iter().any(|n| has(n)) {
         return false;
     }
     config::test();
@@ -69,6 +69,34 @@ pub fn run() -> bool {
     }
     if has("--drop-brain") {
         println!("{:?}", crate::local::remove());
+    }
+    if has("--get-hearing") {
+        println!("{} {:?}", crate::ear::size(), crate::ear::get(&Default::default(), &mut |t| println!("  step: {t}")));
+    }
+    // A sound file in place of the microphone: whole, as if a key was held, or with --live cut at its pauses.
+    if let Some(f) = value("--hear") {
+        let names: Vec<String> = value("--names").map_or(vec![], |n| n.split(',').map(String::from).collect());
+        let mut ear = |s: &[i16]| crate::ear::hear(s, &names, &Default::default());
+        match std::fs::read(&f).map_err(|e| e.to_string()).and_then(|b| crate::ear::unwav(&b)) {
+            Err(e) => println!("{e}"),
+            Ok(sound) => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let live = has("--live");
+                std::thread::spawn(move || {
+                    for c in sound.chunks(800).chain(vec![&[0i16; 800][..]; if live { 40 } else { 0 }]) {
+                        let _ = tx.send(c.to_vec());
+                        if live {
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                        }
+                    }
+                });
+                let t = std::time::Instant::now();
+                let tell = |h| println!("{:.2}s {h:?}", t.elapsed().as_secs_f32());
+                if live { crate::ear::listen(&rx, &mut ear, &tell) } else { crate::ear::held(&rx, &mut ear, &tell) }
+            }
+        }
+        crate::ear::end();
+        return true;
     }
     if has("--get-brain") {
         let t = std::time::Instant::now();

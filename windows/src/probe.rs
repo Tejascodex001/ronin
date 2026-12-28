@@ -496,6 +496,7 @@ fn indexed(s: &WinShell) -> Res<()> {
     }
     std::fs::create_dir_all(&d).map_err(|_| "Cannot make a folder.")?;
     let r = crate::making::letter(&d.join("Garden plan.docx"), &serde_json::json!({"text": "# Garden\nPlant the golden parsnips in May."})).and_then(|_| {
+        std::fs::write(d.join("Garden note.txt"), "The silver radishes come in June.").map_err(|_| "Cannot write a text.")?;
         if hand {
             let t = Instant::now();
             // Without the policy it goes slowly for as long as anybody uses the PC.
@@ -509,11 +510,21 @@ fn indexed(s: &WinShell) -> Res<()> {
         }
         let (t, most) = (Instant::now(), if hand { 240 } else { 60 });
         let mut r = String::new();
+        let mut plain = false;
         while t.elapsed().as_secs() < most {
             let one = Instant::now();
+            if !plain && s.index(&crate::index::inside("silver radishes", &d, "").unwrap_or_default()).is_ok_and(|r| r.contains("Garden note.txt")) {
+                println!("the index knew the words of a new text file after {:.1?}", t.elapsed());
+                plain = true;
+            }
             r = crate::files::search("golden parsnips", &d, "", s);
             if r.contains("Garden plan.docx") {
                 println!("the index knew the new file after {:.1?}, and answered in {:.0?}", t.elapsed(), one.elapsed());
+                return Ok(());
+            }
+            // A Windows for servers may have no reader for Word files. Then the text file shows that he asks the right way.
+            if hand && plain && t.elapsed().as_secs() > 90 {
+                println!("this index knows only the name of the Word file, not its words");
                 return Ok(());
             }
             pause(1500);
@@ -599,19 +610,19 @@ fn edge(d: &mut WinDesk) -> Res<()> {
 }
 fn shortcut() -> Res<()> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let _key = win::hotkey("ctrl+alt+f8", move || {
-        let _ = tx.send(());
+    let _key = win::hotkey("ctrl+alt+f8", move |k| {
+        let _ = tx.send(k);
     })?;
     ensure(
-        win::hotkey("ctrl+alt+f8", || {}).is_err(),
+        win::hotkey("ctrl+alt+f8", |_| {}).is_err(),
         "Duplicate shortcut accepted.",
     )?;
     let _host = own("--fixture")?;
     let mut d = WinDesk::new(Default::default());
     let h = find(&mut d, "Probe controls")?;
     d.keys(h, "ctrl+alt+f8")?;
-    rx.recv_timeout(Duration::from_secs(2))
-        .map_err(|_| "Shortcut never fired.".into())
+    let k = rx.recv_timeout(Duration::from_secs(2)).map_err(|_| "Shortcut never fired.")?;
+    ensure(k == win::Key::Tap, &format!("A short press was {k:?}."))
 }
 pub fn run() -> Res<()> {
     let mut d = WinDesk::new(Default::default());
@@ -692,6 +703,8 @@ pub fn run() -> Res<()> {
     test("hotkey", &mut shortcut);
     test("Edge", &mut || edge(&mut d));
     test("panel demo", &mut || panel(&mut d));
+    test("hearing", &mut hears);
+    test("talking to the panel", &mut || talks(&mut d));
     ensure(failed == 0, &format!("{failed} checks failed."))
 }
 
@@ -754,7 +767,92 @@ fn answer(id: u64) -> Res<String> {
     Ok(String::from_utf16_lossy(&buffer[..n.min(buffer.len())]))
 }
 
-fn panel(d: &mut WinDesk) -> Res<()> {
+/// The voice of Windows says this into a file, with a little silence around it.
+fn spoken(text: &str) -> Res<Vec<i16>> {
+    let f = std::env::temp_dir().join(format!("ronin-voice-{}.wav", std::process::id()));
+    let s = format!("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('{}',(New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,'Sixteen','Mono'))); $s.Speak('{text}'); $s.Dispose()", f.display());
+    let o = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &s]).output().map_err(|e| e.to_string())?;
+    let b = std::fs::read(&f).map_err(|_| format!("Windows said nothing: {}", String::from_utf8_lossy(&o.stderr)))?;
+    let _ = std::fs::remove_file(f);
+    let quiet = |s: f32| vec![0i16; (s * crate::ear::RATE as f32) as usize];
+    Ok([quiet(0.5), crate::ear::unwav(&b)?, quiet(2.5)].concat())
+}
+fn hears() -> Res<()> {
+    use crate::ear;
+    if !ear::here() && std::env::var("GITHUB_ACTIONS").is_err() {
+        println!("His hearing is not on this PC, so it is left out.");
+        return Ok(());
+    }
+    let t = Instant::now();
+    ear::get(&Default::default(), &mut |_| {})?;
+    println!("hearing ({}) was here and ready after {:.1?}", ear::size(), t.elapsed());
+    let names = ["Zerodha".to_string(), "Design sync".into()];
+    for (say, want) in [("Open the settings and scroll down.", "open the settings and scroll down"), ("What is the weather in London tomorrow?", "what is the weather in london tomorrow"), ("Click on design sync.", "design sync"), ("Close this window.", "close this window")] {
+        let sound = spoken(say)?;
+        let t = Instant::now();
+        let got = ear::hear(&sound, &names, &Default::default())?;
+        println!("heard in {:.0?} of {:.1} s: {got}", t.elapsed(), sound.len() as f32 / ear::RATE as f32);
+        ensure(got.to_lowercase().contains(want), &format!("He heard \"{got}\" for \"{say}\"."))?;
+    }
+    ensure(ear::hear(&vec![0; ear::RATE * 2], &names, &Default::default())?.is_empty(), "He heard words in silence.")?;
+    // The microphone itself. A server has none, and must say so in plain words.
+    let ((tx, rx), (why, reason)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+    let mic = win::mic::Mic::open(tx, move |e| {
+        let _ = why.send(e);
+    })?;
+    match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(b) => println!("the microphone gives {} samples at a time", b.len()),
+        Err(_) => println!("the microphone: {}", reason.try_recv().unwrap_or("nothing, and no reason".into())),
+    }
+    drop(mic);
+    ear::end();
+    Ok(())
+}
+/// A request by voice: first with the microphone left on, then for as long as the keys are held.
+fn talks(d: &mut WinDesk) -> Res<()> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    if !crate::ear::here() {
+        return Ok(());
+    }
+    let f = std::env::temp_dir().join(format!("ronin-mic-{}.wav", std::process::id()));
+    std::fs::write(&f, crate::ear::wav(&spoken("Look into the red folder.")?)).map_err(|e| e.to_string())?;
+    std::env::set_var("RONIN_MIC", &f);
+    let r = shown(d).and_then(|(_app, id)| {
+        let l = d.look(id)?;
+        d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "keep listening", true)?;
+        d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
+        for held in [false, true] {
+            let keys = |up: bool| {
+                for k in [VK_CONTROL, VK_MENU, VK_SPACE] {
+                    unsafe { keybd_event(k.0 as _, 0, if up { KEYEVENTF_KEYUP } else { Default::default() }, 0) }
+                }
+            };
+            let t = Instant::now();
+            if held {
+                keys(false);
+                pause(4500);
+                keys(true);
+            }
+            while !answer(id)?.to_lowercase().contains("red folder") {
+                ensure(t.elapsed().as_secs() < 15, &format!("What was said never arrived (key held: {held}). The panel shows: {}", d.look(id)?.items.iter().map(|i| &i.name[..]).collect::<Vec<_>>().join(" | ")))?;
+                pause(50)
+            }
+            println!("a spoken request arrived after {:.1?} (key held: {held})", t.elapsed());
+            std::fs::write(if held { "panel-held.png" } else { "panel-talk.png" }, d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
+            pause(700);
+            let l = d.look(id)?;
+            d.press(id, item(&l, |i| i.name == "No")?, Press::Once)?;
+            pause(3000);
+            ensure(answer(id)?.trim() == "No", "The question stayed open.")?;
+        }
+        Ok(())
+    });
+    std::env::remove_var("RONIN_MIC");
+    let _ = std::fs::remove_file(f);
+    r
+}
+/// The panel with its demo, and its window.
+fn shown(d: &mut WinDesk) -> Res<(Program, u64)> {
     let app = own("--panel-demo")?;
     let start = Instant::now();
     let id = loop {
@@ -772,6 +870,10 @@ fn panel(d: &mut WinDesk) -> Res<()> {
         pause(60)
     };
     pause(400);
+    Ok((app, id))
+}
+fn panel(d: &mut WinDesk) -> Res<()> {
+    let (_app, id) = shown(d)?;
     let l = look(d, id, "panel")?;
     item(&l, |i| i.name == "Settings")?;
     let bytes = d.picture(id, 1400)?;
@@ -834,7 +936,7 @@ fn panel(d: &mut WinDesk) -> Res<()> {
     }
     let m = popup(d, id)?;
     let l = d.look(m)?;
-    for x in ["Phone", "Show small steps", "What he did", "What he remembers", "Schedule"] {
+    for x in ["Talk to him", "Phone", "Show small steps", "What he did", "What he remembers", "Schedule"] {
         item(&l, |i| i.name == x).map_err(|_| format!("The menu at the icon lacks: {x}"))?;
     }
     pause(1300);

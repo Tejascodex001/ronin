@@ -25,6 +25,15 @@ this", or "use Opus for hard jobs".
 Ronin tries brains in order. If you want requests to stay on your PC,
 keep only the private brain in the list. Web searches still go online.
 
+## Talking to him
+
+Hold Ctrl+Alt+Space and talk; let go and he begins. The first time he asks
+to fetch a small speech model (about 200 MB, less on a weak PC). Your voice
+never leaves the PC. Say or type "keep listening" and the microphone stays
+on until you say "stop listening". The line at the top of his window shows
+it for as long as it is on. If he keeps getting a name wrong, tell him how
+it is written.
+
 ## Commands from your phone
 
 Install Tailscale on the PC and the phone and sign in to the same account.
@@ -38,8 +47,7 @@ phone in the same menu.
 Ronin can work with files, look up pages, use the clipboard and operate
 controls in open windows. Some programs hide their controls. He cannot
 control a window running as administrator from a normal session.
-**Read aloud** uses the voice on your PC. There is no built-in microphone
-mode. Win+H uses Microsoft’s online dictation.
+**Read aloud** uses the voice on your PC.
 
 **There is no sandbox on Windows.** Commands run with your permissions.
 Ronin shows commands in full and asks first, except for a short list of
@@ -51,7 +59,8 @@ text and pictures from the work you ask Ronin to do.
 ## Removing Ronin
 
 Turn off **Start with Windows** and save. Select the private brain and
-choose **Remove** to delete its download. **Unlist** only takes a brain
+choose **Remove** to delete its download. **Remove his hearing** is in the
+menu at his icon, under **Talk to him**. **Unlist** only takes a brain
 out of the list. Quit Ronin from the tray.
 
 Delete the executable and any build folder you no longer need. Remove

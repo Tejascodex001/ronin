@@ -49,15 +49,25 @@ mod worker {
     use std::{
         sync::{
             mpsc::{self, Receiver, Sender},
-            OnceLock,
+            Mutex, OnceLock,
         },
-        time::Duration,
+        time::{Duration, Instant},
     };
     use windows::{
         core::HSTRING,
         Win32::{Media::Speech::*, System::Com::*},
     };
     static LINE: OnceLock<Sender<String>> = OnceLock::new();
+    /// What he says or said last, and when he ended.
+    static NOW: Mutex<(String, Option<Instant>)> = Mutex::new((String::new(), None));
+    /// His last words, and how many seconds ago he ended; 0 while he speaks.
+    pub fn now() -> (String, f32) {
+        let n = NOW.lock().unwrap_or_else(|e| e.into_inner());
+        (n.0.clone(), n.1.map_or(0.0, |t| t.elapsed().as_secs_f32().max(0.001)))
+    }
+    fn ended() {
+        NOW.lock().unwrap_or_else(|e| e.into_inner()).1.get_or_insert_with(Instant::now);
+    }
     pub fn say(text: &str) {
         let tx = LINE.get_or_init(|| {
             let (tx, rx) = mpsc::channel();
@@ -88,12 +98,15 @@ mod worker {
                 while let Ok(new) = rx.try_recv() {
                     next = new
                 }
+                let words = plain(&next);
+                *NOW.lock().unwrap_or_else(|e| e.into_inner()) = (words.clone(), None);
+                let mut quiet = Duration::ZERO;
                 let flags = (SPF_ASYNC.0 | SPF_PURGEBEFORESPEAK.0 | SPF_IS_NOT_XML.0) as u32;
                 unsafe {
-                    let _ = voice.Speak(&HSTRING::from(plain(&next)), flags, None);
+                    let _ = voice.Speak(&HSTRING::from(words), flags, None);
                 }
                 loop {
-                    match rx.recv_timeout(Duration::from_secs(30)) {
+                    match rx.recv_timeout(Duration::from_millis(200)) {
                         Ok(s) => {
                             next = s;
                             break;
@@ -105,8 +118,13 @@ mod worker {
                                 .is_err()
                                 || status.dwRunningState != SPRS_IS_SPEAKING.0 as u32
                             {
-                                next.clear();
-                                break;
+                                ended();
+                                quiet += Duration::from_millis(200);
+                                // The voice takes memory, so it doesn't stay for long.
+                                if quiet.as_secs() >= 30 {
+                                    next.clear();
+                                    break;
+                                }
                             }
                         }
                     }
@@ -115,6 +133,7 @@ mod worker {
                     unsafe {
                         let _ = voice.Speak(None, flags, None);
                     }
+                    ended();
                     break;
                 }
             }
@@ -122,7 +141,7 @@ mod worker {
     }
 }
 #[cfg(windows)]
-pub use worker::{hush, say};
+pub use worker::{hush, now, say};
 #[cfg(not(windows))]
 pub fn say(_: &str) {}
 #[cfg(not(windows))]

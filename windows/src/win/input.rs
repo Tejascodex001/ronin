@@ -312,7 +312,15 @@ fn listen(
         Some(t),
     ))
 }
-pub fn hotkey(s: &str, on: impl FnMut() + Send + 'static) -> Res<Hotkey> {
+/// What happened to the shortcut. A short press is a `Tap`, a long one `Held` and then `Up`. `Down` comes when it may become a long one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Key {
+    Down,
+    Tap,
+    Held,
+    Up,
+}
+pub fn hotkey(s: &str, mut on: impl FnMut(Key) + Send + 'static) -> Res<Hotkey> {
     let (mods, k) = parse(s)?;
     let flags = mods.into_iter().fold(MOD_NOREPEAT, |m, v| {
         m | match v {
@@ -327,7 +335,21 @@ pub fn hotkey(s: &str, on: impl FnMut() + Send + 'static) -> Res<Hotkey> {
             RegisterHotKey(None, 1, flags, k as _)
                 .map_err(|_| "That shortcut is taken. Choose another.".into())
         },
-        on,
+        move || {
+            let (start, mut down, mut held) = (Instant::now(), false, false);
+            while unsafe { GetAsyncKeyState(k as _) } < 0 && start.elapsed().as_secs() < 300 {
+                if !down && start.elapsed().as_millis() > 120 {
+                    down = true;
+                    on(Key::Down)
+                }
+                if !held && start.elapsed().as_millis() > 350 {
+                    held = true;
+                    on(Key::Held)
+                }
+                wait(12)
+            }
+            on(if held { Key::Up } else { Key::Tap })
+        },
     )
 }
 

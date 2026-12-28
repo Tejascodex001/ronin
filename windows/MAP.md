@@ -9,19 +9,19 @@ Read from the code of both apps on 28 December 2026.
 | On the Mac | Windows | What is missing, and how it could be done |
 | --- | --- | --- |
 | Type a request | Has | |
-| Hold a key and talk, heard on the device | Missing | A speech model on the PC. Win+H types into his box today, but sends sound to Microsoft |
-| Hands-free: the microphone stays on, a pause ends a sentence | Missing | Needs the hearing first |
-| Talk over him, and he falls silent | Missing | Needs the hearing first |
-| Knows the names in the window, your apps and your words when he hears | Missing | Needs the hearing first; the word list can move over |
-| Learned words ("you keep writing it wrong") | Missing | Simple |
+| Hold a key and talk, heard on the device | Has | A small Whisper model on the PC, fetched once (200 MB, or 70 MB on a weak PC). Hold the shortcut that opens him |
+| Hands-free: the microphone stays on, a pause ends a sentence | Has | "Keep listening", said, typed or in the menu at his icon. Off by itself after three quiet minutes |
+| Talk over him, and he falls silent | Has | Not tried with loud speakers in a real room |
+| Knows the names in the window, your apps and your words when he hears | Has | |
+| Learned words ("you keep writing it wrong") | Has | By saying so, or in the text file behind "Words he should know" |
 | Only my voice | Missing | Needs the hearing first and a small voice model |
 | Speaks his answers | Partly | The voice of Windows only |
 | His own voice, metallic edge, a voice server | Missing | The voice model can run on Windows too |
 | Live talk with Gemini, which sees the screen | Missing | Large |
-| Correct him while he works | Has | Typed only |
+| Correct him while he works | Has | |
 | Side jobs that run beside the main one | Has | Each with its own stop; up to two at once, one with a server of your own; none with the brain on this PC, which does one thing at a time |
 | Stop, and Esc twice | Has | |
-| Answers a question by voice, or picks from a list | Partly | Yes and No buttons; no list to choose from |
+| Answers a question by voice, or picks from a list | Partly | Yes and no by voice; with the microphone left on, a serious question still wants a click or the key. No list to choose from |
 
 ## Things done at once, without a brain
 
@@ -35,7 +35,7 @@ Read from the code of both apps on 28 December 2026.
 | Screen brightness | Has, not tried on a real PC | The test machine has no screen of its own |
 | Scroll, "a bit more", to the top, zoom | Has | |
 | New tab, previous tab, go back | Has | |
-| Show numbers, then say or type one | Has | Typed only until he can hear |
+| Show numbers, then say or type one | Has | |
 | Open a page of the system settings by name | Has | |
 | Skip to a time in a video | Missing | Needs the browser link, see below |
 | Everyday words through the small Ronin Quick model | Missing | The helper that runs models is there already |

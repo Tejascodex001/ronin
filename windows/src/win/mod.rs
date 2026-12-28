@@ -19,12 +19,13 @@ pub(crate) mod glass;
 mod index;
 mod input;
 pub mod letters;
+pub mod mic;
 mod picture;
 pub(crate) mod place;
 mod shell;
 mod tree;
 pub mod voice;
-pub use input::{hotkey, Escape, Hotkey};
+pub use input::{hotkey, Escape, Hotkey, Key};
 pub use shell::{run, startup, WinShell};
 
 fn err(e: windows::core::Error) -> String {
@@ -543,4 +544,9 @@ pub fn shut() -> bool {
             Err(_) => true,
         }
     }
+}
+
+/// Windows speaks English here, so you most likely do too.
+pub fn english() -> bool {
+    unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 9 }
 }

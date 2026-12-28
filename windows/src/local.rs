@@ -199,7 +199,7 @@ fn marks(b: &Value) -> Vec<u64> {
 pub(crate) fn adds(held: &[u64], new: &[u64]) -> bool {
     held.len() > 1 && held.len() < new.len() && held.iter().zip(new).all(|(a, b)| a == b)
 }
-fn secret() -> String {
+pub(crate) fn secret() -> String {
     use std::hash::{BuildHasher, Hasher};
     // Each starts from random numbers of the system.
     (0..2).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect()

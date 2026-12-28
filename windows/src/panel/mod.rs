@@ -36,6 +36,7 @@ use windows::{
 };
 mod connect;
 mod geometry;
+mod hearing;
 mod menus;
 mod settings;
 mod words;
@@ -306,7 +307,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             _ => {}
         },
         // Only the loop in `run` can do these. One that has the queue for a while, such as a menu's, hands them here.
-        WAKE | ACTION | TOGGLE | OPEN | LAYOUT | THEME | MENU => {
+        WAKE | ACTION | TOGGLE | OPEN | LAYOUT | THEME | MENU | hearing::KEY | hearing::HEARD => {
             LATE.with_borrow_mut(|l| {
                 if !l.contains(&(m, w.0)) {
                     l.push((m, w.0))
@@ -338,7 +339,13 @@ fn enter_reply(id: i32, serious: bool) -> Option<bool> {
 }
 fn shortcut(h: HWND, s: &str) -> Res<win::Hotkey> {
     let id = h.0 as usize;
-    win::hotkey(s, move || post(HWND(id as _), TOGGLE, 0))
+    win::hotkey(s, move |k| {
+        let h = HWND(id as _);
+        post(h, hearing::KEY, k as usize);
+        if k == win::Key::Tap {
+            post(h, TOGGLE, 0)
+        }
+    })
 }
 struct Question {
     id: u64,
@@ -403,6 +410,7 @@ struct Panel {
     step: String,
     plans: Option<std::sync::Arc<Keeper>>,
     phones: std::sync::Arc<Mirror>,
+    ears: hearing::Hearing,
     /// The files he had in hand, the newest first, by the names an answer calls them.
     things: Vec<(String, std::path::PathBuf)>,
     /// What can be clicked in the text that is shown now.
@@ -694,16 +702,16 @@ impl Panel {
         self.draw_body();
     }
     fn draw_step(&self) {
-        set(
-            ctrl(self.h, STEP),
-            if self.question.is_some() {
-                "Ronin needs your answer"
-            } else if self.working && !self.config.steps {
-                "Working"
-            } else {
-                &self.step
-            },
-        );
+        let s = if self.question.is_some() {
+            "Ronin needs your answer"
+        } else if self.working && !self.config.steps {
+            "Working"
+        } else {
+            &self.step
+        };
+        // While the microphone stays on, you can always see that it does.
+        let on = if self.ears.live { "  ·  listening" } else { "" };
+        set(ctrl(self.h, STEP), &format!("{s}{on}"));
     }
     fn draw_body(&self) {
         let body = &self.question.as_ref().map_or_else(|| whole(&self.answer, &self.sides, self.config.steps), |q| q.body.clone());
@@ -749,7 +757,7 @@ impl Panel {
                 win::voice::hush();
                 self.working = true;
                 self.answer.clear();
-                self.step = "Working".into();
+                self.step = self.ears.words.take().map_or("Working".into(), |w| format!("“{}”", crate::text::first(&w, 70)));
                 self.sides.retain(Beside::on);
                 self.listen();
             }
@@ -909,7 +917,10 @@ impl Panel {
             }
             SEND => {
                 let ask = text(ctrl(h, ASK));
-                if !ask.trim().is_empty() {
+                if let Some(on) = crate::said::live(&ask) {
+                    set(ctrl(h, ASK), "");
+                    self.live(on);
+                } else if !ask.trim().is_empty() {
                     set(ctrl(h, ASK), "");
                     self.send(Order::Ask(ask));
                 }
@@ -1049,6 +1060,7 @@ pub fn run(link: Link) -> Res<()> {
             escape: None,
             plans,
             phones,
+            ears: hearing::Hearing::new(h),
             things: vec![],
             spots: Default::default(),
         };
@@ -1135,6 +1147,19 @@ pub fn run(link: Link) -> Res<()> {
                         } else {
                             panel.open()
                         }
+                        continue;
+                    }
+                    hearing::KEY => {
+                        let k = [win::Key::Down, win::Key::Tap, win::Key::Held, win::Key::Up][msg.wParam.0.min(3)];
+                        if k == win::Key::Held {
+                            init(&mut panel)?;
+                        }
+                        panel.key(k);
+                        continue;
+                    }
+                    hearing::HEARD => {
+                        init(&mut panel)?;
+                        panel.heard();
                         continue;
                     }
                     MENU => {
@@ -1340,6 +1365,7 @@ pub fn demo() -> Res<()> {
     let plans = crate::engine::keeper(std::sync::Arc::new(WinShell::new()), file.clone())?;
     plans.add("water the plants", plans.rule("09:00", "every day", None, false)?, None, None)?;
     DEMO.store(true, Ordering::Relaxed);
+    crate::config::test();
     let r = run(Link { orders, events, plans: Some(plans) });
     let _ = std::fs::remove_file(file);
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("ronin-demo-{}", std::process::id())));

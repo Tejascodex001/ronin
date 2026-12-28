@@ -40,6 +40,12 @@ pub(super) enum Do {
     Connect,
     /// This phone may give commands no longer.
     Part(String, String),
+    /// Fetches his hearing, or leaves off.
+    Hear,
+    Live,
+    /// The text file with your own words.
+    Terms,
+    Deaf,
     Forget(String),
     /// The text file with all he remembers.
     Known,
@@ -142,6 +148,22 @@ fn phone(m: &Menu, p: &Panel) {
         });
     }
 }
+fn talk(m: &Menu, p: &Panel) {
+    let key = super::hearing::keys(&p.config.hotkey);
+    if crate::ear::here() {
+        m.say(&format!("Hold {key} and talk"));
+        m.tick("Keep listening", p.ears.live, Do::Live);
+        m.line();
+        m.add("Words he should know…", Do::Terms);
+        m.add("Remove his hearing…", Do::Deaf);
+    } else if p.getting() {
+        m.say("His hearing is on its way");
+        m.add("Leave off", Do::Hear);
+    } else {
+        m.say("He can't hear yet. It takes a small model on this PC; your voice never leaves it.");
+        m.add(&format!("Get his hearing ({})", crate::ear::size()), Do::Hear);
+    }
+}
 impl Panel {
     /// The phone's line, as the settings say. While it is on and you want so, the PC doesn't go to sleep by itself.
     pub(super) fn phone(&mut self) {
@@ -212,6 +234,7 @@ impl Panel {
                 m.tick("Show his pointer", p.config.pointer, Do::Pointer);
                 m.line();
             }
+            m.under("Talk to him", |s| talk(s, p));
             m.under("Schedule", |s| plans(s, p.plans.as_ref()));
             m.under("What he remembers", memories);
             m.under("Phone", |s| phone(s, p));
@@ -239,7 +262,7 @@ impl Panel {
             }
         })
     }
-    fn ask(&self, s: &str) -> bool {
+    pub(super) fn ask(&self, s: &str) -> bool {
         unsafe { MessageBoxW(Some(self.h), &HSTRING::from(s), w!("Ronin"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES }
     }
     /// The change is kept at once, so it is still so tomorrow.
@@ -290,6 +313,22 @@ impl Panel {
                         self.tell(&e)
                     }
                 }
+            }
+            Do::Hear if self.getting() => self.leave_hearing(),
+            Do::Hear => self.get_hearing(),
+            Do::Live => self.live(!self.ears.live),
+            Do::Deaf => {
+                if self.ask("Remove his hearing from this PC? You can get it again at any time.") {
+                    self.lose_hearing()
+                }
+            }
+            Do::Terms => {
+                let f = crate::terms::file();
+                if !f.exists() {
+                    let _ = std::fs::create_dir_all(crate::config::dir());
+                    let _ = std::fs::write(&f, "# One word or name per line, as it is written. Behind a colon, how it is misheard:\r\n# Kubernetes: cooper netties, cuber needs\r\n");
+                }
+                self.look_into(f)
             }
             Do::Log => {
                 if !trail::file().exists() {

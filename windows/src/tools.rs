@@ -116,6 +116,7 @@ pub const ALL: &[Tool] = tools! {
     big "test_site" "Test a whole website or web app fast. With only url it walks through all pages at computer and phone size, and answers with their controls and all that is broken. With plan it runs all your checks by itself, each in a fresh browser, and answers which are wrong and what the page showed then. So for any test bigger than a few clicks: first url alone, then ONE plan with every check you can think of (each function, wrong and empty input, limits, phone size), then test_page only to look closer at what went wrong." ["url" "string" "Address or full path of the front page" true, "plan" "string" "Plain lines, for example:\n# Sign up works (both)\nopen /signup\ntype Email = a@b.co\nchoose Country = India\nclick Sign up\nsee Welcome\nnot see Error\nA new # line starts the next check; (phone) or (both) sets the size. Other lines: press enter, value Total = 12 (or on, off, disabled, empty), count Apple = 2, at /home, wait 2, back, reload. Lines under \"# before each\" come first in every check, such as signing in. Names are those of the controls; every check ends with what must be seen." false]
     big "switch_brain" "Change which AI model answers the user in Ronin, when they ask for that: \"use Claude 2\", \"go back to DeepSeek\". This is about you, not about a setting in another app. Never look for files or windows to do it." ["name" "string" "Such as Claude 2 or DeepSeek" true, "always" "boolean" "true when they want it as the default, also tomorrow" false]
     big "stronger_brain" "Pass this job to a stronger AI model of the user's, which has the same tools and goes on from here. Call it at once, before you begin, for real programming, such as finding a bug in a project or building a feature, and for long work: over all or many of something, a full report, table or slide deck from several sources, or a plan with many conditions. And later when several really different ways failed, before you tell the user that you couldn't. Not for a question, a command, opening or finding something, one form, a short text, a small script, or testing a site: those are yours. The app asks the user when it has to." ["found" "string" "What you already know that helps, in a few words" false]
+    big "teach_word" "Teach how a name or term is spelled, when the user says you keep mishearing or misspelling it." ["write" "string" "The right spelling" true, "heard" "string" "How it was misheard, separated by commas" false]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -718,6 +719,14 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
                 return "That is known already.".into();
             }
             append(&config::dir().join("memory.md"), &f)
+        }
+        "teach_word" => {
+            let w = a.text("write");
+            if !outside::yours(&w, &h.talk) {
+                return "Not saved: the user didn't say this word. Ask them in your answer how it is written.".into();
+            }
+            let heard: Vec<String> = a.text("heard").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            done(crate::terms::add(&w, &heard), format!("Learned. From now on it is written \"{w}\"."))
         }
         "pc_status" => crate::pc::status(),
         "set_brightness" => match a.int("percent").map(|p| p.clamp(0, 100) as u32) {
