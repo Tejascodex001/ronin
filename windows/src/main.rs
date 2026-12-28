@@ -71,6 +71,10 @@ fn main() {
         });
     }
     #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--painted") {
+        std::process::exit(unsafe { probe::painted() }.is_err() as i32);
+    }
+    #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("--fixture") {
         std::process::exit(if unsafe { probe::fixture() }.is_ok() {
             0

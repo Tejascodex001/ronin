@@ -17,6 +17,7 @@ use windows::{
 
 pub(crate) mod glass;
 mod input;
+pub mod letters;
 mod picture;
 pub(crate) mod place;
 mod shell;
@@ -366,6 +367,16 @@ impl Desk for WinDesk {
     }
     fn picture(&mut self, id: u64, side: u32) -> Res<Vec<u8>> {
         self.call(Duration::from_secs(8), move |a| a.capture(id, side))
+    }
+    fn words(&mut self, id: u64) -> Res<Vec<(String, Rect)>> {
+        self.call(Duration::from_secs(8), move |a| {
+            let r = picture::bounds(check(id)?)?;
+            // A small window that says little is only a small window.
+            if r.right - r.left < 480 || r.bottom - r.top < 360 {
+                return Ok(vec![]);
+            }
+            letters::seen(a.safe(id)?, r.left, r.top)
+        })
     }
     fn press(&mut self, id: u64, item: u32, how: Press) -> Res<bool> {
         self.call(ACT, move |a| a.activate(id, item, how))

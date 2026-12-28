@@ -1,4 +1,4 @@
-use super::*;
+use super::{pictures::{Eyes, Page}, *};
 use std::collections::{HashMap, HashSet};
 mod font;
 use font::Font;
@@ -623,8 +623,35 @@ impl Doc<'_> {
     }
 }
 pub(super) fn pages(b: &[u8], out: &mut Output) -> Res<()> {
+    let mut eyes = Eyes::new(b);
+    match own(b, out, &mut eyes) {
+        // What I can't take apart Windows may still be able to show, and then it can be read like a scan.
+        Err(e) if e != BIG && !out.seen && !out.cut => scan(out, &mut eyes).unwrap_or(false).then_some(()).ok_or(e),
+        r => r,
+    }
+}
+fn scan(out: &mut Output, eyes: &mut Eyes) -> Res<bool> {
+    let n = eyes.count()?;
+    for i in out.p.from.max(1) - 1..n {
+        match eyes.page(i) {
+            Page::Words(t) => {
+                if !out.add("Page", i + 1, n, "", &t) {
+                    break;
+                }
+            }
+            Page::Later => {
+                out.later(i + 1);
+                break;
+            }
+            Page::No(e) => return Err(e),
+        }
+    }
+    Ok(out.seen)
+}
+fn own(b: &[u8], out: &mut Output, eyes: &mut Eyes) -> Res<()> {
     let doc = Doc::load(b)?;
     let pages = doc.order()?;
+    let mut blind = None;
     let mut budget = 96 << 20;
     let (mut lost, mut letters, mut strange) = (false, 0, 0);
     for (i, (page, res)) in pages.iter().enumerate() {
@@ -657,8 +684,25 @@ pub(super) fn pages(b: &[u8], out: &mut Output) -> Res<()> {
             }
             lost = true
         }
-        letters += text.chars().filter(|c| c.is_alphanumeric()).count();
-        strange += text.chars().filter(|&c| c == '�').count();
+        let mut good = text.chars().filter(|c| c.is_alphanumeric()).count();
+        let mut bad = text.chars().filter(|&c| c == '�').count();
+        // Hardly a letter, but something is drawn: a scan, or letters that are only shapes. An empty page stays empty.
+        if (good < 20 || bad > good) && !out.cut && blind.is_none() && (bad > good || buf.len() > 3000 || buf.windows(3).any(|w| w == b" Do")) {
+            match eyes.page(i) {
+                Page::Words(t) if t.chars().filter(|c| c.is_alphanumeric()).count() > good => {
+                    (good, bad) = (t.len(), 0);
+                    text = t
+                }
+                Page::Words(_) => {}
+                Page::Later => {
+                    out.later(i + 1);
+                    break;
+                }
+                Page::No(e) => blind = Some(e),
+            }
+        }
+        letters += good;
+        strange += bad;
         for (a, b) in [("ﬁ", "fi"), ("ﬂ", "fl"), ("ﬀ", "ff"), ("ﬃ", "ffi"), ("ﬄ", "ffl"), ("\u{ad}", "")] {
             if text.contains(a) {
                 text = text.replace(a, b)
@@ -668,6 +712,9 @@ pub(super) fn pages(b: &[u8], out: &mut Output) -> Res<()> {
         if !out.add("Page", i + 1, pages.len(), "", &clean) && out.seen {
             break;
         }
+    }
+    if let (Some(e), false) = (&blind, out.seen) {
+        return Err(format!("This PDF is only pictures of pages. {e}"));
     }
     if strange > letters {
         return Err("This PDF has no text in it that can be read, only the shapes of its letters.".into());

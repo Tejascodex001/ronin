@@ -57,6 +57,8 @@ fn browser(stop: &Stop) -> Result<Arc<Browser>, String> {
 }
 
 /// Where a page may go by itself. `Err` holds the note for it, empty when there is none.
+/// A browser started for the first time on a slow disk needs a while for its first page.
+const FIRST: Duration = Duration::from_secs(40);
 type Way = fn(&Page, &Url, bool) -> Result<(), String>;
 pub struct Page {
     ws: Ws,
@@ -96,7 +98,7 @@ impl Page {
     pub fn new(stop: &Stop, phone: bool, way: Way) -> Result<Page, String> {
         let b = browser(stop)?;
         let wall = Wall::new(b.port)?;
-        let ws = Ws::connect(b.port, &b.path, stop, Duration::from_secs(15))?;
+        let ws = Ws::connect(b.port, &b.path, stop, FIRST)?;
         let mut p = Page {
             ws, stop: stop.clone(), next: 0, session: String::new(), target: String::new(), context: String::new(), frame: String::new(), world: None, doc: String::new(), agent: String::new(),
             loading: false, messages: 0, gone: false, form: String::new(), follow: None, way, notes: vec![], open: 0, failed: String::new(), status: 0, phone, url: None, root: None, wall, _browser: b,
@@ -105,7 +107,7 @@ impl Page {
         Ok(p)
     }
     fn begin(&mut self) -> Result<(), String> {
-        const S: Duration = Duration::from_secs(15);
+        const S: Duration = FIRST;
         let word = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
         self.agent = word(&self.call("Browser.getVersion", json!({}), S)?, "userAgent").replace("Headless", "");
         let way = format!("127.0.0.1:{}", self.wall.port);
@@ -140,7 +142,7 @@ impl Page {
     }
     pub fn shape(&mut self, phone: bool) -> Result<(), String> {
         self.phone = phone;
-        const S: Duration = Duration::from_secs(10);
+        const S: Duration = FIRST;
         let (w, h) = if phone { (390, 844) } else { (1280, 800) };
         self.call("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": if phone { 2 } else { 1 }, "mobile": false}), S)?;
         self.call("Emulation.setTouchEmulationEnabled", json!({"enabled": phone}), S)?;

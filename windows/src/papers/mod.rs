@@ -9,6 +9,7 @@ use std::{
 };
 mod office;
 mod pdf;
+mod pictures;
 mod rtf;
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,7 @@ pub enum Kind {
     Slides,
     OpenDocument,
     Rtf,
+    Picture,
     Old,
 }
 pub struct Part {
@@ -51,6 +53,7 @@ pub fn kind(path: &Path) -> Option<Kind> {
         "odt" | "ods" | "odp" => Some(OpenDocument),
         "rtf" => Some(Rtf),
         "doc" | "xls" | "ppt" => Some(Old),
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "tif" | "tiff" | "webp" | "heic" => Some(Picture),
         _ => None,
     };
     let mut f = match File::open(path) {
@@ -62,6 +65,9 @@ pub fn kind(path: &Path) -> Option<Kind> {
     let head = &b[..n];
     if head.starts_with(b"{\\rtf") {
         return Some(Rtf);
+    }
+    if pictures::is(head) {
+        return Some(Picture);
     }
     if head.starts_with(OLE) {
         return ext.or(Some(Old));
@@ -84,6 +90,17 @@ pub fn kind(path: &Path) -> Option<Kind> {
 }
 
 pub fn read(path: &Path, part: &Part, stop: &Stop) -> Res<String> {
+    see(path, part, stop).map(|r| r.0)
+}
+/// The same, and the picture itself as JPEG when the file is one.
+pub fn see(path: &Path, part: &Part, stop: &Stop) -> Res<(String, Option<Vec<u8>>)> {
+    let t = ask(path, part, stop)?;
+    Ok(match t.split_once('\0') {
+        Some((t, p)) => (t.into(), pictures::back(p)),
+        None => (t, None),
+    })
+}
+fn ask(path: &Path, part: &Part, stop: &Stop) -> Res<String> {
     if stop.load(Ordering::Relaxed) {
         return Err("Stopped.".into());
     }
@@ -105,7 +122,7 @@ pub fn read(path: &Path, part: &Part, stop: &Stop) -> Res<String> {
         let pair = crate::served::contained(&mut cmd, true).map_err(|_| BAD)?;
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_JOB_MEMORY;
-        info.JobMemoryLimit = 300 * 1024 * 1024;
+        info.JobMemoryLimit = 700 * 1024 * 1024;
         unsafe {
             SetInformationJobObject(
                 HANDLE(pair.1.as_raw_handle()),
@@ -193,7 +210,8 @@ fn here(request: impl Read) -> Res<String> {
         if b.len() > 64 * 1024 * 1024 {
             return Err(BIG.into());
         }
-        inner(k, &b, &p)
+        // Between the words and the picture stands a sign that no text has.
+        inner(k, &b, &p).map(|t| t.replace('\0', "")).and_then(|t| if k == Kind::Picture { pictures::with(t, &b) } else { Ok(t) })
 }
 
 fn inner(k: Kind, b: &[u8], p: &Part) -> Res<String> {
@@ -211,6 +229,7 @@ fn inner(k: Kind, b: &[u8], p: &Part) -> Res<String> {
     match k {
         Kind::Pdf => pdf::pages(b, &mut out)?,
         Kind::Rtf => out.lines(&rtf::parse(b)?),
+        Kind::Picture => return pictures::read(b, out),
         _ => office::read(k, b, &mut out)?,
     }
     if k == Kind::Pdf && !out.seen {
@@ -237,6 +256,11 @@ impl Output<'_> {
                 break;
             }
         }
+    }
+    /// The time is up before this page.
+    fn later(&mut self, page: usize) {
+        self.text.push_str(&format!("[The pages from {page} on are pictures, and reading those takes time. Go on with from {page}.]"));
+        (self.cut, self.seen) = (true, true);
     }
     fn add(&mut self, unit: &str, n: usize, total: usize, sheet: &str, s: &str) -> bool {
         self.seen |= !s.trim().is_empty();

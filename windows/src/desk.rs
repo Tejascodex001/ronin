@@ -118,6 +118,10 @@ pub trait Desk {
     fn look(&mut self, win: u64) -> Res<Look>;
     /// A picture of the window as PNG, made small enough that no side is over `side` pixels. Password fields are painted over.
     fn picture(&mut self, win: u64, side: u32) -> Res<Vec<u8>>;
+    /// The words that can be seen in a window that names nothing itself, such as a game or another computer's screen, and where each line stands.
+    fn words(&mut self, _win: u64) -> Res<Vec<(String, Rect)>> {
+        Ok(vec![])
+    }
     /// Uses a control of the last look. True when the window had to come forward.
     fn press(&mut self, win: u64, item: u32, how: Press) -> Res<bool>;
     /// Presses on a spot of the screen, in real pixels, only if `win` is the window at that spot.

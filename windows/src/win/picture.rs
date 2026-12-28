@@ -5,7 +5,7 @@ use windows::Win32::{
     Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
 };
 
-fn bounds(h: HWND) -> Res<RECT> {
+pub(super) fn bounds(h: HWND) -> Res<RECT> {
     let mut r = RECT::default();
     unsafe { GetWindowRect(h, &mut r).map_err(err)? }
     Ok(r)
@@ -65,7 +65,8 @@ fn pixels(id: u64, r: RECT) -> Res<RgbaImage> {
     }
 }
 impl Automation {
-    pub(super) fn capture(&mut self, id: u64, side: u32) -> Res<Vec<u8>> {
+    /// The window as it is, with every password painted over.
+    pub(super) fn safe(&mut self, id: u64) -> Res<RgbaImage> {
         let h = check(id)?;
         let before = self.read(id, false)?;
         let r = bounds(h)?;
@@ -117,8 +118,11 @@ impl Automation {
                 }
             }
         }
+        Ok(img)
+    }
+    pub(super) fn capture(&mut self, id: u64, side: u32) -> Res<Vec<u8>> {
         let mut out = std::io::Cursor::new(vec![]);
-        let mut img = DynamicImage::ImageRgba8(img);
+        let mut img = DynamicImage::ImageRgba8(self.safe(id)?);
         if img.width().max(img.height()) > side {
             img = img.thumbnail(side.max(1), side.max(1))
         }

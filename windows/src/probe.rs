@@ -169,6 +169,71 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ => DefWindowProcW(h, m, w, l),
     }
 }
+/// Like a game: it paints its words, and Windows knows of none of them.
+unsafe extern "system" fn paint(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    use windows::Win32::Graphics::Gdi::*;
+    static LEVEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    match m {
+        WM_LBUTTONDOWN => {
+            let (x, y) = ((l.0 & 0xffff) as i32, (l.0 >> 16 & 0xffff) as i32);
+            if (60..260).contains(&x) && (80..120).contains(&y) {
+                LEVEL.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = InvalidateRect(Some(h), None, true);
+            }
+            LRESULT(0)
+        }
+        WM_PAINT => {
+            let mut p = PAINTSTRUCT::default();
+            let dc = BeginPaint(h, &mut p);
+            FillRect(dc, &p.rcPaint, CreateSolidBrush(COLORREF(0x402810)));
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, COLORREF(0xf0f0f0));
+            let level = format!("Level {}", 7 + LEVEL.load(std::sync::atomic::Ordering::SeqCst));
+            for (t, y, size) in [("Start game", 80, 28), ("Options and sound", 180, 18), (level.as_str(), 280, 22)] {
+                let f = CreateFontW(-size, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
+                let old = SelectObject(dc, f.into());
+                let _ = TextOutW(dc, 60, y, &t.encode_utf16().collect::<Vec<_>>());
+                SelectObject(dc, old);
+                let _ = DeleteObject(f.into());
+            }
+            let _ = EndPaint(h, &p);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(h, m, w, l),
+    }
+}
+pub unsafe fn painted() -> windows::core::Result<()> {
+    let i = windows::Win32::System::LibraryLoader::GetModuleHandleW(None)?.into();
+    RegisterClassW(&WNDCLASSW { hInstance: i, lpszClassName: w!("RoninPainted"), lpfnWndProc: Some(paint), ..Default::default() });
+    CreateWindowExW(Default::default(), w!("RoninPainted"), w!("Painted words"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 760, 480, None, None, Some(i), None)?;
+    let mut msg = MSG::default();
+    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+        DispatchMessageW(&msg);
+    }
+    Ok(())
+}
+fn read_painted(d: &mut WinDesk) -> Res<()> {
+    let _host = own("--painted")?;
+    let h = find(d, "Painted words")?;
+    pause(400);
+    d.front(h)?;
+    let names = look(d, h, "painted")?;
+    ensure(!names.items.iter().any(|i| i.name.contains("Start")), "Windows knows those words by itself.")?;
+    let t = Instant::now();
+    let l = d.words(h)?;
+    println!("words of a painted window  {:.2?}  {l:?}", t.elapsed());
+    let at = |l: &[(String, Rect)], w: &str| l.iter().find(|x| x.0.contains(w)).map(|x| x.1).ok_or(format!("{w} was not read in {l:?}"));
+    at(&l, "Options and sound")?;
+    at(&l, "Level 7")?;
+    let r = at(&l, "Start game")?;
+    d.press_at(h, r.0 + r.2 / 2, r.1 + r.3 / 2, Press::Once)?;
+    pause(200);
+    at(&d.words(h)?, "Level 8").map(|_| ())
+}
 pub unsafe fn fixture() -> windows::core::Result<()> {
     let class = w!("RoninFixture");
     let instance = windows::Win32::System::LibraryLoader::GetModuleHandleW(None)?.into();
@@ -533,6 +598,7 @@ pub fn run() -> Res<()> {
     }
     test("wheel", &mut || controls(&mut d, "wheel"));
     test("numbers, rings and his pointer", &mut || controls(&mut d, "numbers, rings and his pointer"));
+    test("words that are only painted", &mut || read_painted(&mut d));
     test("to words in a list", &mut || controls(&mut d, "to words in a list"));
     test("to words in a long text", &mut || {
         let f = std::env::temp_dir().join(format!("ronin-long-{}.txt", std::process::id()));

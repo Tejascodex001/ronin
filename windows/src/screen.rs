@@ -1,6 +1,6 @@
 //! Looking at windows and working in them. What the brain sees is a short list with numbers; a number stays with its control from look to look.
 //! After every act it is told only what is different now, so it needn't read the whole window again.
-use crate::desk::{Item, Look, Press, Sign, Way, Win};
+use crate::desk::{Item, Look, Press, Rect, Sign, Way, Win};
 use crate::everyday;
 use crate::text::{first, has, letters, words, Args};
 use crate::tools::{failed, Hands, NO};
@@ -226,9 +226,37 @@ pub fn arrange(h: &mut Hands, a: &Args) -> String {
     }
     h.desk().and_then(|d| d.place(w.id, spot)).map_or_else(failed, |_| format!("{} is {said}.", w.app))
 }
+/// It names next to nothing, like a game or a window onto another computer. What Windows can read in its picture is all there is.
+fn silent(l: &Look) -> bool {
+    !l.cut && !l.win.locked && !l.items.iter().any(|i| i.writes || i.password || i.kind == "document") && l.items.iter().filter(|i| !i.name.trim().is_empty()).count() <= 10
+}
+fn add_word(l: &mut Look, t: String, at: Rect) {
+    let (x, y) = (at.0 + at.2 / 2, at.1 + at.3 / 2);
+    // One sign alone is mostly an icon misread, and what the window names itself is there already.
+    let there = |i: &Item| !i.name.trim().is_empty() && i.at.3 < 90 && x >= i.at.0 && x < i.at.0 + i.at.2 && y >= i.at.1 && y < i.at.1 + i.at.3;
+    if t.chars().filter(|c| c.is_alphanumeric()).count() > 1 && l.items.len() < 120 && !l.items.iter().any(there) {
+        l.items.push(Item { kind: WORD.into(), name: first(&t, 160).into(), enabled: true, works: true, at, depth: 1, ..Default::default() });
+    }
+}
+/// Words read in a picture: there is no control behind them that I know, only a spot.
+pub(crate) const WORD: &str = "word";
+/// Uses a thing of the last look.
+pub(crate) fn touch(h: &mut Hands, id: u64, i: &Item, how: Press) -> Result<bool, String> {
+    if i.kind == WORD {
+        calm(h)?;
+        return h.desk()?.press_at(id, i.at.0 + i.at.2 / 2, i.at.1 + i.at.3 / 2, how);
+    }
+    h.desk()?.press(id, i.id, how)
+}
 /// Fresh eyes on a window; answers with the old look.
 pub(crate) fn again(h: &mut Hands, id: u64) -> Result<Option<Seen>, String> {
-    let look = h.desk()?.look(id)?;
+    let mut look = h.desk()?.look(id)?;
+    if silent(&look) {
+        // A window that can't be read this way stays as it is.
+        for (t, at) in h.desk()?.words(id).unwrap_or_default() {
+            add_word(&mut look, t, at);
+        }
+    }
     let old = h.screen.seen.remove(&id);
     h.screen.seen.insert(id, Seen::new(look, old.as_ref()));
     h.screen.now = Some(id);
@@ -465,7 +493,7 @@ fn click(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     }
     h.front.step(&format!("Pressing {}", if i.name.is_empty() { i.kind.as_str() } else { first(&i.name, 50) }));
     lead(h, id, &i)?;
-    h.desk()?.press(id, i.id, how)?;
+    touch(h, id, &i, how)?;
     let did = format!("Pressed {} \"{}\".", i.kind, first(&i.name, 80));
     Ok(if quiet { did } else { after(h, id, &did) })
 }
@@ -788,6 +816,32 @@ mod tests {
     use super::*;
     fn it(kind: &str, name: &str) -> Item {
         Item { kind: kind.into(), name: name.into(), works: true, enabled: true, ..Default::default() }
+    }
+    /// A game names none of its buttons. What can be read in its picture gets numbers like anything else.
+    #[test]
+    fn words_in_a_picture_can_be_pressed() {
+        struct Quiet;
+        impl crate::tools::Front for Quiet {
+            fn step(&self, _: &str) {}
+            fn words(&self, _: &str) {}
+            fn confirm(&self, _: &str, _: &str, _: bool) -> bool {
+                false
+            }
+            fn command(&self, _: &str) -> bool {
+                false
+            }
+        }
+        let mut h = Hands::new(Default::default(), std::sync::Arc::new(crate::fake::TestShell::default()), std::sync::Arc::new(Quiet), Default::default(), std::sync::Arc::new(|_| Ok(Box::new(crate::fake::TestDesk::silent()))));
+        let mut go = |n: &str, a: serde_json::Value| crate::tools::call(&mut h, n, &Args(a));
+        let r = go("look_at_screen", serde_json::json!({}));
+        assert!(r.contains("2 word \"Start game\"") && r.contains("4 word \"Level 0\"") && r.matches("Close").count() == 1 && !r.contains("\"x\""), "{r}");
+        let r = go("click", serde_json::json!({"item": 2}));
+        assert!(r.contains("Pressed word \"Start game\"") && r.contains("Level 1"), "{r}");
+        // Not without a Yes, and here nobody gives one.
+        let r = go("click", serde_json::json!({"item": 3}));
+        assert!(!r.contains("Pressed"), "{r}");
+        let r = go("type_text", serde_json::json!({"item": 2, "text": "a"}));
+        assert!(!r.contains("Wrote"), "{r}");
     }
     #[test]
     fn explorer_protocols_are_not_drive_paths() {

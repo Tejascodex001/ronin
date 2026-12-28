@@ -159,7 +159,7 @@ fn press(h: &mut Hands, n: usize, how: Press) -> String {
     };
     let name = if i.name.trim().is_empty() || words(&i.name).len() > 5 { format!("number {n}") } else { i.name.trim().to_string() };
     h.front.step(&format!("Pressing {name}"));
-    match h.desk().and_then(|d| d.press(t.win, now.id, how)) {
+    match screen::touch(h, t.win, &now, how) {
         Err(e) => format!("I couldn't press number {n}: {e}"),
         Ok(_) if now.writes => format!("The cursor is in {name}."),
         Ok(_) => format!("{} {name} in {}.", match how { Press::Once => "Clicked", Press::Twice => "Double-clicked", Press::Right => "Right-clicked" }, t.app),
@@ -170,7 +170,7 @@ fn pressable(l: &[Item]) -> Vec<Item> {
     let mut out: Vec<Item> = vec![];
     for i in l {
         let fits = i.enabled && !i.password && (i.works || i.writes) && i.at.2 >= 5 && i.at.3 >= 5;
-        if !fits || !["button", "link", "field", "checkbox", "radio", "menu", "tab", "item", "combo", "slider", "row", "cell", "image", "text"].contains(&i.kind.as_str()) || screen::person(&i.name) {
+        if !fits || !["button", "link", "field", "checkbox", "radio", "menu", "tab", "item", "combo", "slider", "row", "cell", "image", "text", screen::WORD].contains(&i.kind.as_str()) || screen::person(&i.name) {
             continue;
         }
         let same = |a: &Item| (a.at.0 - i.at.0).abs() < 4 && (a.at.1 - i.at.1).abs() < 4 && (a.at.2 - i.at.2).abs() < 8 && (a.at.3 - i.at.3).abs() < 8;

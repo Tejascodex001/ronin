@@ -85,8 +85,14 @@ pub struct TestDesk {
     ticked: bool,
     sent: u32,
     numbers: bool,
+    silent: bool,
 }
 impl TestDesk {
+    /// It names nothing, and only its picture has words.
+    #[cfg(test)]
+    pub fn silent() -> Self {
+        TestDesk { silent: true, ..Default::default() }
+    }
     fn win() -> Win {
         Win { id: 1, app: "Test".into(), exe: "test.exe".into(), title: "Test".into(), front: true, ..Default::default() }
     }
@@ -96,6 +102,10 @@ impl Desk for TestDesk {
         Ok(vec![Self::win()])
     }
     fn look(&mut self, _: u64) -> Res<Look> {
+        if self.silent {
+            let items = vec![Item { id: 1, kind: "button".into(), name: "Close".into(), enabled: true, works: true, at: (300, 0, 40, 20), ..Default::default() }];
+            return Ok(Look { win: Self::win(), url: None, items, cut: false });
+        }
         let it = |id, kind: &str, name: &str| Item { id, kind: kind.into(), name: name.into(), enabled: true, works: kind != "text", at: (10, 30 * id as i32, 200, 20), ..Default::default() };
         let mut items = vec![
             Item { writes: true, focused: true, value: self.field.clone(), ..it(1, "field", "Message") },
@@ -122,7 +132,13 @@ impl Desk for TestDesk {
         }
         Ok(false)
     }
-    fn press_at(&mut self, _: u64, _: i32, _: i32, _: Press) -> Res<bool> {
+    fn words(&mut self, _: u64) -> Res<Vec<(String, Rect)>> {
+        let l = [("Close", (302, 2, 30, 16)), ("Start game", (100, 100, 80, 20)), ("Delete saved game", (100, 140, 120, 20)), ("x", (5, 5, 9, 9))];
+        let l = l.into_iter().map(|(t, at)| (t.to_string(), at)).chain([(format!("Level {}", self.sent), (100, 200, 60, 20))]);
+        Ok(if self.silent { l.collect() } else { vec![] })
+    }
+    fn press_at(&mut self, _: u64, x: i32, y: i32, _: Press) -> Res<bool> {
+        self.sent += ((100..180).contains(&x) && (100..120).contains(&y)) as u32;
         Ok(false)
     }
     fn write(&mut self, _: u64, item: u32, text: &str, replace: bool) -> Res<String> {

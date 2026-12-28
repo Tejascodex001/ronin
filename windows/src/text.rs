@@ -114,3 +114,14 @@ fn too_much_to_look_through_is_no_crash() {
     assert_eq!(swap(&t, r#"<<-?\s*(['"]?)(\w+)\1[\s\S]*?\n\s*\2\b"#, " ").len(), t.len());
     assert_eq!(swap("a-b-c", "-", "+"), "a+b+c");
 }
+/// Readers put a space between any two signs. In Chinese and Japanese there is none.
+pub fn joined(t: &str) -> String {
+    let wide = |c: Option<&char>| c.is_some_and(|c| matches!(*c as u32, 0x3000..=0x30ff | 0x3400..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef));
+    let l: Vec<char> = t.trim().chars().collect();
+    l.iter().enumerate().filter(|(k, c)| **c != ' ' || !(wide(l.get(k.wrapping_sub(1))) && wide(l.get(k + 1)))).map(|x| x.1).collect()
+}
+#[test]
+fn chinese_has_no_gaps() {
+    assert_eq!(joined(" 会 议 室 2 号 "), "会议室 2 号");
+    assert_eq!(joined("Total due 5"), "Total due 5");
+}

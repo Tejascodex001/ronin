@@ -690,7 +690,7 @@ impl Brain {
                 self.tell(format!("{t}\n(The app: the user said this just now, while you work. Follow it from here on and still finish the job.{apart} Your answer must cover it.)"));
             }
             if let Some(p) = self.hands.picture.take().filter(|_| self.hands.eyes) {
-                self.now.push(json!({"role": "user", "content": [{"type": "text", "text": "The picture you asked for:"}, {"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{}", base64(&p))}}]}));
+                self.now.push(json!({"role": "user", "content": [{"type": "text", "text": "The picture you asked for:"}, {"type": "image_url", "image_url": {"url": format!("data:image/{};base64,{}", if p.starts_with(b"\xff\xd8") { "jpeg" } else { "png" }, base64(&p))}}]}));
                 pictures(&mut self.now, 12);
             }
         }

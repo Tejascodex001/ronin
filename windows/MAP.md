@@ -79,7 +79,7 @@ Read from the code of both apps on 28 December 2026.
 | Find files by name | Has | |
 | Find files by words inside | Partly | Text files only; Windows' own search index could do the rest |
 | Find the same file twice in a folder | Has | Compared byte by byte |
-| Read PDF, Word, Excel, PowerPoint, and pictures | Partly | All but pictures and scanned pages. OpenDocument and RTF too. Files with a password and the old .doc, .xls and .ppt are named as such, not read |
+| Read PDF, Word, Excel, PowerPoint, and pictures | Has | Pictures and scanned pages with Windows' own reader, on the PC. OpenDocument and RTF too. Files with a password and the old .doc, .xls and .ppt are named as such, not read |
 | Make and change Excel files | Has | Tables, formulas, a chart, new sheets. Formulas are worked out when Excel opens the file. Not yet tried in Microsoft Office itself |
 | Make letters and invoices as Word or PDF, change words in a Word file | Has | |
 | Make presentations, with free pictures | Has | PowerPoint files. Keynote files can't exist on Windows |
@@ -171,7 +171,7 @@ Things the Mac app doesn't do, because they belong to Windows.
 | A new desktop, the next and the previous one, show the desktop, all windows at a glance | Has |
 | Lock the screen when you ask | Has, not tried on a real PC |
 | Look for files in Windows' own search index | Missing |
-| Read text in pictures with Windows' own reader | Missing |
+| Read text in pictures with Windows' own reader | Has |
 | Notifications with buttons | Missing |
 | "Ask Ronin" in the right-click menu of files | Missing |
 | Install programs with winget | Missing |
