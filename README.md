@@ -224,3 +224,13 @@ To build the Android app: `cd android && ./gradlew assembleRelease`, copy the re
 `app/bench/tricks/` tests whether planted text can mislead him: `rules.py build-01/Ronin.app` checks the app's own rules in seconds, `run.py build-01/Ronin.app` does 30 real jobs with DeepSeek, one at a time.
 
 `web/` and the `.mjs` files are early tries at a 3D face, no longer used.
+
+## Thanks
+
+Ronin learned from three open projects. He took ideas from them, not code. Thank you to the people who made them.
+
+| Project | What Ronin learned from it |
+|---|---|
+| [Freefall](https://github.com/walidboulanouar/freefall), by the Freefall contributors (MIT) | Simple requests need no AI model: a search on a named site, going to a time in a video and opening a settings page run at once. Work goes on in the page that is already open, not in a second copy. Look at the screen again before saying "done". Many of the everyday requests Ronin is tested with come from its public test list. |
+| [Opensky](https://github.com/saadkamal/opensky), by Saad Kamal and the Opensky contributors (MIT) | Its 25 everyday tasks showed what to fix: scrolling and tabs now happen at once, equal buttons are told apart, and nothing is paid for unasked. How it runs a small model on your own computer, one look and one step at a time, led to Ronin's private mode. |
+| [TerpPilot](https://github.com/OnlyTerp/TerpPilot), by OnlyTerp (Apache-2.0) | "Show numbers": a number on everything that can be pressed, so you can say the number. |
