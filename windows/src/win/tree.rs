@@ -21,10 +21,20 @@ fn kind(t: i32) -> &'static str {
         _ => "group",
     }
 }
-unsafe fn cache(ui: &IUIAutomation2) -> windows::core::Result<IUIAutomationCacheRequest> {
+unsafe fn cache(
+    ui: &IUIAutomation2,
+    explorer: bool,
+) -> windows::core::Result<IUIAutomationCacheRequest> {
     let c = ui.CreateCacheRequest()?;
     c.SetTreeScope(TreeScope_Subtree)?;
-    c.SetTreeFilter(&ui.ControlViewCondition()?)?;
+    let controls = ui.ControlViewCondition()?;
+    if explorer {
+        // Ask Explorer to omit rows outside the viewport before marshalling their properties.
+        let visible = ui.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &false.into())?;
+        c.SetTreeFilter(&ui.CreateAndCondition(&controls, &visible)?)?;
+    } else {
+        c.SetTreeFilter(&controls)?;
+    }
     for p in [
         UIA_ControlTypePropertyId,
         UIA_NamePropertyId,
@@ -160,8 +170,8 @@ impl Automation {
         let start = Instant::now();
         self.trees.retain(|&w, _| pid(hwnd(w)) != 0);
         let ui = self.automation()?;
-        let c = unsafe { cache(&ui).map_err(err)? };
         let win = describe(h);
+        let c = unsafe { cache(&ui, win.exe == "explorer.exe").map_err(err)? };
         let chrome = class(h).starts_with("Chrome_WidgetWin");
         for attempt in 0..3 {
             let mut look = Look {
@@ -174,7 +184,7 @@ impl Automation {
                 o != h && GetAncestor(o, GA_ROOTOWNER) == h && pid(o) == pid(h)
             }));
             for root in roots {
-                if look.items.len() >= 400 || start.elapsed() > Duration::from_millis(1800) {
+                if look.items.len() >= 400 || start.elapsed() > Duration::from_millis(2350) {
                     look.cut = true;
                     break;
                 }
@@ -205,7 +215,7 @@ impl Automation {
                 while let Some((el, depth)) = todo.pop() {
                     visited += 1;
                     if look.items.len() >= 400
-                        || start.elapsed() > Duration::from_millis(1800)
+                        || start.elapsed() > Duration::from_millis(2350)
                         || visited > 2000
                         || depth > 100
                     {
