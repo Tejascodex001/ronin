@@ -141,7 +141,10 @@ fn place(h: HWND, id: i32, x: i32, y: i32, w: i32, height: i32) {
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
-        WM_CLOSE => show(h, false),
+        WM_CLOSE => {
+            win::voice::hush();
+            show(h, false)
+        }
         WM_DESTROY => PostQuitMessage(0),
         WM_COMMAND => {
             if w.0 >> 16 == 0 || w.0 >> 16 == CBN_SELCHANGE as usize {
@@ -229,11 +232,19 @@ struct Panel {
     answer: String,
     working: bool,
     settings: Option<settings::Editor>,
+    fetching: bool,
+    fetch_note: String,
     config: Config,
     step: String,
 }
 impl Panel {
     fn send(&self, order: Order) {
+        if matches!(
+            order,
+            Order::Ask(_) | Order::New | Order::Stop | Order::Quit
+        ) {
+            win::voice::hush()
+        }
         let _ = self.orders.send(order);
     }
     fn open(&self) {
@@ -330,8 +341,8 @@ impl Panel {
         }
         let d = unsafe { GetDpiForWindow(h) }.max(96) as i32;
         let (w, b) = (r.right * 96 / d, r.bottom * 96 / d);
-        if self.settings.is_some() {
-            settings::layout(h, w, b);
+        if let Some(editor) = &self.settings {
+            settings::layout(h, w, b, editor);
             return;
         }
         let asking = self.question.is_some();
@@ -407,11 +418,13 @@ impl Panel {
         let mut layout = true;
         match event {
             Event::Begun(_) => {
+                win::voice::hush();
                 self.working = true;
                 self.answer.clear();
                 self.step = "Working".into();
                 let orders = self.orders.clone();
                 self.escape = win::Escape::new(move || {
+                    win::voice::hush();
                     let _ = orders.send(Order::Stop);
                 })
                 .ok();
@@ -425,6 +438,9 @@ impl Panel {
                 layout = false
             }
             Event::Answer { text, by, .. } => {
+                if self.config.speak {
+                    win::voice::say(&text)
+                }
                 self.answer = text;
                 self.step = by;
             }
@@ -454,6 +470,10 @@ impl Panel {
                 if self.question.as_ref().is_some_and(|q| q.id == id) {
                     self.question = None
                 }
+            }
+            Event::Fetched { text, done, .. } => {
+                self.fetched(text, done);
+                return;
             }
             Event::Tried { brain, text, .. } => {
                 if self.settings.is_some() {
@@ -623,6 +643,8 @@ pub fn run(link: Link) -> Res<()> {
             answer: String::new(),
             working: false,
             settings: None,
+            fetching: false,
+            fetch_note: String::new(),
             escape: None,
         };
         let mut ready = false;
@@ -693,6 +715,7 @@ pub fn run(link: Link) -> Res<()> {
                     OPEN | TOGGLE => {
                         init(&mut panel)?;
                         if m == TOGGLE && IsWindowVisible(h).as_bool() {
+                            win::voice::hush();
                             show(h, false)
                         } else {
                             panel.open()
@@ -731,6 +754,7 @@ pub fn run(link: Link) -> Res<()> {
             if m == WM_KEYDOWN || m == WM_SYSKEYDOWN {
                 let key = msg.wParam.0;
                 if key == 27 {
+                    win::voice::hush();
                     show(h, false);
                     continue;
                 }

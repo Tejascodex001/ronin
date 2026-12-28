@@ -423,11 +423,16 @@ impl Brain {
             let asked = self.hands.talk.asked.clone();
             let end = turn >= LIMIT || stuck;
             if end {
-                self.tell(if stuck {
+                let t = if stuck {
                     "(The app: you keep doing the same thing with the same result, so the tools are off now. Say in plain words what is done, what is not, and what stopped you.)"
                 } else {
                     "(The app: you have run out of steps, so the tools are off now. Say in plain words what is done and what is not.)"
-                });
+                };
+                // Behind the last result: a new message would make a small brain on this computer read the whole job again.
+                match self.now.last_mut().filter(|l| small && is(l, "tool")) {
+                    Some(l) => l["content"] = json!(format!("{}\n{t}", text(l))),
+                    None => self.tell(t),
+                }
             }
             shorten(&mut self.now, z.lists.0, z.lists.1);
             squeeze(&mut self.now, z.job.0, z.job.1);
@@ -462,6 +467,10 @@ impl Brain {
             turn += 1;
             if self.halted() {
                 return Err(Trouble::Stopped);
+            }
+            // The tools are off. Whatever the server sends then, nothing more is done.
+            if end {
+                a.calls.clear();
             }
             // A call written as text that also stands in a page or file he read is a quote, and maybe a trap. It is not run.
             if !a.markup.is_empty() && self.copied(&a.markup) {
@@ -597,7 +606,7 @@ impl Brain {
                     seen.remove(0);
                 }
                 let n = seen.iter().filter(|s| **s == mark).count();
-                if n >= 6 {
+                if n >= if small { 4 } else { 6 } {
                     stuck = true;
                 } else if n >= 3 {
                     self.calm = 0;

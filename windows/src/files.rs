@@ -124,6 +124,18 @@ pub fn read(p: &Path, from: usize, to: Option<usize>) -> String {
     load(p).map_or_else(|e| e, |(t, _)| lines(&t, from, to))
 }
 
+/// A new file beside `p` that nobody had before: what stands there already is never touched.
+fn beside(p: &Path, name: &dyn Fn(u32) -> String) -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
+    for n in 1..1000 {
+        let to = p.with_file_name(name(n));
+        match std::fs::File::create_new(&to) {
+            Ok(f) => return Ok((to, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
+}
 /// The old version goes to the bin, once per answer. `new` holds the files he made himself in this answer: they need no copy.
 fn keep(p: &Path, kept: &mut HashSet<String>, shell: &dyn Shell) -> Result<bool, String> {
     if !kept.insert(paths::key(p)) || !p.exists() {
@@ -131,10 +143,13 @@ fn keep(p: &Path, kept: &mut HashSet<String>, shell: &dyn Shell) -> Result<bool,
     }
     let name = p.file_name().unwrap_or_default().to_string_lossy();
     let (stem, end) = name.rsplit_once('.').filter(|s| !s.0.is_empty()).map_or((&*name, String::new()), |(s, e)| (s, format!(".{e}")));
-    let copy = p.with_file_name(format!("{stem} (before Ronin){end}"));
-    let r = std::fs::copy(p, &copy).map_err(|e| e.to_string()).and_then(|_| shell.trash(&copy));
+    let r = beside(p, &|n| if n == 1 { format!("{stem} (before Ronin){end}") } else { format!("{stem} (before Ronin {n}){end}") }).map_err(|e| e.to_string()).and_then(|(copy, f)| {
+        drop(f);
+        std::fs::copy(p, &copy).map_err(|e| e.to_string()).and_then(|_| shell.trash(&copy)).inspect_err(|_| {
+            let _ = std::fs::remove_file(&copy);
+        })
+    });
     if let Err(e) = r {
-        let _ = std::fs::remove_file(&copy);
         kept.remove(&paths::key(p));
         return Err(format!("Nothing was changed: the old version could not be kept in the Recycle Bin ({e})."));
     }
@@ -143,8 +158,11 @@ fn keep(p: &Path, kept: &mut HashSet<String>, shell: &dyn Shell) -> Result<bool,
 /// Written beside it first, so a crash or a full disk can't leave half a file.
 fn save(p: &Path, b: &[u8]) -> Result<(), String> {
     let at = real(p);
-    let new = at.with_file_name(format!("{}.ronin-new", at.file_name().unwrap_or_default().to_string_lossy()));
-    let r = std::fs::write(&new, b).and_then(|_| {
+    let name = at.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let no = |e| format!("Nothing was saved in {}: {e}", short(p));
+    let (new, mut f) = beside(&at, &|n| format!("{name}.ronin-{n}")).map_err(no)?;
+    let r = std::io::Write::write_all(&mut f, b).and_then(|_| {
+        drop(f);
         if let Ok(m) = std::fs::metadata(&at) {
             std::fs::set_permissions(&new, m.permissions())?;
         }
@@ -152,7 +170,7 @@ fn save(p: &Path, b: &[u8]) -> Result<(), String> {
     });
     r.map_err(|e| {
         let _ = std::fs::remove_file(&new);
-        format!("Nothing was saved in {}: {e}", short(p))
+        no(e)
     })
 }
 fn count(t: &str) -> String {

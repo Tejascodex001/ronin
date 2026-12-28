@@ -12,6 +12,8 @@ path = "src/main.rs"
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 fancy-regex = "0.22"
+flate2 = "1"
+crc32fast = "1"
 url = "2"
 # TLS comes from the system (Schannel), so there is none of our own to load or carry.
 ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
@@ -22,8 +24,8 @@ image = {version="0.25", default-features=false, features=["png"]}
 windows-core = "0.101"
 windows = { version = "0.101", features = [
   "Win32_UI_Shell", "Win32_UI_Controls_RichEdit","Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_System_SystemInformation",
-  "Win32_Security_Credentials", "Win32_Media_Audio_Endpoints", "Win32_System_Com_StructuredStorage", "Win32_Storage_Xps", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem",
-  "Win32_System_JobObjects", "Win32_System_Power", "Win32_Security", "Win32_System_Pipes",
+  "Win32_Security_Credentials", "Win32_Media_Audio_Endpoints", "Win32_Media_Speech", "Win32_System_Com_StructuredStorage", "Win32_Storage_Xps", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem",
+  "Win32_Security_Cryptography", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Power", "Win32_Security", "Win32_System_Pipes",
   "Win32_Foundation", "Win32_System_Com", "Win32_System_Threading", "Win32_System_Ole", "Win32_System_Variant",
   "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_Graphics_Gdi",
 ] }
@@ -37,3 +39,10 @@ strip = true
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+
+[target.'cfg(not(windows))'.dependencies]
+sha2 = "0.10"
+libc = "0.2"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }

@@ -2,6 +2,7 @@
 use crate::brain::{Answer, Brain};
 use crate::config::Config;
 use crate::desk::{Res, Shell};
+use crate::local;
 use crate::tools::{Front, Hands, Maker};
 use crate::wire::{Stop, Wire};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -24,6 +25,12 @@ pub enum Order {
     Reload,
     /// Try out the brain with this name; `Event::Tried` comes back.
     Try(String),
+    /// Get the brain that runs on this computer; `Event::Fetched` tells how far it is.
+    Fetch,
+    /// Leave off getting it. What is here so far stays for the next time.
+    Unfetch,
+    /// Take it off the computer again.
+    Drop,
     Quit,
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +50,8 @@ pub enum Event {
     /// He is done with everything.
     Idle,
     Tried { brain: String, ok: bool, text: String },
+    /// `done`: nothing more follows. `ok`: the brain is here and ready.
+    Fetched { text: String, done: bool, ok: bool },
 }
 /// Sends to the core and wakes the panel up when something comes back.
 pub struct Link {
@@ -59,6 +68,8 @@ struct Shared {
     question: Mutex<Option<(u64, Sender<bool>)>>,
     count: AtomicU64,
 }
+/// Held while the brain for this computer is fetched or taken away.
+static GETTING: Mutex<()> = Mutex::new(());
 struct Stage {
     events: Mutex<Sender<Event>>,
     shared: Arc<Shared>,
@@ -109,7 +120,9 @@ fn wire(shell: &Arc<dyn Shell>, stop: Stop, front: Option<Arc<Stage>>) -> Wire {
     let s = shell.clone();
     let mut w = Wire::new(stop, Box::new(move |n| s.key(n)), false);
     w.note = Box::new(move |t| {
-        if let (Some(f), Some((n, _))) = (&front, t.trim().split_once(" stumbled, trying again")) {
+        if let (Some(f), Some(s)) = (&front, t.strip_prefix("  step: ")) {
+            f.step(s);
+        } else if let (Some(f), Some((n, _))) = (&front, t.trim().split_once(" stumbled, trying again")) {
             f.step(&format!("The line to {n} is bad, trying again"));
         }
     });
@@ -167,6 +180,7 @@ pub fn start(shell: Arc<dyn Shell>, make: Maker) -> Res<Link> {
         .name("orders".into())
         .stack_size(256 << 10)
         .spawn(move || {
+            let mut leave = Stop::default();
             while let Ok(o) = inbox.recv() {
                 match o {
                     Order::Ask(t) if t.trim().is_empty() => {}
@@ -214,8 +228,42 @@ pub fn start(shell: Arc<dyn Shell>, make: Maker) -> Res<Link> {
                             stage.send(Event::Tried { brain: name, ok, text });
                         });
                     }
+                    Order::Fetch => {
+                        // One at a time; the order that comes while it runs is only a second click.
+                        let Ok(one) = GETTING.try_lock() else { continue };
+                        drop(one);
+                        leave = Stop::default();
+                        let (stage, leave) = (stage.clone(), leave.clone());
+                        let _ = std::thread::Builder::new().stack_size(1 << 20).spawn(move || {
+                            let _one = GETTING.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut tell = |t: String| stage.send(Event::Fetched { text: t, done: false, ok: false });
+                            // Started once, so a part that is missing on this computer is known now and not at the first request.
+                            let r = local::get(&leave, &mut tell).and_then(|_| {
+                                tell("Trying it out".into());
+                                local::door(&leave, None, &|_| {}).map(|_| ()).map_err(|e| e.say())
+                            });
+                            let (text, ok) = match r {
+                                Ok(_) => ("The brain on this PC is ready.".into(), true),
+                                Err(_) if leave.load(SeqCst) => ("Left off. What is here stays for the next time.".into(), false),
+                                Err(e) => (e, false),
+                            };
+                            stage.send(Event::Fetched { text, done: true, ok });
+                        });
+                    }
+                    Order::Unfetch => leave.store(true, SeqCst),
+                    Order::Drop => {
+                        leave.store(true, SeqCst);
+                        let stage = stage.clone();
+                        let _ = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
+                            let _one = GETTING.lock().unwrap_or_else(|e| e.into_inner());
+                            let text = local::remove().err().unwrap_or_else(|| "The brain on this PC is gone.".into());
+                            stage.send(Event::Fetched { text, done: true, ok: false });
+                        });
+                    }
                     Order::Quit => {
                         stop.store(true, SeqCst);
+                        leave.store(true, SeqCst);
+                        local::end();
                         break;
                     }
                 }

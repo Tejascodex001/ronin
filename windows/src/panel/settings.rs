@@ -1,39 +1,41 @@
 use super::*;
-const PRESETS: [(&str, &str, &str); 10] = [
-    ("OpenAI", "https://api.openai.com/v1", "gpt-4.1-mini"),
+use crate::local;
+const PRESETS: [(&str, &str, &str); 11] = [
+    ("On this PC (private)", "", ""),
+    ("OpenAI", "https://api.openai.com/v1", "gpt-5.4-mini"),
     (
         "Anthropic",
         "https://api.anthropic.com/v1",
-        "claude-sonnet-4-6",
+        "claude-haiku-4-5-20251001",
     ),
     (
         "Gemini",
         "https://generativelanguage.googleapis.com/v1beta/openai",
-        "gemini-2.5-flash",
+        "gemini-3.5-flash-lite",
     ),
     (
         "OpenRouter",
         "https://openrouter.ai/api/v1",
-        "openai/gpt-4.1-mini",
+        "openai/gpt-5.4-mini",
     ),
-    ("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
+    ("DeepSeek", "https://api.deepseek.com/v1", "deepseek-flash"),
     (
         "Mistral",
         "https://api.mistral.ai/v1",
         "mistral-small-latest",
     ),
-    ("xAI", "https://api.x.ai/v1", "grok-4"),
+    ("xAI", "https://api.x.ai/v1", "grok-4.7"),
     (
         "Groq",
         "https://api.groq.com/openai/v1",
-        "llama-3.3-70b-versatile",
+        "openai/gpt-oss-20b",
     ),
     (
         "Together",
         "https://api.together.xyz/v1",
-        "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        "deepseek-ai/DeepSeek-V4.1-Flash-1017",
     ),
-    ("Ollama", "http://localhost:11434/v1", "llama3.2"),
+    ("Ollama", "http://localhost:11434/v1", "qwen3:4b"),
 ];
 pub(super) const LIST: i32 = 30;
 const UP: i32 = 31;
@@ -53,6 +55,7 @@ const START: i32 = 44;
 const TRY: i32 = 45;
 const SAVE: i32 = 46;
 const BACK: i32 = 47;
+const FETCH: i32 = 49;
 pub(super) const NOTE: i32 = 48;
 
 pub(super) struct Editor {
@@ -79,10 +82,43 @@ fn select(h: HWND, id: i32, i: usize) {
     send(ctrl(h, id), CB_SETCURSEL, i, 0);
 }
 impl Editor {
+    fn private(&self) -> bool {
+        self.minds.get(self.index).is_some_and(local::ours)
+    }
+    fn status(&self, h: HWND, fetching: bool, note: &str) {
+        let mut line = note.to_owned();
+        if self.private() {
+            let button = ctrl(h, FETCH);
+            let (caption, enabled) = if fetching {
+                ("Stop".into(), true)
+            } else if local::installed() {
+                ("Remove".into(), true)
+            } else {
+                match local::offer() {
+                    Ok(size) => (format!("Get it ({size})"), true),
+                    Err(e) => {
+                        line = e;
+                        ("Get it".into(), false)
+                    }
+                }
+            };
+            set(button, &caption);
+            unsafe {
+                let _ = EnableWindow(button, enabled);
+            }
+        }
+        if line.is_empty() {
+            line = "Ronin tries the first brain first. Leave a saved key blank to keep it.".into()
+        }
+        set(ctrl(h, NOTE), &line);
+    }
     fn read(&mut self, h: HWND) {
         if let Some(m) = self.minds.get_mut(self.index) {
             let val = |id| text(ctrl(h, id)).trim().to_owned();
             m.name = val(NAME);
+            if local::ours(m) {
+                return;
+            }
             m.url = val(URL);
             m.model = val(MODEL);
             m.kind = if current(h, KIND) == 1 {
@@ -106,7 +142,12 @@ impl Editor {
         let mind = self.minds.get(self.index);
         for id in [UP, DOWN, REMOVE, NAME, URL, MODEL, KIND, KEY, TRY] {
             unsafe {
-                let _ = EnableWindow(ctrl(h, id), mind.is_some());
+                let _ = EnableWindow(
+                    ctrl(h, id),
+                    mind.is_some()
+                        && !(matches!(id, URL | MODEL | KIND | KEY)
+                            && mind.is_some_and(local::ours)),
+                );
             }
         }
         let m = mind.cloned().unwrap_or_default();
@@ -121,7 +162,7 @@ impl Editor {
         select(h, KIND, (m.kind == "anthropic") as _);
     }
 }
-pub(super) fn layout(h: HWND, w: i32, b: i32) {
+pub(super) fn layout(h: HWND, w: i32, b: i32, editor: &Editor) {
     place(h, LIST, 18, 14, w - 260, 240);
     place(h, UP, w - 234, 12, 55, 30);
     place(h, DOWN, w - 175, 12, 68, 30);
@@ -143,6 +184,14 @@ pub(super) fn layout(h: HWND, w: i32, b: i32) {
             if id == KIND { 110 } else { 27 },
         );
     }
+    let offline = editor.private();
+    show(ctrl(h, KEY), !offline);
+    show(ctrl(h, 54), !offline);
+    if offline {
+        place(h, FETCH, 18, 230, w - 36, 31)
+    } else {
+        show(ctrl(h, FETCH), false)
+    }
     place(h, CAREFUL, 18, 309, 154, 28);
     place(h, SPEAK, 178, 309, 130, 28);
     place(h, START, 312, 309, w - 326, 28);
@@ -152,6 +201,13 @@ pub(super) fn layout(h: HWND, w: i32, b: i32) {
     }
 }
 impl Panel {
+    pub(super) fn fetched(&mut self, text: String, done: bool) {
+        self.fetching = !done;
+        self.fetch_note = text;
+        if let Some(e) = &self.settings {
+            e.status(self.h, self.fetching, &self.fetch_note)
+        }
+    }
     pub(super) fn edit(&mut self) -> Res<()> {
         if self.settings.is_some() {
             return Ok(());
@@ -164,7 +220,8 @@ impl Panel {
         for (id, s) in [
             (UP, "Up"),
             (DOWN, "Down"),
-            (REMOVE, "Remove"),
+            (REMOVE, "Unlist"),
+            (FETCH, "Get it"),
             (ADD, "&Add"),
             (BACK, "Cancel"),
             (TRY, "Save + &try"),
@@ -235,16 +292,18 @@ impl Panel {
         child(
             h,
             NOTE,
-            w!("STATIC"),
-            "Ronin tries the first brain first. Leave a saved key blank to keep it.",
-            0,
+            w!("EDIT"),
+            "",
+            WS_TABSTOP.0 | WS_VSCROLL.0 | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32,
         )?;
+        label(ctrl(h, NOTE), "Status");
         let editor = Editor {
             minds: self.config.minds.clone(),
             keys: vec![String::new(); self.config.minds.len()],
             index: 0,
         };
         editor.refresh(h);
+        editor.status(h, self.fetching, &self.fetch_note);
         self.settings = Some(editor);
         self.theme();
         Ok(())
@@ -273,6 +332,30 @@ impl Panel {
         let Some(e) = &mut self.settings else {
             return Ok(());
         };
+        if id == FETCH && e.private() {
+            if self.fetching {
+                self.send(Order::Unfetch)
+            } else if local::installed() {
+                if unsafe {
+                    MessageBoxW(
+                        Some(h),
+                        w!("Remove the downloaded brain from this PC?"),
+                        w!("Ronin"),
+                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
+                    )
+                } == IDYES
+                {
+                    self.send(Order::Drop)
+                }
+            } else {
+                local::offer()?;
+                self.fetching = true;
+                self.fetch_note = "Starting the download…".into();
+                e.status(h, true, &self.fetch_note);
+                self.send(Order::Fetch)
+            }
+            return Ok(());
+        }
         if !matches!(id, LIST | ADD | UP | DOWN | REMOVE | TRY | SAVE) {
             return Ok(());
         }
@@ -283,16 +366,20 @@ impl Panel {
             ADD => {
                 let (name, url, model) = PRESETS[current(h, PRESET).min(PRESETS.len() - 1)];
                 e.index = e.minds.len();
-                e.minds.push(Mind {
-                    name: name.into(),
-                    url: url.into(),
-                    model: model.into(),
-                    kind: if name == "Anthropic" {
-                        "anthropic"
-                    } else {
-                        "openai"
+                e.minds.push(if url.is_empty() {
+                    local::mind()
+                } else {
+                    Mind {
+                        name: name.into(),
+                        url: url.into(),
+                        model: model.into(),
+                        kind: if name == "Anthropic" {
+                            "anthropic"
+                        } else {
+                            "openai"
+                        }
+                        .into(),
                     }
-                    .into(),
                 });
                 e.keys.push(String::new());
             }
@@ -322,7 +409,9 @@ impl Panel {
                 };
                 let shell = WinShell::new();
                 for (j, m) in config.minds.iter().enumerate() {
-                    if m.name.is_empty() || m.url.is_empty() || m.model.is_empty() {
+                    if m.name.is_empty()
+                        || (!local::ours(m) && (m.url.is_empty() || m.model.is_empty()))
+                    {
                         return Err("Fill in the name, address and model.".into());
                     }
                     if config.minds[..j]
@@ -330,6 +419,9 @@ impl Panel {
                         .any(|v| v.name.eq_ignore_ascii_case(&m.name))
                     {
                         return Err("Give each brain its own name.".into());
+                    }
+                    if local::ours(m) {
+                        continue;
                     }
                     if e.keys[j].is_empty()
                         && shell.key(&m.name).is_some()
@@ -351,7 +443,7 @@ impl Panel {
                     win::startup(config.startup)?
                 }
                 for (m, k) in config.minds.iter().zip(&e.keys) {
-                    if !k.is_empty() {
+                    if !local::ours(m) && !k.is_empty() {
                         shell.set_key(&m.name, Some(k))?
                     }
                 }
@@ -361,6 +453,9 @@ impl Panel {
                 }
                 e.keys.iter_mut().for_each(String::clear);
                 set(ctrl(h, KEY), "");
+                if !config.speak {
+                    win::voice::hush()
+                }
                 self.config = config;
                 self.send(Order::Reload);
                 if id == TRY {
@@ -376,6 +471,8 @@ impl Panel {
             _ => {}
         }
         e.refresh(h);
+        e.status(h, self.fetching, &self.fetch_note);
+        self.layout();
         Ok(())
     }
 }

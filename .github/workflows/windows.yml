@@ -30,6 +30,9 @@ jobs:
         working-directory: windows
       - run: cargo test --release
         working-directory: windows
+      - name: What it needs from Windows
+        run: python bench/imports.py target/release/ronin.exe
+        working-directory: windows
       - name: Work real windows
         run: ./target/release/ronin.exe --probe
         working-directory: windows
@@ -50,3 +53,33 @@ jobs:
         with:
           name: panel
           path: windows/panel.png
+  brain:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Some of the test files for macOS have names that Windows doesn't allow, so only the folders needed here are fetched.
+      - name: Fetch
+        run: |
+          git init -q . && git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git config core.protectNTFS false && git config core.autocrlf false
+          git sparse-checkout set windows app/bench/tricks app/bench/providers
+          git fetch -q --depth 1 origin "$GITHUB_SHA" && git checkout -q FETCH_HEAD && ls
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            windows/target
+          key: win-${{ hashFiles('windows/Cargo.lock') }}
+          restore-keys: win-
+      - run: cargo build --release
+        working-directory: windows
+      - uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/Ronin/brain/*.gguf
+          key: brain-2b-1
+      - name: The brain on this PC
+        run: python bench/local.py target/release/ronin.exe
+        working-directory: windows

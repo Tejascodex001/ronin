@@ -56,10 +56,18 @@ pub fn run() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |n: &str| args.iter().any(|a| a == n);
     let value = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
-    if !["--said", "--tool", "--guard", "--ask", "--quick", "--check", "--show-config"].iter().any(|n| has(n)) {
+    if !["--said", "--tool", "--guard", "--ask", "--quick", "--check", "--show-config", "--get-brain", "--drop-brain"].iter().any(|n| has(n)) {
         return false;
     }
     config::test();
+    if has("--drop-brain") {
+        println!("{:?}", crate::local::remove());
+    }
+    if has("--get-brain") {
+        let t = std::time::Instant::now();
+        println!("{:?}", crate::local::offer());
+        println!("{:?}  ({:.1?})", crate::local::get(&Default::default(), &mut |t| println!("  step: {t}")), t.elapsed());
+    }
     for i in (0..args.len()).filter(|&i| args[i] == "--guard" && i + 1 < args.len()) {
         let c = &args[i + 1];
         println!("{} {c}", match crate::guard::verdict(c) { crate::guard::Verdict::Block(_) => "BLOCK", crate::guard::Verdict::Ask(_) => "ASKS ", _ if crate::guard::reads(c) => "LOOKS", _ => "RUNS " });
@@ -103,6 +111,9 @@ pub fn run() -> bool {
         }
         c.minds.extend(Config::from(&json!({"minds": l})).minds);
     }
+    if has("--local") {
+        c.minds.insert(0, crate::local::mind());
+    }
     if has("--show-config") {
         println!("{}", serde_json::to_string_pretty(&c.json()).unwrap_or_default());
     }
@@ -129,11 +140,18 @@ pub fn run() -> bool {
     }
     h.config = c;
     let mut b = Brain::new(h, wire, Default::default());
+    if has("--wake") {
+        b.wake();
+    }
     for i in (0..args.len()).filter(|&i| args[i] == "--ask" && i + 1 < args.len()) {
         let t = std::time::Instant::now();
         println!("YOU: {}", args[i + 1]);
         let a = b.answer(&args[i + 1]);
         println!("RONIN ({}): {}\n  ({:.2}s)", a.by, a.text, t.elapsed().as_secs_f64());
+        if let Some((p, w)) = crate::local::memory() {
+            println!("  local brain: {} MB of its own, {} MB in memory", p >> 20, w >> 20);
+        }
     }
+    crate::local::end();
     true
 }

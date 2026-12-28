@@ -1,0 +1,229 @@
+//! The helper has no window and lives only as long as Ronin.
+use crate::desk::Res;
+use std::{
+    io::{self, Read},
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+pub struct Served {
+    child: Mutex<Child>,
+    tail: Arc<Mutex<Vec<u8>>>,
+    private: Vec<String>,
+    reader: thread::JoinHandle<()>,
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
+}
+
+#[cfg(windows)]
+mod native {
+    use super::*;
+    use std::os::windows::{
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        process::CommandExt,
+    };
+    use windows::Win32::{
+        Foundation::HANDLE,
+        System::{Diagnostics::ToolHelp::*, JobObjects::*, ProcessStatus::*, Threading::*},
+    };
+
+    pub fn start(cmd: &mut Command, helper: bool) -> Res<(Child, OwnedHandle)> {
+        unsafe {
+            let handle =
+                CreateJobObjectW(None, None).map_err(|_| "Cannot make a job for the helper.")?;
+            let job = OwnedHandle::from_raw_handle(handle.0);
+            if helper {
+                let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                SetInformationJobObject(
+                    handle,
+                    JobObjectExtendedLimitInformation,
+                    &info as *const _ as _,
+                    size_of_val(&info) as _,
+                )
+                .map_err(|_| "Cannot set up the helper job.")?;
+            }
+            let mut child = cmd
+                .creation_flags(
+                    (CREATE_SUSPENDED
+                        | CREATE_NO_WINDOW
+                        | if helper { BELOW_NORMAL_PRIORITY_CLASS } else { Default::default() })
+                    .0,
+                )
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            // No code in the child can run before it belongs to the job.
+            if AssignProcessToJobObject(handle, HANDLE(child.as_raw_handle())).is_err()
+                || !resume(child.id())
+            {
+                let _ = child.kill();
+                let _ = WaitForSingleObject(HANDLE(child.as_raw_handle()), 500);
+                return Err("Cannot start the helper inside its job.".into());
+            }
+            Ok((child, job))
+        }
+    }
+    unsafe fn resume(pid: u32) -> bool {
+        let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) else {
+            return false;
+        };
+        let _list = OwnedHandle::from_raw_handle(list.0);
+        let mut item = THREADENTRY32 {
+            dwSize: size_of::<THREADENTRY32>() as _,
+            ..Default::default()
+        };
+        let mut next = Thread32First(list, &mut item);
+        while next.is_ok() {
+            if item.th32OwnerProcessID == pid {
+                let Ok(t) = OpenThread(THREAD_SUSPEND_RESUME, false, item.th32ThreadID) else {
+                    return false;
+                };
+                let _thread = OwnedHandle::from_raw_handle(t.0);
+                return ResumeThread(t) == 1;
+            }
+            next = Thread32Next(list, &mut item);
+        }
+        false
+    }
+    pub fn memory(child: &Child) -> (u64, u64) {
+        let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+        m.cb = size_of_val(&m) as _;
+        unsafe {
+            let _ =
+                GetProcessMemoryInfo(HANDLE(child.as_raw_handle()), &mut m as *mut _ as _, m.cb);
+        }
+        (m.PrivateUsage as _, m.WorkingSetSize as _)
+    }
+}
+fn drain(mut pipe: io::PipeReader, tail: Arc<Mutex<Vec<u8>>>) {
+    let mut buf = [0; 4096];
+    while let Ok(n @ 1..) = pipe.read(&mut buf) {
+        let mut v = tail.lock().unwrap();
+        let discard = (v.len() + n).saturating_sub(buf.len());
+        v.drain(..discard);
+        v.extend_from_slice(&buf[..n]);
+    }
+}
+/// Starts a program that belongs to a job from its first moment. A `helper` runs behind everything else and ends with us.
+#[cfg(windows)]
+pub fn contained(cmd: &mut Command, helper: bool) -> Res<(Child, std::os::windows::io::OwnedHandle)> {
+    native::start(cmd, helper)
+}
+impl Served {
+    pub fn start(exe: &Path, args: &[String], env: &[(&str, &str)]) -> Res<Served> {
+        let (read, write) = io::pipe().map_err(|e| e.to_string())?;
+        let mut cmd = Command::new(exe);
+        cmd.args(args)
+            .envs(env.iter().copied())
+            .stdin(Stdio::null())
+            .stdout(write.try_clone().map_err(|e| e.to_string())?)
+            .stderr(write);
+        let tail = Arc::new(Mutex::new(Vec::with_capacity(4096)));
+        let capture = tail.clone();
+        let reader = thread::Builder::new()
+            .spawn(move || drain(read, capture))
+            .map_err(|_| "Cannot read the helper's output.")?;
+        #[cfg(windows)]
+        let (child, job) = native::start(&mut cmd, true)?;
+        #[cfg(not(windows))]
+        let child = cmd.spawn().map_err(|e| e.to_string())?;
+        Ok(Self {
+            child: Mutex::new(child),
+            tail,
+            reader,
+            private: env
+                .iter()
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(_, v)| v.to_string())
+                .collect(),
+            #[cfg(windows)]
+            job: Some(job),
+        })
+    }
+    pub fn alive(&mut self) -> bool {
+        matches!(self.child.get_mut().unwrap().try_wait(), Ok(None))
+    }
+    pub fn memory(&self) -> (u64, u64) {
+        #[cfg(windows)]
+        {
+            native::memory(&self.child.lock().unwrap())
+        }
+        #[cfg(target_os = "macos")]
+        unsafe {
+            let mut m: libc::rusage_info_v2 = std::mem::zeroed();
+            let pid = self.child.lock().unwrap().id();
+            if libc::proc_pid_rusage(pid as _, libc::RUSAGE_INFO_V2, &mut m as *mut _ as _) == 0 {
+                (m.ri_phys_footprint, m.ri_resident_size)
+            } else {
+                (0, 0)
+            }
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            (0, 0)
+        }
+    }
+    pub fn words(&self) -> String {
+        let status = self.child.lock().unwrap().try_wait().ok().flatten();
+        // The process can exit before the last bytes have reached the reader.
+        if status.is_some() {
+            let start = Instant::now();
+            while !self.reader.is_finished() && start.elapsed() < Duration::from_millis(100) {
+                thread::sleep(Duration::from_millis(2))
+            }
+        }
+        let mut text = String::from_utf8_lossy(&self.tail.lock().unwrap())
+            .trim()
+            .to_owned();
+        for v in &self.private {
+            text = text.replace(v, "[private]")
+        }
+        match status {
+            Some(s) if s.code().map(|n| n as u32) == Some(0xc0000135) => {
+                let arch = if cfg!(target_arch = "aarch64") {
+                    "arm64"
+                } else {
+                    "x64"
+                };
+                format!("Exit code 0xC0000135. The Microsoft Visual C++ runtime is missing. Get it at https://aka.ms/vs/17/release/vc_redist.{arch}.exe")
+            }
+            Some(s) if !s.success() => format!(
+                "{}\n{text}",
+                s.code()
+                    .map_or_else(|| s.to_string(), |n| format!("Exit code {n}"))
+            ),
+            _ => text,
+        }
+    }
+}
+impl Drop for Served {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        drop(self.job.take());
+        let child = self.child.get_mut().unwrap();
+        let _ = child.kill();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(600) && matches!(child.try_wait(), Ok(None)) {
+            thread::sleep(Duration::from_millis(10))
+        }
+    }
+}
+
+#[test]
+fn last_lines() {
+    use std::io::Write;
+    let (read, mut write) = io::pipe().unwrap();
+    let tail = Arc::new(Mutex::new(vec![]));
+    let copy = tail.clone();
+    let t = thread::spawn(move || drain(read, copy));
+    write.write_all(&[b'a'; 18000]).unwrap();
+    write.write_all(b"last").unwrap();
+    drop(write);
+    t.join().unwrap();
+    let b = tail.lock().unwrap();
+    assert_eq!(b.len(), 4096);
+    assert!(b.ends_with(b"last"))
+}

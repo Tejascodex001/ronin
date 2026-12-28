@@ -11,53 +11,39 @@ use std::time::{Duration, Instant};
 const ROOM: usize = 13_000;
 
 #[cfg(windows)]
-struct Tree(windows::Win32::Foundation::HANDLE);
+struct Tree(std::os::windows::io::OwnedHandle);
 #[cfg(windows)]
 impl Tree {
-    /// Everything the command starts belongs to the same job, so all of it can be ended at once.
-    fn of(c: &Child) -> Option<Tree> {
-        use std::os::windows::io::AsRawHandle;
-        use windows::Win32::{Foundation::HANDLE, System::JobObjects::*};
-        unsafe {
-            let j = CreateJobObjectW(None, None).ok()?;
-            let t = Tree(j);
-            AssignProcessToJobObject(j, HANDLE(c.as_raw_handle())).ok()?;
-            Some(t)
-        }
-    }
     fn end(&self) {
         unsafe {
-            let _ = windows::Win32::System::JobObjects::TerminateJobObject(self.0, 1);
+            let _ = windows::Win32::System::JobObjects::TerminateJobObject(windows::Win32::Foundation::HANDLE(std::os::windows::io::AsRawHandle::as_raw_handle(&self.0)), 1);
         }
     }
 }
+/// Everything the command starts belongs to the same job from its first moment, so all of it can be ended at once.
 #[cfg(windows)]
-impl Drop for Tree {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = windows::Win32::Foundation::CloseHandle(self.0);
-        }
-    }
+fn begin(p: &mut Command) -> Result<(Child, Tree), String> {
+    crate::served::contained(p, false).map(|(c, j)| (c, Tree(j)))
+}
+#[cfg(not(windows))]
+fn begin(p: &mut Command) -> Result<(Child, Tree), String> {
+    p.spawn().map(|c| { let t = Tree(c.id()); (c, t) }).map_err(|e| e.to_string())
 }
 #[cfg(not(windows))]
 struct Tree(u32);
 #[cfg(not(windows))]
 impl Tree {
-    fn of(c: &Child) -> Option<Tree> {
-        Some(Tree(c.id()))
-    }
     fn end(&self) {
         let _ = Command::new("/bin/kill").args(["-9", &format!("-{}", self.0)]).stderr(Stdio::null()).status();
     }
 }
 #[cfg(windows)]
 fn shell(c: &str) -> Command {
-    use std::os::windows::process::CommandExt;
     let root = std::env::var("SystemRoot").unwrap_or("C:\\Windows".into());
     let mut p = Command::new(format!("{root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
     // The end code of the last program counts; without one, whether the last line worked.
     let c = format!("$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false; $global:LASTEXITCODE=0\n{c}\n$RoninOk=$?; if($LASTEXITCODE){{exit $LASTEXITCODE}}; if(!$RoninOk){{exit 1}}");
-    p.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &c]).creation_flags(0x0800_0000);
+    p.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &c]);
     p
 }
 #[cfg(not(windows))]
@@ -67,11 +53,13 @@ fn shell(c: &str) -> Command {
     p.args(["-c", c]).process_group(0);
     p
 }
-fn drain(mut r: impl Read + Send + 'static, into: Arc<Mutex<Vec<u8>>>) -> std::thread::JoinHandle<()> {
+fn drain(mut r: impl Read + Send + 'static, into: std::sync::Weak<Mutex<Vec<u8>>>) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut b = [0u8; 8192];
         while let Ok(n @ 1..) = r.read(&mut b) {
-            let mut v = into.lock().unwrap();
+            // Nobody waits for more: what a program left running still says is let go, but it can go on.
+            let Some(v) = into.upgrade() else { continue };
+            let mut v = v.lock().unwrap();
             v.extend_from_slice(&b[..n]);
             // The beginning of a huge output is let go; the end tells how it went.
             if v.len() > 2_000_000 {
@@ -92,18 +80,15 @@ pub fn run(c: &str, dir: &Path, seconds: u64, stop: &Stop, step: &dyn Fn(&str)) 
     for (k, _) in std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("RONIN_")) {
         p.env_remove(k);
     }
-    let mut child = match p.spawn() {
+    let (mut child, tree) = match begin(&mut p) {
         Ok(c) => c,
         Err(e) => return format!("Nothing was done: the command could not be started ({e})."),
     };
-    let tree = Tree::of(&child);
     let out = Arc::new(Mutex::new(vec![]));
-    let readers = [drain(child.stdout.take().unwrap(), out.clone()), drain(child.stderr.take().unwrap(), out.clone())];
+    let readers = [drain(child.stdout.take().unwrap(), Arc::downgrade(&out)), drain(child.stderr.take().unwrap(), Arc::downgrade(&out))];
     let (start, mut pause, mut told) = (Instant::now(), 5, 0);
     let end = |child: &mut Child| {
-        if let Some(t) = &tree {
-            t.end();
-        }
+        tree.end();
         let _ = child.kill();
         let _ = child.wait();
     };

@@ -3,6 +3,7 @@
 //! a model on your own computer then really stops working.
 use crate::address::{may_carry_key, place, REFUSED};
 use crate::config::Mind;
+use crate::local;
 use crate::quirks::{mine, Book, Quirks};
 use crate::repair::{self, Call, Found, Sieve};
 use crate::text::{first, groups, has, last};
@@ -96,12 +97,15 @@ pub enum Trouble {
     BadAddress(Mind),
     Small(Mind),
     Declined(Mind),
+    /// Said in full already.
+    Own(String),
 }
 impl Trouble {
     /// Plain words, and never the server's own text where that could hold a key.
     pub fn say(&self) -> String {
         match self {
             Trouble::Stopped => "Stopped.".into(),
+            Trouble::Own(t) => t.clone(),
             Trouble::Line(k, _) => match *k {
                 "slow" => "It didn't answer in time.",
                 "name" => "There is no computer with that address.",
@@ -228,6 +232,14 @@ impl Wire {
         }
         Ok(())
     }
+    /// The address, and what must stand above the question. The brain on this computer is started here when it sleeps.
+    fn door(&self, m: &Mind, ask: Option<&Value>) -> Result<(String, Vec<(&'static str, String)>), Trouble> {
+        if !local::ours(m) {
+            return Ok((m.url.clone(), self.headers(m)?));
+        }
+        let (url, key) = local::door(&self.stop, ask, &|t| (self.note)(&format!("  step: {t}")))?;
+        Ok((url, vec![("authorization", format!("Bearer {key}"))]))
+    }
     fn headers(&self, m: &Mind) -> Result<Vec<(&'static str, String)>, Trouble> {
         if place(&m.url).is_none() {
             return Err(Trouble::BadAddress(m.clone()));
@@ -292,8 +304,9 @@ impl Wire {
         b
     }
     fn post(&self, m: &Mind, q: &Quirks, body: &Value) -> Result<ureq::http::Response<ureq::Body>, Trouble> {
-        let mut r = self.agent.post(format!("{}{}", m.url, if m.kind == "anthropic" { "/messages" } else { "/chat/completions" })).header("content-type", "application/json");
-        for (k, v) in self.headers(m)? {
+        let (url, above) = self.door(m, Some(body))?;
+        let mut r = self.agent.post(format!("{url}{}", if m.kind == "anthropic" { "/messages" } else { "/chat/completions" })).header("content-type", "application/json");
+        for (k, v) in above {
             r = r.header(k, v);
         }
         if m.kind == "anthropic" && q.think {
@@ -411,13 +424,19 @@ impl Wire {
         }
         let (t0, mut since, mut a, mut sieve) = (Instant::now(), None::<Instant>, Reply::default(), Sieve::default());
         let (mut calls, mut blocks) = (BTreeMap::<i64, Call>::new(), BTreeMap::<i64, Value>::new());
-        let (mut got, mut raw) = (0u32, Vec::with_capacity(4096));
+        let (mut got, mut raw, mut total) = (0u32, Vec::with_capacity(4096), 0usize);
         let mut lines = BufReader::with_capacity(16 * 1024, r.into_body().into_reader());
         loop {
             raw.clear();
             match lines.by_ref().take(16_000_000).read_until(b'\n', &mut raw) {
                 Ok(0) => break,
-                Ok(_) => {}
+                Ok(n) => {
+                    // No answer is that long. A server that never ends must not fill the memory.
+                    total += n;
+                    if total > 64_000_000 {
+                        return Err(Trouble::Line("", "it sent far too much".into()).into());
+                    }
+                }
                 Err(_) if self.halted() => return Err(Trouble::Stopped.into()),
                 // What came is kept, and he is asked to go on from there.
                 Err(e) if !a.text.is_empty() => {
@@ -547,8 +566,9 @@ impl Wire {
 
     /// What the server says it can run: the name, and whether it can see and use tools where that is known.
     pub fn models(&self, m: &Mind, wait: f64) -> Result<Vec<Model>, Trouble> {
-        let mut r = self.agent.get(format!("{}/models{}", m.url, if m.kind == "anthropic" { "?limit=200" } else { "" })).config().timeout_global(Some(Duration::from_secs_f64(wait))).build();
-        for (k, v) in self.headers(m)? {
+        let (url, above) = self.door(m, None)?;
+        let mut r = self.agent.get(format!("{url}/models{}", if m.kind == "anthropic" { "?limit=200" } else { "" })).config().timeout_global(Some(Duration::from_secs_f64(wait))).build();
+        for (k, v) in above {
             r = r.header(k, v);
         }
         let r = r.call().map_err(|e| line(&e, &self.stop))?;
@@ -574,6 +594,10 @@ impl Wire {
             return;
         }
         let q = self.book.of(m);
+        if local::ours(m) {
+            local::warm(&self.stop, &self.body(m, &q, a, a.talk, a.effort, false));
+            return;
+        }
         let mut b = self.body(m, &q, a, &[json!({"role": "user", "content": "Hi"})], a.effort, false);
         b[&q.limit] = json!(1);
         if let Ok(r) = self.post(m, &q, &b) {

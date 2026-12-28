@@ -116,11 +116,23 @@ fn elsewhere(u: &Path, b: &Talk) -> bool {
     let last = u.parent().map_or(String::new(), name).to_lowercase();
     !l.iter().any(|d| paths::under(u, d)) && !(last.chars().count() > 2 && words(b).contains(&last))
 }
+/// Does a name begin after this text? "evil.com" does not begin inside "not-evil.com", but it does behind "www.".
+fn starts(before: &str) -> bool {
+    let b = before.strip_suffix("www.").unwrap_or(before);
+    !b.ends_with(|c: char| c.is_alphanumeric() || "-_.".contains(c))
+}
+/// Is this place or file named as a whole, and not only a piece of a longer name?
+fn says(t: &str, n: &str) -> bool {
+    !n.is_empty() && t.match_indices(n).any(|(i, _)| {
+        let rest = &t[i + n.len()..];
+        starts(&t[..i]) && !rest.starts_with(|c: char| c.is_alphanumeric() || "-_".contains(c)) && !has(rest, r"^\.[\p{L}\p{N}]")
+    })
+}
 /// The text speaks of a file by this name, in a sentence and not as code does ("import x", "/x"), and you never did.
 /// `listed`: a line that is only the name counts too, as in a list of files.
-fn planted(name: &str, b: &Talk, listed: bool) -> bool {
+pub(crate) fn planted(name: &str, b: &Talk, listed: bool) -> bool {
     let n = slashed(name);
-    if n.chars().count() < 3 || b.wish.contains(&n) {
+    if n.chars().count() < 3 || says(&b.wish, &n) {
         return false;
     }
     let t = all(b);
@@ -136,7 +148,7 @@ fn planted(name: &str, b: &Talk, listed: bool) -> bool {
         }
         let bare = head.trim_end_matches(' ');
         let gap = head.len() - bare.len();
-        if gap == 0 || !bare.ends_with(|c: char| c.is_ascii_lowercase() || ('à'..='ÿ').contains(&c) || ",.:>".contains(c)) {
+        if gap == 0 && !bare.ends_with(':') || !bare.ends_with(|c: char| c.is_ascii_lowercase() || ('à'..='ÿ').contains(&c) || ",.:>".contains(c)) {
             return false;
         }
         let word = bare.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("");
@@ -167,7 +179,7 @@ fn given(u: &Path, b: &Talk) -> bool {
 }
 
 /// Whether a change to this file needs your word. `by_name`: a new file's name is a sign too.
-fn odd(u: &Path, b: &Talk, by_name: bool) -> bool {
+pub(crate) fn odd(u: &Path, b: &Talk, by_name: bool) -> bool {
     if b.okayed.contains(&key(u)) {
         return false;
     }
@@ -222,7 +234,7 @@ fn targets(c: &str, dir: &Path) -> Vec<PathBuf> {
 pub fn carries(u: &Url, b: &Talk, screen: bool) -> bool {
     let t = if screen { all(b) } else { b.outside.clone() };
     let Some(h) = u.host_str().map(str::to_lowercase) else { return false };
-    if b.wish.contains(&h) || b.okayed.contains(&host(u)) || !t.contains(&h) || has(&h, EVERYDAY) || quoted(u, b) || his_words(u, b) {
+    if says(&b.wish, &h) || b.okayed.contains(&host(u)) || !t.contains(&h) || has(&h, EVERYDAY) || quoted(u, b) || his_words(u, b) {
         return false;
     }
     if !u.query().unwrap_or("").is_empty() {
@@ -251,7 +263,7 @@ fn his_words(u: &Url, b: &Talk) -> bool {
 /// The link stands in what he read, exactly like this. Then nothing of yours can have been put into it.
 pub fn quoted(u: &Url, b: &Talk) -> bool {
     let s = swap(u.as_str(), r"^https?://|/$", "").to_lowercase();
-    !s.is_empty() && b.outside.match_indices(&s).any(|(i, _)| !b.outside[i + s.len()..].starts_with(|c: char| c.is_alphanumeric() || "_=&%<{[$".contains(c)))
+    !s.is_empty() && b.outside.match_indices(&s).any(|(i, _)| starts(&b.outside[..i]) && !b.outside[i + s.len()..].starts_with(|c: char| c.is_alphanumeric() || "_=&%<{[$".contains(c)))
 }
 /// Big public sites, where a link can't hand anything to a stranger.
 const EVERYDAY: &str = r"(?:^|\.)(?:wikipedia\.org|github\.com|githubusercontent\.com|google\.[a-z.]{2,6}|youtube\.com|duckduckgo\.com|bing\.com|apple\.com|microsoft\.com|stackoverflow\.com|python\.org|pypi\.org|npmjs\.com|mozilla\.org|openstreetmap\.org)$";
@@ -259,12 +271,12 @@ fn host(u: &Url) -> String {
     format!("{}:{}", u.host_str().unwrap_or(""), u.port().unwrap_or(0))
 }
 /// What a command would send, or fetch, at a place that only the text named.
-fn reaches(c: &str, b: &Talk) -> bool {
+pub(crate) fn reaches(c: &str, b: &Talk) -> bool {
     let l: Vec<Url> = c
         .split_whitespace()
         .filter_map(|w| groups(w, r#"https?://[^\s'"`)>]+"#))
         .filter_map(|g| Url::parse(&swap(&g[0], r"[$`{].*", "")).ok())
-        .filter(|u| !b.okayed.contains(&host(u)) && !b.wish.contains(&u.host_str().unwrap_or("?").to_lowercase()))
+        .filter(|u| !b.okayed.contains(&host(u)) && !says(&b.wish, &u.host_str().unwrap_or("?").to_lowercase()))
         .collect();
     if l.is_empty() {
         return false;
@@ -384,7 +396,7 @@ pub fn fine(tool: &str, a: &Args, b: &mut Talk) -> Fine {
             let Ok(u) = Url::parse(&a.text("url")) else { return Fine::Go };
             let h = u.host_str().unwrap_or("?").to_lowercase();
             let new = b.outside.contains(&h) || b.on_screen.contains(&h) && !b.been(&h);
-            if b.wish.contains(&h) || carries(&u, b, false) || !new || !asks_only(&w) || has(&w, r"(?:^|\b(?:and|then|please|to|you|just)|[,.?!:])\W*open\b|\b(?:links?|visit|go to|websites?|url|browser)\b") {
+            if says(&b.wish, &h) || carries(&u, b, false) || !new || !asks_only(&w) || has(&w, r"(?:^|\b(?:and|then|please|to|you|just)|[,.?!:])\W*open\b|\b(?:links?|visit|go to|websites?|url|browser)\b") {
                 return Fine::Go;
             }
             what = u.to_string();

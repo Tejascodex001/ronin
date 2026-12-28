@@ -195,6 +195,11 @@ fn link(a: &Args) -> Result<Url, String> {
 const YOURS: &[&str] = &["read_file", "search_files", "list_folder", "find_files", "run_command", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
 const WINDOWS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
 
+/// A Yes for a command that names this file was for what stood in it then.
+fn changed(h: &mut Hands, p: &std::path::Path) {
+    let n = p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+    h.talk.okayed.retain(|k| !k.starts_with("command ") || !k.to_lowercase().contains(&n));
+}
 pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
     if let Some(t) = tool(name) {
         if let Some(n) = t.needs.iter().find(|n| n.3 && a.0.get(n.0).is_none_or(Value::is_null)) {
@@ -314,14 +319,17 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         }
         "write_file" => {
             front.step(&format!("Writing {}", short(&at("path"))));
+            changed(h, &at("path"));
             files::write(&at("path"), &a.body("text"), a.yes("add"), &mut h.kept, &*shell)
         }
         "edit_file" => {
             front.step(&format!("Changing {}", short(&at("path"))));
+            changed(h, &at("path"));
             files::edit(&at("path"), &a.body("old"), &a.body("new"), a.yes("all"), &mut h.kept, &*shell)
         }
         "move_file" => {
             front.step(&format!("Moving {}", short(&at("from"))));
+            changed(h, &at("to"));
             files::movefile(&at("from"), &at("to"))
         }
         "trash_file" => {

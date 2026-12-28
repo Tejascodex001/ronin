@@ -1,0 +1,52 @@
+# Ronin for Windows
+
+Ronin is a desktop assistant. Press **Ctrl+Alt+Space** to show or hide him.
+Type a request and press Enter. Esc hides the panel. To stop work, click
+**Stop** or press Esc twice quickly.
+
+## Getting started
+
+Build from source on Windows. Install stable Rust with the MSVC toolchain,
+the C++ build tools and the Windows SDK. In this folder, run
+`cargo build --release`. Start `target\release\ronin.exe`.
+
+Try “volume 30”, “open Downloads” or “set a timer for five minutes”.
+These work without a brain. Keep Ronin running for timers.
+
+For longer requests, open **Settings**, choose **On this PC (private)** and
+click **Add**. Click **Get it** to download the files, then **Save**.
+You can stop the download and resume it later. Alternatively, choose an
+online brain and enter its key. **Save + try** tests the selected brain.
+Ronin tries brains in order. If you want requests to stay on your PC,
+keep only the private brain in the list. Web searches still go online.
+
+## What to expect
+
+Ronin can work with files, look up pages, use the clipboard and operate
+controls in open windows. Some programs hide their controls. He cannot
+control a window running as administrator from a normal session.
+**Read aloud** uses the voice on your PC. There is no built-in microphone
+mode. Win+H uses Microsoft’s online dictation.
+
+**There is no sandbox on Windows.** Commands run with your permissions.
+Ronin shows commands in full and asks first, except for a short list of
+read-only commands and repeats you already approved for that request.
+Read the whole question before saying Yes. Use **Ask each time** for
+extra checks on window actions. A brain you use online can receive
+text and pictures from the work you ask Ronin to do.
+
+## Removing Ronin
+
+Turn off **Start with Windows** and save. Select the private brain and
+choose **Remove** to delete its download. **Unlist** only takes a brain
+out of the list. Quit Ronin from the tray.
+
+Delete the executable and any build folder you no longer need. Remove
+these items if you no longer want their contents.
+
+- `%APPDATA%\Ronin` holds settings, remembered facts and brain preferences.
+- `%LOCALAPPDATA%\Ronin\brain` holds downloaded files, partial downloads and cached instructions.
+- Windows Credential Manager holds keys under `Ronin/<name>`. Remove them under Windows Credentials.
+- `%USERPROFILE%\Documents\Ronin notes.md` holds your notes. Keep a copy if you need them.
+
+Removing Ronin does not undo changes he made to your files.

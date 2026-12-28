@@ -94,7 +94,7 @@ fn plain(x: f64) -> Option<String> {
     let w: Vec<&str> = w.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap_or("")).collect();
     Some(format!("{sign}{}{}", w.join(","), f.map_or(String::new(), |f| format!(".{f}"))))
 }
-fn maths(t: &str) -> Option<String> {
+pub(crate) fn maths(t: &str) -> Option<String> {
     let t = swap(t, r"^(?:what(?:'s| is)|how much is|calculate|compute) |[=?.]+$|(?<=\d),(?=\d{3}(?!\d))", "");
     // "2026-12-28" and "24/7" are no sums.
     if has(&t, r"^\d{1,4}([-/])\d{1,2}(\1\d{1,4})?$") {
@@ -109,6 +109,19 @@ fn maths(t: &str) -> Option<String> {
         return None;
     }
     plain(sum(&s)?)
+}
+pub(crate) fn note(t: &str) -> Option<String> {
+    let g = groups(t, r"^(?:note that |note: |(?:take|make) a note(?: that)?[:,]? )(.+)$")?;
+    let body = g[1].trim();
+    if body.is_empty() || has(body, r"[;?!]|\.\s|,\s*(?:please |now )?(?:open|close|play|set|send|start|stop|mute|quit|turn|tell|add|remind|write|delete|save)\b|^(?:what|why|how|when|where|who|which|whether|the difference)\b") {
+        return None;
+    }
+    Some(body.into())
+}
+fn folder(t: &str) -> Option<String> {
+    let g = groups(t, r"^open (?:my |the )?(desktop|documents|downloads|music|pictures|videos|home)(?: folder)?$")?;
+    let n = g[1].to_ascii_lowercase();
+    Some(if n == "home" { "~".into() } else { format!("~/{}{}", n[..1].to_ascii_uppercase(), &n[1..]) })
 }
 pub fn act(h: &mut Hands, said: &str) -> Option<String> {
     let t = swap(said.trim(), r"^(?:hey |ok(?:ay)? )?(?:ronin[, ]+)?(?:please |can you |could you )?|(?:,? please)?[.!?]*$", "");
@@ -128,14 +141,32 @@ pub fn act(h: &mut Hands, said: &str) -> Option<String> {
     if let Some(a) = maths(&t) {
         return Some(a);
     }
+    // Do not turn a question, a suggestion or two wishes into one action.
+    if has(said.trim(), r"[?？؟;\r\n&]|\.\.|(?:^|[, ])(?:can you|could you|would you|and|or|then|also|maybe|perhaps|possibly|probably|if|unless|instead|might|unsure|not sure|i think|i guess|should|don['’]t|do not)\b") {
+        return None;
+    }
+    if let Some(path) = folder(&t) {
+        return go("open_file", json!({"path":path}));
+    }
+    if let Some(g) = groups(&t, r"^(?:close|quit) (?:the )?([\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}?)(?: app)?$") {
+        let name = g[1].to_lowercase();
+        let windows = h.desk().ok()?.windows().ok()?;
+        let mut exact = windows.iter().filter(|w| w.app.to_lowercase() == name || w.exe.trim_end_matches(".exe") == name);
+        let w = exact.next()?;
+        if w.locked || w.app.is_empty() || exact.any(|other| other.exe != w.exe) {
+            return None;
+        }
+        return Some(tools::call(h, "quit_app", &Args(json!({"name":name}))));
+    }
     if has(&t, r"^(?:un-?mute|turn (?:the )?sound (?:back )?on)(?: (?:the )?(?:sound|pc|computer))?$") {
         return go("set_volume", json!({"mute": false}));
     }
     if has(&t, r"^(?:mute|turn (?:the )?sound off)(?: (?:the )?(?:sound|pc|computer))?$") {
         return go("set_volume", json!({"mute": true}));
     }
-    if let Some(g) = groups(&t, r"^(?:set |turn )?(?:the )?(?:volume|sound)(?: up| down)?(?: to)? (\d{1,3}) ?(?:%|per ?cent)?$") {
-        return go("set_volume", json!({"percent": g[1].parse::<u32>().ok()?.min(100)}));
+    if let Some(g) = groups(&t, r"^(?:set |turn )?(?:the )?(?:volume|sound)(?: (?:up|down) to| to)? ([0-9]{1,3}) ?(?:%|per ?cent)?$") {
+        let n = g[1].parse::<u32>().ok()?;
+        return if n <= 100 { go("set_volume", json!({"percent":n})) } else { None };
     }
     let up = has(&t, r"^(?:(?:turn )?(?:the )?(?:volume|sound) up|turn up the (?:volume|sound)|louder|turn it up|make it louder)$");
     if up || has(&t, r"^(?:(?:turn )?(?:the )?(?:volume|sound) down|turn down the (?:volume|sound)|quieter|turn it down|make it quieter)$") {
@@ -155,10 +186,11 @@ pub fn act(h: &mut Hands, said: &str) -> Option<String> {
     const COUNT: &str = r"(\d+(?:\.\d+)?|half an?|an?|[a-z]+(?:-five)?)[ -](second|minute|min|hour)s?";
     if let Some(g) = groups(&t, &format!(r"^(?:set |start )?(?:a |an )?timer (?:for |of )?{COUNT}$")).or_else(|| groups(&t, &format!(r"^(?:set |start )?(?:a |an )?{COUNT} timer$"))) {
         let n = number(&g[1])? * match g[2].to_lowercase().as_str() { "second" => 1.0 / 60.0, "hour" => 60.0, _ => 1.0 };
+        if !(n > 0.0 && n <= 1440.0) { return None; }
         return go("set_timer", json!({"minutes": n}));
     }
-    if let Some(g) = groups(&t, r"^(?:take a |make a )?note(?: that)?[:,]? (.{3,})$").filter(|_| has(&t, "^(?:take|make) |^note:")) {
-        return go("take_note", json!({"text": g[1]}));
+    if let Some(text) = note(&t) {
+        return go("take_note", json!({"text":text}));
     }
     if let Some(u) = crate::web::asked(&t) {
         return go("open_url", json!({"url": u.to_string()}));
@@ -168,13 +200,8 @@ pub fn act(h: &mut Hands, said: &str) -> Option<String> {
     if !t.to_lowercase().starts_with("go to") {
         let d = h.desk().ok()?;
         if let Some(a) = d.apps().ok()?.into_iter().find(|a| a.to_lowercase() == n) {
-            return Some(match d.open_app(&a) {
-                Ok(w) => {
-                    h.talk.saw_private = true;
-                    format!("{} is open.", w.app)
-                }
-                Err(e) => e,
-            });
+            let r = tools::call(h, "open_app", &Args(json!({"name":a})));
+            return Some(r.lines().next().unwrap_or_default().to_owned());
         }
     }
     let u = HOMES.iter().find(|x| has(&n, &format!("^(?:{})$", x.0))).map(|x| x.1.to_string()).or_else(|| has(&n, r"^(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|ai|in|co|app|edu|gov|co\.in|co\.uk)$").then(|| format!("https://{n}/")))?;
@@ -187,6 +214,39 @@ fn go_url(h: &mut Hands, u: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    struct Quiet;
+    impl tools::Front for Quiet {
+        fn step(&self, _: &str) {}
+        fn words(&self, _: &str) {}
+        fn confirm(&self, _: &str, _: &str, _: bool) -> bool { false }
+        fn command(&self, _: &str) -> bool { false }
+    }
+    fn hands() -> Hands {
+        use std::sync::Arc;
+        Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Box::new(|| Ok(Box::new(crate::fake::TestDesk::default()))))
+    }
+    #[test]
+    fn direct() {
+        let mut h = hands();
+        for q in ["louder", "quieter", "volume 35%", "mute", "unmute", "next", "previous", "pause", "play", "close Test", "quit Test", "set a timer for 3 minutes", "open Downloads"] {
+            assert!(act(&mut h, q).is_some(), "{q}");
+        }
+        assert_eq!(note("note that Meet at five").as_deref(), Some("Meet at five"));
+        assert_eq!(folder("Open my Downloads folder").as_deref(), Some("~/Downloads"));
+    }
+    #[test]
+    fn leave_to_the_brain() {
+        let mut h = hands();
+        for q in ["play dead", "open the door", "close to home", "note the difference between cats and dogs", "next week",
+            "mute?", "could you unmute", "volume 120", "volume up 10", "volume -20", "maybe louder", "quieter and pause",
+            "previous appointment", "play it twice", "pause the timer", "next and previous", "mute then open Downloads",
+            "quit Te", "close Test if idle", "close Test?", "close all", "do not quit Test", "open Downloads and Documents",
+            "open the Downloads file", "note that maybe tomorrow", "note that why is it late", "note that the train is late; mute",
+            "note that lunch is ready. Open Downloads", "note that x, send it", "note that", "note that a and b", "note that x\nplay",
+            "set a timer for 0 minutes", "set a timer for 30 hours", "set a timer for five", "timer for 3 minutes or 4", "lock the screen"] {
+            assert_eq!(act(&mut h,q),None,"{q}");
+        }
+    }
     #[test]
     fn sums() {
         for (q, a) in [("what's 12*7?", "84"), ("What is 15% of 240", "36"), ("1,200 plus 34.5", "1,234.5"), ("2^10", "1,024"), ("(3 + 4) x 5", "35"), ("10 / 4", "2.5"), ("-3 + 1", "-2"), ("7 minus 10", "-3")] {

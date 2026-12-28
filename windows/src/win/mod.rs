@@ -19,6 +19,7 @@ mod input;
 mod picture;
 mod shell;
 mod tree;
+pub mod voice;
 pub use input::{hotkey, Escape, Hotkey};
 pub use shell::{startup, WinShell};
 

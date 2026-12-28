@@ -10,8 +10,10 @@ mod config;
 mod desk;
 mod engine;
 mod fake;
+mod fetch;
 mod files;
 mod guard;
+mod local;
 mod outside;
 mod paths;
 mod pc;
@@ -21,6 +23,7 @@ mod quick;
 mod quirks;
 mod repair;
 mod screen;
+mod served;
 mod talk;
 mod text;
 mod tools;
@@ -75,3 +78,10 @@ fn main() {
 
 #[cfg(windows)]
 mod panel;
+
+#[cfg(not(windows))]
+#[path = "win/voice.rs"]
+mod voice;
+
+#[cfg(any(test, kani))]
+mod proofs;

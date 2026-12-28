@@ -111,6 +111,7 @@ def _():
 no = [list(jobs)[-1]]
 
 (tmp / 'm.json').write_text(json.dumps([{'id': 'a', 'name': 'Script', 'url': base + '/v1', 'model': 'script', 'kind': 'openai'}])); (tmp / 'k.json').write_text('{}')
+sys.stdout.reconfigure(errors='replace')
 bad = 0
 for said, (_, proof) in jobs.items():
     if only and not any(w in said for w in only): continue

@@ -1,0 +1,43 @@
+"""The brain that runs on the PC itself, measured on this machine: getting it, first start, later starts, each step, memory.
+python bench/local.py ronin.exe"""
+import os, re, subprocess, sys, time, pathlib
+sys.stdout.reconfigure(errors='replace', line_buffering=True)
+exe = os.path.abspath(sys.argv[1])
+read = pathlib.Path(os.environ['LOCALAPPDATA']) / 'Ronin' / 'brain' / 'read'
+ASKS = ['Write a note called shopping with milk and eggs', 'What did I ask you to buy?']
+bad = 0
+
+def run(what, args, extra='', wait=400):
+    e = dict(os.environ, RONIN_BRAIN='ronin-2b', RONIN_BRAIN_ARGS=extra)
+    t = time.time()
+    try:
+        r = subprocess.run([exe] + args, env=e, capture_output=True, timeout=wait)
+        out = (r.stdout + r.stderr).decode('utf-8', 'replace')
+    except subprocess.TimeoutExpired as x:
+        out = (x.stdout or b'').decode('utf-8', 'replace') + '\nTOO SLOW'
+    print(f'== {what}: {time.time() - t:.1f} s')
+    print('\n'.join('   ' + l[:260] for l in out.splitlines() if '%' not in l or 'step' not in l))
+    return out
+
+def ask(what, extra):
+    global bad
+    o = run(what, ['--local'] + [x for a in ASKS for x in ('--ask', a)], extra)
+    ok = 'take_note' in o or 'write_file' in o
+    ok &= bool(re.search(r'RONIN \(This PC\).*(milk|egg)', o.split('YOU: ' + ASKS[1])[-1], re.I | re.S))
+    print(f'   {"ok " if ok else "BAD"} {what}')
+    bad += not ok
+
+print('cores', os.cpu_count())
+o = run('get it', ['--get-brain'], wait=900)
+bad += 'Ok(())' not in o
+# Two threads: about what an old laptop has. The machine's processor is still a server's.
+for f in read.glob('*') if read.is_dir() else []:
+    f.unlink()
+ask('first time ever, 2 threads', '-t 2 -tb 2')
+ask('later start, 2 threads', '-t 2 -tb 2')
+ask('later start, 2 threads, not repacked', '-t 2 -tb 2 --no-repack')
+ask('later start, all threads', '')
+left = subprocess.run(['tasklist', '/fi', 'imagename eq llama-server.exe'], capture_output=True, text=True).stdout
+print('ok  nothing left running' if 'llama-server' not in left else 'BAD the server still runs')
+bad += 'llama-server' in left
+sys.exit(bad > 0)

@@ -96,14 +96,14 @@ pub fn project(p: &Path) -> Option<PathBuf> {
 /// Another computer, or a device such as \\.\C:. Only looking there can send your sign-in away.
 pub fn elsewhere(p: &Path) -> bool {
     let s = p.to_string_lossy();
-    s.starts_with(r"\\") || s.starts_with("//")
+    s.len() > 1 && s.bytes().take(2).all(|c| c == b'/' || c == b'\\')
 }
 /// Files that hold keys or passwords. They are never read, whoever asks.
 pub fn secret(p: &Path) -> bool {
     let k = key(p);
     // "name.txt::$DATA" and "name. " are other spellings of the same file on Windows.
     let k = if cfg!(windows) { swap(&k, r"(?<=.{3}):.*$|[. ]+(?=/|$)", "") } else { k };
-    has(&k, r"\.pem$|\.p12$|\.pfx$|\.kdbx$|\.keychain|\.key$|\.ppk$|id_rsa|id_ed25519|/\.ssh(/|$)|/\.aws(/|$)|/\.azure(/|$)|/\.gnupg(/|$)|/\.kube(/|$)|/\.netrc|/_netrc|/\.npmrc|/\.pypirc|/\.git-credentials|/\.docker/config|\.env(rc)?(\.(?!example$|sample$|template$)\w+)?$")
+    has(&k, r"\.pem$|\.p12$|\.pfx$|\.kdbx$|\.keychain|\.key$|\.ppk$|id_rsa|id_ed25519|(^|/)(\.(ssh|aws|azure|gnupg|kube)(/|$)|\.netrc|_netrc|\.npmrc|\.pypirc|\.git-credentials|\.docker/config)|\.env(rc)?(\.(?!example$|sample$|template$)[\w.-]+)?$")
         || has(&k, r"/microsoft/(credentials|protect|vault|crypto)(/|$)|/system32/config(/|$)|/(ntuser|usrclass)\.dat|/user data/.*(login data|cookies|local state|web data)|/firefox/profiles/|/config/systemprofile|/unattend(ed)?\.xml|/ronin/keys")
         || has(k.rsplit('/').next().unwrap_or(""), r"credential|secret|passwor[dt]|passwd|(?<![a-z])tokens?(?![a-z])") && !code(p)
 }

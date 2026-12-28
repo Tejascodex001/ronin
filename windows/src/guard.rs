@@ -14,7 +14,7 @@ pub enum Verdict {
 }
 
 /// Where a command starts, so a file or person called "john" is not taken for the tool of that name.
-const AT: &str = r#"(?:^|[;&|({=]|\b(?:then|do|else|xargs|env|exec|command|time|nohup|call|start|start-process|saps|cmd(?:\.exe)?\s+/\w)\s|-(?:command|c|filepath|file)\s+['"]?|\b(?:ba|z|da|k)?sh\s+(?:-\w+\s+)+['"])\s*(?:[&.]\s*)?['"]?(?:\S*[/\\])?"#;
+const AT: &str = r#"(?:^|[;&|({=`]|\b(?:then|do|else|xargs|env|exec|command|time|nohup|call|start(?:\s+(?:/\S+|"[^"]*"))*|start-process|saps|cmd(?:\.exe)?(?:\s+/\S+)+)\s|-(?:command|c|filepath|file)[\s:]+['"]?|\b(?:ba|z|da|k)?sh\s+(?:-\w+\s+)+['"])\s*(?:[&.]\s*)?['"]?(?:\S*[/\\])?"#;
 
 const BLOCKED: &[(&str, &str)] = &[
     (r"@(sudo|su|doas|runas|gsudo|psexec\w*)(\.exe)?\s|-verb\s*:?\s*['\x22]?runas|with administrator privileges", "it needs administrator rights, so only the user can run it, in a terminal of their own"),
@@ -72,10 +72,12 @@ pub fn verdict(c: &str) -> Verdict {
 fn bare(c: &str) -> String {
     let c = swap(c, r"[‘’‚‛]", "'");
     let c = swap(&c, r"[“”„]", "\"");
-    let c = swap(&c, r"[–—―]", "-");
+    let c = swap(&c, r"[‐‑‒–—―−]", "-");
     let c = swap(&c, r"[`\\^]\r?\n", " ");
     let c = swap(&c, r"[`^](?=\S)", "");
     let c = swap(&c, r#"['"]\s*\+\s*['"]"#, "");
+    // &('run'+'as') calls what stands in the brackets.
+    let c = swap(&c, r#"([&.]\s*)\(\s*['"]([^'"()]*)['"]\s*\)"#, "$1$2 ");
     // A backslash hides a letter in the shells of Unix only; on Windows it belongs to a path.
     let c = if cfg!(windows) { c } else { swap(&c, r"\\(?=\w)", "") };
     let c = swap(&c, r"[\r\n]+", "; ");
@@ -90,9 +92,9 @@ pub fn reads(c: &str) -> bool {
     const NEXT: &[&str] = &["select-object", "select", "sort-object", "sort", "measure-object", "measure", "format-table", "ft", "format-list", "fl", "format-wide", "group-object", "group", "out-string", "select-string", "findstr"];
     let c = c.trim();
     // Letters of other languages may stand in names, but no other signs: PowerShell takes some of them for quotes or a minus.
-    let plain = c.chars().all(|x| if x.is_ascii() { !";&$(){}<>#`%@!^\r\n\t\0".contains(x) } else { x.is_alphanumeric() });
+    let plain = c.chars().all(|x| if x.is_ascii() { !x.is_ascii_control() && !";&$(){}<>#`%@!^".contains(x) } else { x.is_alphanumeric() });
     // A colon only in "C:\", so HKLM:, Env: and Cert: stay closed. Two slashes at a start lead to another computer.
-    if !plain || c.len() > 400 || trips(c, r#"(?<![\s"'][a-z]):|:(?![/\\])|(^|[\s"',=:])[/\\]{2}|[/\\]\.\.?[/\\].*:"#) || matches!(verdict(c), Verdict::Block(_)) {
+    if !plain || c.len() > 400 || trips(c, r#"(?<![\s"'][a-z]):|:(?![/\\])|(^|[\s"',=:])[/\\]{2}|[/\\]\.\.?[/\\].*:"#) || verdict(c) != Verdict::Run {
         return false;
     }
     if c.matches('"').count() % 2 != 0 || c.matches('\'').count() % 2 != 0 || trips(c, r#""[^"]*\|[^"]*"|'[^']*\|[^']*'"#) {
@@ -122,6 +124,7 @@ pub fn reads(c: &str) -> bool {
 pub fn runs(p: &Path) -> bool {
     const L: &str = " exe msi msp msix msixbundle appx appxbundle appinstaller bat cmd com scr pif ps1 psm1 psd1 vbs vbe js jse wsf wsh hta cpl msc reg lnk url scf inf jar application gadget settingcontent-ms diagcab chm iso img vhd vhdx py pyw pyz rdp library-ms search-ms xll docm xlsm pptm dotm command tool sh zsh bash terminal pkg mpkg scpt workflow dmg ";
     let n = p.file_name().map_or(String::new(), |n| n.to_string_lossy().to_lowercase());
+    let n = n.rsplit(['/', '\\']).next().unwrap_or("");
     let n = n.split(':').next().unwrap_or("").trim_end_matches(['.', ' ']);
     n.rsplit_once('.').is_some_and(|(_, e)| L.contains(&format!(" {e} ")))
 }

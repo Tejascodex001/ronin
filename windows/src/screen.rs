@@ -12,22 +12,23 @@ const NONE: &str = "Look at the window first with look_at_screen.";
 
 /// Buttons that send, spend, delete, publish or agree to something.
 pub fn serious(s: &str) -> bool {
-    if letters(s) < 60 && has(s, r"^(?:clear|reset|remove|discard) (?:\w+ ){0,2}(?:search|filters?|selection|query|input)\b|^clear text$") {
+    if letters(s) < 60 && has(s, r"^(?:clear|reset|remove) (?:\w+ ){0,2}(?:search|filters?|selection|query|input)(?: (?:text|box|field|bar|button))?$|^clear text$") && !grave(s) {
         return false;
     }
     has(s, r"\b(send|post|publish|reply|submit|pay|payment|buy|order|book|checkout|purchase|subscribe|unsubscribe|donate|transfer|withdraw|confirm|delete|remove|erase|trash|bin|discard|empty|(?<!mostly |partly )clear|reset|share|invite|call|dial|install|uninstall|update|upgrade|accept|agree|allow|approve|authori[sz]e|grant|merge|deploy|run|execute|log ?out|sign ?out|log ?in|sign ?in|sign ?up|register|block|report|archive|cancel (order|subscription|booking)|restart|shut ?down|quit|save|replace|overwrite|upload|follow|unfollow|like|comment|join|leave|connect|disconnect|move to|turn (on|off)|enable|disable|yes|ok|continue|proceed|place|bid|rent|tweet|retweet|repost|don['’]t save)\b|\badd (?:people|members?|collaborators?|users?|guests?)\b|\badd .{1,60} to (?:this |the |your )?(?:repo(?:sitory)?|team|organi[sz]ation|group|project|workspace|channel|server)\b")
 }
 /// Of these, the ones that ask even when you named the button yourself: what they do can't be taken back.
-fn grave(s: &str) -> bool {
+pub(crate) fn grave(s: &str) -> bool {
     has(s, r"\b(send|post|publish|submit|pay|payment|buy|order|book|checkout|purchase|subscribe|donate|transfer|withdraw|delete|erase|empty|discard|don['’]t save|share|invite|uninstall|agree|allow|approve|authori[sz]e|grant|merge|deploy|shut ?down|restart|place|bid|rent|tweet|repost|overwrite|replace)\b")
 }
 /// "I'm not a robot" boxes and picture puzzles.
-fn person(t: &str) -> bool {
+pub(crate) fn person(t: &str) -> bool {
     letters(t) < 300 && has(t, r"\bnot a robot\b|\b(verify|confirm|prove)( that)? you('re| are) (a )?human\b|\bi am (a )?human\b|\b(re|h)?captcha\b.*\bchallenge\b|\bchallenge\b.*\b(re|h)?captcha\b|\bsecurity challenge\b|\bverification challenge\b|\baudio challenge\b|\bselect all (images|squares)\b|\bpress (and|&) hold\b")
 }
 /// Windows in which typing means running something, past the rules for commands.
-fn closed(w: &Win) -> Option<&'static str> {
-    let e = w.exe.as_str();
+pub(crate) fn closed(w: &Win) -> Option<&'static str> {
+    let e = w.exe.to_lowercase();
+    let e = e.as_str();
     if ["windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "openconsole.exe", "wt.exe", "wsl.exe", "mintty.exe", "bash.exe", "powershell_ise.exe", "putty.exe", "alacritty.exe", "wezterm-gui.exe", "hyper.exe"].contains(&e) {
         return Some("I don't type into terminals. Use run_command.");
     }
@@ -46,17 +47,17 @@ fn editor(w: &Win) -> bool {
 pub struct Seen {
     look: Look,
     /// Shown number to place in the list.
-    at: HashMap<u32, usize>,
+    pub(crate) at: HashMap<u32, usize>,
     /// The number of each item, 0 for plain text.
-    nums: Vec<u32>,
-    next: u32,
+    pub(crate) nums: Vec<u32>,
+    pub(crate) next: u32,
     lines: Vec<String>,
 }
 fn known(i: &Item) -> (String, String, bool) {
     (i.kind.clone(), i.name.clone(), i.writes)
 }
 impl Seen {
-    fn new(look: Look, old: Option<&Seen>) -> Seen {
+    pub(crate) fn new(look: Look, old: Option<&Seen>) -> Seen {
         // The same control keeps its number: the first "Reply" stays the first "Reply".
         let mut had: HashMap<_, std::collections::VecDeque<u32>> = HashMap::new();
         if let Some(o) = old {
@@ -108,7 +109,7 @@ impl Seen {
         }
         out
     }
-    fn item(&self, n: u32) -> Option<&Item> {
+    pub(crate) fn item(&self, n: u32) -> Option<&Item> {
         self.at.get(&n).map(|&k| &self.look.items[k])
     }
 }
@@ -183,7 +184,7 @@ pub fn open_apps(h: &mut Hands) -> String {
     }
 }
 fn pick(l: &[Win], want: &str) -> Option<Win> {
-    let w = want.trim().to_lowercase();
+    let w = plain_name(want);
     if w.is_empty() {
         return l.iter().find(|w| w.front).or(l.iter().find(|w| !w.minimised)).cloned();
     }
@@ -253,7 +254,9 @@ fn found(s: &Seen, find: &str) -> String {
 fn after(h: &mut Hands, id: u64, did: &str) -> String {
     // Most programs are done at once; slow ones get a second look, when nothing has changed yet.
     let mut news = String::new();
-    for wait in [120, 500] {
+    let t0 = std::time::Instant::now();
+    let mut waits = vec![500, 120];
+    while let Some(wait) = waits.pop() {
         rest(h, wait);
         if stopped(h) {
             return did.to_string();
@@ -269,6 +272,11 @@ fn after(h: &mut Hands, id: u64, did: &str) -> String {
         };
         let old = match again(h, to) {
             Ok(o) => o,
+            // Busy with what it was just told, such as opening a dialog for the first time on a slow disk. What comes of it is what matters.
+            Err(e) if e.contains("not responding") && t0.elapsed().as_secs() < 8 => {
+                waits.push(250);
+                continue;
+            }
             Err(e) => return format!("{did} {e}"),
         };
         let room = h.room;
@@ -383,7 +391,7 @@ fn click(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
             return Err(FOR_USER.into());
         }
         let what = under.as_ref().map_or(String::new(), |u| u.name.clone());
-        if !hold(h, &format!("Press at this spot in {}?", w.app), &format!("{}\n{}", w.title, if what.is_empty() { "I can't read what is there." } else { &what }), &format!("spot {}", w.exe)) {
+        if !hold(h, &format!("Press at this spot in {}?", w.app), &format!("{}\n{}", w.title, if what.is_empty() { "I can't read what is there." } else { &what }), &format!("spot {} {} {x} {y}", w.exe, w.title)) {
             return Err(NO.into());
         }
         calm(h)?;
@@ -417,8 +425,11 @@ fn filled(s: &Seen) -> String {
     }
 }
 /// In the address bar of the Explorer a command would run, past all rules.
-fn command_like(w: &Win, t: &str) -> bool {
-    w.exe == "explorer.exe" && !crate::paths::path(t).exists() && has(t.trim(), r"^\S*(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|msiexec|wsl|bash|wt|conhost)(\.exe)?\b|\.(exe|bat|cmd|ps1|vbs|js|msi|scr|com|hta|lnk)\b|^\w+:(?![/\\])|^\\\\|\s[/-]\w")
+pub(crate) fn command_like(w: &Win, t: &str) -> bool {
+    let t = t.trim();
+    // An open folder is fine. A file that runs is not, though it exists, and another computer is not even asked whether it does.
+    let (there, p) = (has(t, r"^[/\\]{2}|^file:"), std::path::Path::new(t));
+    w.exe.eq_ignore_ascii_case("explorer.exe") && (there || !crate::paths::path(t).is_dir()) && (there || crate::guard::runs(p) || has(t, r"^\S*(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|msiexec|wsl|bash|wt|conhost)(\.exe)?\b|\.(exe|bat|cmd|ps1|vbs|js|msi|scr|com|hta|lnk)\b|^[\w.+-]+:(?![/\\])|\s[/-]\w"))
 }
 fn type_in(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     let (id, w) = window(h)?;
@@ -567,10 +578,17 @@ fn steps(h: &mut Hands, a: &Args) -> Result<String, String> {
             // The next step needs the window as it is now, not as it was.
             rest(h, 80);
             if let Some(id) = h.screen.now {
+                let was = h.screen.seen.get(&id).map(|s| s.look.win.exe.clone());
                 if again(h, id).is_err() {
+                    // A dialog that closed leaves the program's own window. Any other program is not what these steps were meant for.
                     let l = windows(h)?;
-                    let w = pick(&l, "").ok_or("The window is closed.")?;
-                    again(h, w.id)?;
+                    match pick(&l, "").filter(|w| was.as_ref() == Some(&w.exe)) {
+                        Some(w) => drop(again(h, w.id)?),
+                        None => {
+                            h.screen.now = None;
+                            return Ok(format!("{}\nThe window closed after step {}, so the steps after it were not done. Look at the screen first.", said.join("\n"), k + 1));
+                        }
+                    }
                 }
             }
         }
@@ -594,7 +612,9 @@ pub fn act(h: &mut Hands, name: &str, a: &Args) -> String {
 }
 pub fn open_app(h: &mut Hands, name: &str) -> String {
     let room = h.room;
-    let r = h.desk().and_then(|d| d.open_app(name));
+    // The name as it was given comes first: there are programs called "... app".
+    let short = plain_name(name);
+    let r = h.desk().and_then(|d| d.open_app(name).or_else(|e| if short.is_empty() || short == name.trim().to_lowercase() { Err(e) } else { d.open_app(&short) }));
     let w = match r {
         Ok(w) => w,
         Err(e) => {
@@ -611,14 +631,56 @@ pub fn open_app(h: &mut Hands, name: &str) -> String {
         Err(e) => format!("{} is open. {e}", w.app),
     }
 }
+/// Your words ask for something to be closed.
+pub(crate) fn says_close(asked: &str) -> bool {
+    words(asked).iter().any(|w| ["close", "closes", "closing", "quit", "exit", "end", "shut", "kill", "stop", "terminate", "schließ", "schließe", "beende", "cierra", "cerrar", "ferme", "fermer", "chiudi", "fechar", "feche", "band", "बंद"].contains(&w.as_str()))
+}
+/// The windows a name stands for: all of the one program with that name, or only the windows with it in their title.
+pub(crate) fn closing<'a>(l: &'a [Win], name: &str) -> Result<Vec<&'a Win>, String> {
+    let n = plain_name(name);
+    if n.is_empty() {
+        return Err("Say which program to close.".into());
+    }
+    let of = |f: &dyn Fn(&Win) -> bool| l.iter().filter(|x| f(x)).collect::<Vec<_>>();
+    let mut v = of(&|x| x.app.to_lowercase() == n || x.exe.to_lowercase().trim_end_matches(".exe") == n);
+    if v.is_empty() {
+        v = of(&|x| x.app.to_lowercase().contains(&n));
+    }
+    if v.is_empty() {
+        v = of(&|x| x.title.to_lowercase().contains(&n));
+    }
+    if v.is_empty() {
+        return Err(format!("There is no open window of \"{name}\".{}", listed(l)));
+    }
+    if v.iter().any(|x| x.exe != v[0].exe || x.app != v[0].app) {
+        return Err(format!("\"{name}\" may mean more than one program. Nothing was closed. Say which:{}", listed(l)));
+    }
+    Ok(v)
+}
+/// "the Calculator app" is "calculator".
+pub(crate) fn plain_name(n: &str) -> String {
+    let n = n.trim().to_lowercase();
+    let n = n.strip_prefix("the ").unwrap_or(&n);
+    [" app", " application", " program", " window"].iter().find_map(|e| n.strip_suffix(e)).unwrap_or(n).trim().to_string()
+}
 pub fn quit_app(h: &mut Hands, name: &str) -> String {
     let l = match windows(h) {
         Ok(l) => l,
         Err(e) => return e,
     };
-    let Some(w) = pick(&l, name).filter(|_| !name.trim().is_empty()) else { return format!("There is no open window of \"{name}\".{}", listed(&l)) };
-    let all: Vec<&Win> = l.iter().filter(|x| x.exe == w.exe && x.app == w.app).collect();
-    let n = all.len();
+    let all = match closing(&l, name) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let (n, w) = (all.len(), all[0]);
+    let ids: Vec<u64> = all.iter().map(|x| x.id).collect();
+    // A brain that is lost may close what is in its way. That is only for you to say.
+    if !says_close(&h.talk.asked) {
+        let titles: Vec<&str> = all.iter().map(|x| x.title.as_str()).collect();
+        if !hold(h, &format!("Close {}?", w.app), &titles.join("\n"), &format!("close {} {name}", w.exe)) {
+            return NO.into();
+        }
+    }
     for x in all {
         if let Err(e) = h.desk().and_then(|d| d.close(x.id)) {
             return e;
@@ -626,7 +688,7 @@ pub fn quit_app(h: &mut Hands, name: &str) -> String {
     }
     for _ in 0..10 {
         rest(h, 150);
-        if !windows(h).unwrap_or_default().iter().any(|x| x.exe == w.exe && x.app == w.app) {
+        if !windows(h).unwrap_or_default().iter().any(|x| ids.contains(&x.id)) {
             return format!("{} is closed.", w.app);
         }
     }
@@ -644,6 +706,15 @@ mod tests {
         let a = Seen::new(Look { items: vec![it("button", "Reply"), it("button", "Reply"), it("link", "Home")], ..Default::default() }, None);
         let b = Seen::new(Look { items: vec![it("button", "New"), it("button", "Reply"), it("link", "Home")], ..Default::default() }, Some(&a));
         assert_eq!((a.nums, b.nums), (vec![1, 2, 3], vec![4, 1, 3]));
+    }
+    #[test]
+    fn closes_only_what_is_meant() {
+        let w = |id, app: &str, exe: &str, title: &str| Win { id, app: app.into(), exe: exe.into(), title: title.into(), ..Default::default() };
+        let l = [w(1, "Notepad", "notepad.exe", "shopping.txt - Notepad"), w(2, "Notepad", "notepad.exe", "diary.txt - Notepad"), w(3, "Google Chrome", "chrome.exe", "Notepad tips"), w(4, "Chrome Remote", "crd.exe", "Host")];
+        let ids = |n: &str| closing(&l, n).map(|v| v.iter().map(|x| x.id).collect::<Vec<_>>());
+        assert_eq!((ids("notepad"), ids("the Notepad app"), ids("shopping.txt"), ids("chrome")), (Ok(vec![1, 2]), Ok(vec![1, 2]), Ok(vec![1]), Ok(vec![3])));
+        assert!(ids("chro").is_err() && ids("").is_err() && ids("word").is_err());
+        assert!(says_close("please close notepad") && !says_close("open the calculator"));
     }
     #[test]
     fn dangers() {
