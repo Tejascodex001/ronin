@@ -96,13 +96,16 @@ fn plain(x: f64) -> Option<String> {
 }
 fn maths(t: &str) -> Option<String> {
     let t = swap(t, r"^(?:what(?:'s| is)|how much is|calculate|compute) |[=?.]+$|(?<=\d),(?=\d{3}(?!\d))", "");
+    // "2026-12-28" and "24/7" are no sums.
+    if has(&t, r"^\d{1,4}([-/])\d{1,2}(\1\d{1,4})?$") {
+        return None;
+    }
     if let Some(g) = groups(&t, r"^(\d+(?:\.\d+)?) ?(?:%|per ?cent) of (\d+(?:\.\d+)?)$") {
         return plain(g[1].parse::<f64>().ok()? * g[2].parse::<f64>().ok()? / 100.0);
     }
     let t = [(r" ?(?:times|multiplied by|×| x |(?<=\d)x(?=\d)) ?", "*"), (r" ?(?:divided by|÷) ?", "/"), (" ?plus ?", "+"), (" ?minus ?", "-"), (" ?to the power of ?", "^")].iter().fold(t, |t, (a, b)| swap(&t, a, b));
     let s: String = t.chars().filter(|c| !c.is_whitespace()).collect();
-    // "2026-12-28" and "24/7" are no sums.
-    if !has(&t, r"^[\d.+*/^() -]+$") || !has(&s, r"\d[)]*[+*/^-]") || has(&s, r"^\d{1,4}([-/])\d{1,2}(\1\d{1,4})?$") && !t.contains(' ') || has(&t, r"\d \d") {
+    if !has(&t, r"^[\d.+*/^() -]+$") || !has(&s, r"\d[)]*[+*/^-]") || has(&t, r"\d \d") {
         return None;
     }
     plain(sum(&s)?)
@@ -147,7 +150,7 @@ pub fn act(h: &mut Hands, said: &str) -> Option<String> {
             "previous" => "previous",
             _ => "play",
         };
-        return go("media", json!({"action": a}));
+        return go("media", json!({"action": a})).map(|r| if r.starts_with("The key was pressed") { format!("I pressed the {a} key.") } else { r });
     }
     const COUNT: &str = r"(\d+(?:\.\d+)?|half an?|an?|[a-z]+(?:-five)?)[ -](second|minute|min|hour)s?";
     if let Some(g) = groups(&t, &format!(r"^(?:set |start )?(?:a |an )?timer (?:for |of )?{COUNT}$")).or_else(|| groups(&t, &format!(r"^(?:set |start )?(?:a |an )?{COUNT} timer$"))) {

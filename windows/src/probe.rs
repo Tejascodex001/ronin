@@ -545,7 +545,7 @@ pub fn bench() -> Res<()> {
     let start = Instant::now();
     let app = launch(
         exe.to_str().ok_or("No executable.")?,
-        &["--panel-demo", "--hidden"],
+        &["--hidden"],
     )?;
     loop {
         if unsafe {

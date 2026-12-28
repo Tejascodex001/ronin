@@ -33,7 +33,6 @@ windows = { version = "0.101", features = [
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
-panic = "abort"
 strip = true
 
 [target.'cfg(windows)'.build-dependencies]

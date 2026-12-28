@@ -1,4 +1,6 @@
 #![allow(dead_code)]
+// No black window beside the panel. What the tests print still arrives, because they read it through a pipe.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod address;
 mod brain;
 mod check;
@@ -62,6 +64,11 @@ fn main() {
     }
     if cli::run() {
         return;
+    }
+    #[cfg(windows)]
+    if std::env::args().skip(1).all(|a| a == "--hidden") {
+        let went = engine::start(std::sync::Arc::new(win::WinShell::new()), Box::new(|| Ok(Box::new(win::WinDesk::new())))).and_then(panel::run);
+        std::process::exit(went.is_err() as i32);
     }
     println!("Ronin for Windows {}", env!("CARGO_PKG_VERSION"));
 }

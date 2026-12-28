@@ -107,7 +107,7 @@ pub trait Front: Send + Sync {
     /// The standing question before a command. It shows the whole of it.
     fn command(&self, detail: &str) -> bool;
 }
-pub type Maker = Box<dyn Fn() -> Res<Box<dyn Desk>>>;
+pub type Maker = Box<dyn Fn() -> Res<Box<dyn Desk>> + Send>;
 pub struct Hands {
     pub stop: Stop,
     pub shell: Arc<dyn Shell>,

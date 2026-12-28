@@ -237,6 +237,7 @@ impl Panel {
         let _ = self.orders.send(order);
     }
     fn open(&self) {
+        self.send(Order::Wake);
         unsafe {
             let _ = ShowWindow(self.h, SW_RESTORE);
             let _ = SetForegroundWindow(self.h);

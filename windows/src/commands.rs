@@ -100,7 +100,7 @@ pub fn run(c: &str, dir: &Path, seconds: u64, stop: &Stop, step: &dyn Fn(&str)) 
     let out = Arc::new(Mutex::new(vec![]));
     let readers = [drain(child.stdout.take().unwrap(), out.clone()), drain(child.stderr.take().unwrap(), out.clone())];
     let (start, mut pause, mut told) = (Instant::now(), 5, 0);
-    let mut end = |child: &mut Child| {
+    let end = |child: &mut Child| {
         if let Some(t) = &tree {
             t.end();
         }
