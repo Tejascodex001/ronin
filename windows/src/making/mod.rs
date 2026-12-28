@@ -8,7 +8,7 @@ mod zip;
 use std::io::Write;
 use std::path::Path;
 
-pub use letter::{change_letter, letter};
+pub use letter::{change_letter, letter, page};
 pub use sheet::{change_sheet, sheet};
 pub use slides::slides;
 #[cfg(test)]

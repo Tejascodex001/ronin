@@ -11,7 +11,7 @@ use url::Url;
 const LINK: &str = "I only open http and https links.";
 const INSIDE: &str = "That address doesn't exist or is inside a private network, so I won't fetch it.";
 
-fn private(ip: IpAddr) -> bool {
+pub(crate) fn private(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => {
             let [a, b, c, _] = v.octets();

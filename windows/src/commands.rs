@@ -11,53 +11,68 @@ use std::time::{Duration, Instant};
 const ROOM: usize = 13_000;
 
 #[cfg(windows)]
-struct Tree(std::os::windows::io::OwnedHandle);
+pub(crate) struct Tree(std::os::windows::io::OwnedHandle);
 #[cfg(windows)]
 impl Tree {
     fn free(&self) {
         crate::served::free(&self.0);
     }
-    fn end(&self) {
+    pub(crate) fn end(&self) {
         unsafe {
             let _ = windows::Win32::System::JobObjects::TerminateJobObject(windows::Win32::Foundation::HANDLE(std::os::windows::io::AsRawHandle::as_raw_handle(&self.0)), 1);
         }
     }
+    pub(crate) fn alive(&self) -> bool {
+        !crate::served::members(&self.0).is_empty()
+    }
+    /// The ports it has open, and whether only this PC reaches each.
+    pub(crate) fn listens(&self) -> Vec<(u16, bool)> {
+        crate::served::listens(&self.0)
+    }
 }
 /// Everything the command starts belongs to the same job from its first moment, so all of it can be ended at once.
 #[cfg(windows)]
-fn begin(p: &mut Command) -> Result<(Child, Tree), String> {
+pub(crate) fn begin(p: &mut Command) -> Result<(Child, Tree), String> {
     crate::served::contained(p, false).map(|(c, j)| (c, Tree(j)))
 }
 #[cfg(not(windows))]
-fn begin(p: &mut Command) -> Result<(Child, Tree), String> {
+pub(crate) fn begin(p: &mut Command) -> Result<(Child, Tree), String> {
     p.spawn().map(|c| { let t = Tree(c.id()); (c, t) }).map_err(|e| e.to_string())
 }
 #[cfg(not(windows))]
-struct Tree(u32);
+pub(crate) struct Tree(u32);
 #[cfg(not(windows))]
 impl Tree {
     fn free(&self) {}
-    fn end(&self) {
+    pub(crate) fn end(&self) {
         let _ = Command::new("/bin/kill").args(["-9", &format!("-{}", self.0)]).stderr(Stdio::null()).status();
+    }
+    pub(crate) fn alive(&self) -> bool {
+        unsafe { libc::kill(-(self.0 as i32), 0) == 0 }
+    }
+    pub(crate) fn listens(&self) -> Vec<(u16, bool)> {
+        let o = Command::new("/usr/sbin/lsof").args(["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-g", &self.0.to_string(), "-Fn"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        o.lines().filter_map(|l| l.strip_prefix('n')?.rsplit_once(':')).filter_map(|(h, p)| Some((p.parse().ok()?, ["127.0.0.1", "[::1]", "localhost"].contains(&h)))).collect()
     }
 }
 #[cfg(windows)]
-fn shell(c: &str) -> Command {
+pub(crate) fn shell(c: &str) -> Command {
     let root = std::env::var("SystemRoot").unwrap_or("C:\\Windows".into());
     let mut p = Command::new(format!("{root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
     // The end code of the last program counts; without one, whether the last line worked.
     let c = format!("$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false; $global:LASTEXITCODE=0\n{c}\n$RoninOk=$?; if($LASTEXITCODE){{exit $LASTEXITCODE}}; if(!$RoninOk){{exit 1}}");
-    p.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &c]);
+    // Without this, Windows as it comes refuses even npm, which is a script. Scripts from the net stay shut out.
+    p.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-Command", &c]);
     p
 }
 #[cfg(not(windows))]
-fn shell(c: &str) -> Command {
+pub(crate) fn shell(c: &str) -> Command {
     use std::os::unix::process::CommandExt;
     let mut p = Command::new("/bin/sh");
     p.args(["-c", c]).process_group(0);
     p
 }
-fn drain(mut r: impl Read + Send + 'static, into: std::sync::Weak<Mutex<Vec<u8>>>) -> std::thread::JoinHandle<()> {
+pub(crate) fn drain(mut r: impl Read + Send + 'static, into: std::sync::Weak<Mutex<Vec<u8>>>) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut b = [0u8; 8192];
         while let Ok(n @ 1..) = r.read(&mut b) {

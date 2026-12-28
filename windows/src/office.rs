@@ -146,8 +146,19 @@ pub fn sheet(h: &mut Hands, a: &Args) -> String {
 
 pub fn document(h: &mut Hands, a: &Args) -> String {
     let p = paths::path(&a.text("path"));
+    if ready(&p, "pdf").is_ok() {
+        if a.text("text").is_empty() || !a.list("changes").is_empty() {
+            return "Nothing was saved: a PDF is made new, from its whole text. Words in one that is there can't be changed.".into();
+        }
+        let (html, stop) = (making::page(&a.body("text")), h.stop.clone());
+        return fresh(h, &p, &|to| {
+            let b = crate::hidden::paper(&html, &stop)?;
+            std::fs::write(to, b).map_err(|e| e.to_string())?;
+            Ok(".".into())
+        });
+    }
     if let Err(e) = ready(&p, "docx") {
-        return e;
+        return e.replace("in .docx.", "in .docx or .pdf.");
     }
     let pairs: Vec<_> = a.list("changes").into_iter().map(Args).map(|c| (c.body("old"), c.body("new"))).collect();
     if pairs.is_empty() {
@@ -309,10 +320,26 @@ mod tests {
         let r = call(&mut h, "write_document", &Args(json!({"path": p, "changes": [{"old": "Sam", "new": "Kim"}, {"old": "Dear Max", "new": "x"}]})));
         assert!(r.starts_with("Changed ") && r.contains("in 1 place.") && r.contains("NOT everything"), "{r}");
         assert!(part(&p, "word/document.xml").contains("Dear Kim"));
-        for (path, want) in [("a.pdf", "Nothing was saved: the path has to end in .docx."), (".ssh/a.docx", LOCKED), (".hidden/a.docx", SETTINGS)] {
+        for (path, want) in [("a.txt", "Nothing was saved: the path has to end in .docx or .pdf."), (".ssh/a.docx", LOCKED), (".hidden/a.docx", SETTINGS)] {
             let r = call(&mut h, "write_document", &Args(json!({"path": d.0.join(path), "text": "x"})));
             assert_eq!(r, want, "{path}");
         }
+    }
+    /// Printed, and read again with his own reader.
+    #[test]
+    fn a_letter_on_paper() {
+        if !cfg!(windows) && !crate::hidden::there() {
+            return;
+        }
+        let (d, mut h) = place("paper");
+        let p = d.0.join("Bill.pdf");
+        let r = call(&mut h, "write_document", &Args(json!({"path": p, "text": "# Invoice 7\n>> 3 May 2027\nDear **Zoë & Søn** <Ltd>,\n- first point\n1. numbered\n| Item | Price |\n| Tea | 3.50 |\n| Total | 3.50 |\n===\n## The end\nकीमत और பொருள்"})));
+        assert!(r.starts_with("Saved ") && r.ends_with("Bill.pdf."), "{r}");
+        let r = call(&mut h, "read_document", &Args(json!({"path": p})));
+        for x in ["Invoice 7", "3 May 2027", "Zoë & Søn <Ltd>", "first point", "Tea", "Page 1 of 2", "Page 2 of 2", "The end"] {
+            assert!(r.contains(x), "{x} in {r}");
+        }
+        assert!(call(&mut h, "write_document", &Args(json!({"path": p, "changes": [{"old": "a", "new": "b"}]}))).starts_with("Nothing was saved: a PDF is made new"));
     }
     #[test]
     fn slides_take_no_picture_that_is_off_limits() {

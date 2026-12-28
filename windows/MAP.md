@@ -81,7 +81,7 @@ Read from the code of both apps on 28 December 2026.
 | Find the same file twice in a folder | Has | Compared byte by byte |
 | Read PDF, Word, Excel, PowerPoint, and pictures | Partly | All but pictures and scanned pages. OpenDocument and RTF too. Files with a password and the old .doc, .xls and .ppt are named as such, not read |
 | Make and change Excel files | Has | Tables, formulas, a chart, new sheets. Formulas are worked out when Excel opens the file. Not yet tried in Microsoft Office itself |
-| Make letters and invoices as Word or PDF, change words in a Word file | Partly | Word files work. PDF is missing |
+| Make letters and invoices as Word or PDF, change words in a Word file | Has | |
 | Make presentations, with free pictures | Has | PowerPoint files. Keynote files can't exist on Windows |
 | Watch, cut and caption videos | Missing | Large. Other way: the Mac's video tools don't exist on Windows |
 
@@ -105,8 +105,8 @@ Read from the code of both apps on 28 December 2026.
 | Run commands, and ask before risky ones | Has | |
 | Commands locked in a sandbox, with a gate to the internet | Other way | Windows has nothing as simple. He asks more often instead |
 | Type a command into a terminal you have open | Partly | By typing into the window; none of the Mac's extra checks |
-| Keep a local server running to try something | Missing | Medium |
-| Try out a web page, or test a whole site, in a hidden browser | Missing | Medium; Edge can do it |
+| Keep a local server running to try something | Has | One that lets other devices in is ended, unless you said it may |
+| Try out a web page, or test a whole site, in a hidden browser | Has | Edge, or Chrome. With real clicks and keys |
 | Try out a phone app | Missing | Android only. iPhone simulators need a Mac |
 | Hand coding jobs to T3 Code, see and answer coding agents | Missing | Medium |
 | Lend his eyes and hands to other agents | Missing | Medium |

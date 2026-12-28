@@ -486,6 +486,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                         stop.store(true, SeqCst);
                         leave.store(true, SeqCst);
                         local::end();
+                        crate::servers::end(None);
                         break;
                     }
                 }
@@ -506,6 +507,13 @@ fn ready(b: &mut Brain, s: &Shared, nudges: &Mutex<Vec<String>>, config: fn() ->
 }
 /// A mistake of ours in one job must not take the whole app down with it.
 fn answer(b: &mut Brain, t: &str, yours: bool, more: &str, swift: bool) -> Answer {
+    let a = tried(b, t, yours, more, swift);
+    if b.hands.stop.load(SeqCst) {
+        crate::servers::end(Some(&b.hands.stop));
+    }
+    a
+}
+fn tried(b: &mut Brain, t: &str, yours: bool, more: &str, swift: bool) -> Answer {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if yours {
             b.hands.hear(t);

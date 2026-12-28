@@ -107,9 +107,12 @@ pub const ALL: &[Tool] = tools! {
     big "notes_todo" "List the open to-dos in the user's Markdown or Obsidian notes, with numbers for notes_done, and the notes' own rules. One call is enough for what they have to do." ["folder" "string" "Full path of the notes. Leave out for the open Obsidian vault" false, "words" "string" "Only to-dos with all these words, such as a person or a project" false]
     big "notes_done" "Tick off to-dos and add lines in those notes, all in one call. It asks the user itself." ["done" "steps" "Each one {number, text, note}: its number from notes_todo, its first words copied from there, and how it was solved if somebody said so" false, "add" "steps" "Each one {file, under, text}: the note as notes_todo writes it, the heading or line it goes under or nothing for the end, and the line as it should stand there" false, "folder" "string" "Full path of the notes, if notes_todo was given one" false]
     big "write_sheet" "Make an Excel file, or change one. Looks, formulas and other sheets stay as they are. Always use this for them, not clicks and no program. Totals as formulas, such as =SUM(B2:B6)." ["path" "string" "Ends in .xlsx" true, "rows" "string" "A table: one row per line, commas between the cells, the headings first" false, "at" "string" "Its first cell, normally A1. For a file that is there: end to add below the others, or a cell" false, "cells" "steps" "Single cells: {cell:C5, value:a number, a text or =formula}" false, "sheet" "string" "Name of the sheet, the first one if left out" false, "new_sheet" "boolean" "Add it as a new sheet to a file that is there" false, "chart" "object" "Only in a new file: {type:bar, line or pie, title, labels:A2:A6, values:B2:B6}" false]
-    big "write_document" "Make a Word file: a letter, an invoice, a report. Or replace words in one that is there; its looks stay. Always use this for them, not clicks and no program. Work out sums first. What the user must still fill in stands in [square brackets]." ["path" "string" "Ends in .docx" true, "text" "string" "The whole document. # Title, ## Heading, - point, 1. numbered, **bold**, --- a line across, >> at the right, such as a date, | Item | Amount | a table row, the first is the head, === a new page. An empty line makes a gap" false, "changes" "steps" "Each one {old, new}: words as they stand inside one line, and what stands there instead" false]
+    big "write_document" "Make a Word file or a PDF: a letter, an invoice, a report. Or replace words in a Word file that is there; its looks stay. Always use this for them, not clicks and no program. Work out sums first. What the user must still fill in stands in [square brackets]." ["path" "string" "Ends in .docx or .pdf" true, "text" "string" "The whole document. # Title, ## Heading, - point, 1. numbered, **bold**, --- a line across, >> at the right, such as a date, | Item | Amount | a table row, the first is the head, === a new page. An empty line makes a gap" false, "changes" "steps" "Each one {old, new}: words as they stand inside one line, and what stands there instead" false]
     big "write_slides" "Make a PowerPoint file, the whole deck in one call. Gather the facts first, then little per slide: a title that says the point and at most five short lines." ["path" "string" "Ends in .pptx" true, "slides" "steps" "In their order, the first is the title slide. Each one {title, text:one point per line, notes} and what it needs of {picture:a file, or two to four words for a free one from the web, chart:name: number per line, table:rows with | between the cells, number:one big number, label, quote, author, left_title, left, right_title, right}" true, "look" "string" "dark or light" false, "colour" "string" "Such as #4FB3BF" false]
     big "read_document" "Read a PDF, Word, Excel, PowerPoint, OpenDocument or RTF file, or find words in it. Excel comes with the cell before each value." ["path" "string" "The file" true, "find" "string" "Only the pages, slides, rows or lines with these words" false, "from" "integer" "Page, slide, row or line to begin at" false, "sheet" "string" "Only this sheet" false]
+    big "local_server" "Start a server on this PC to try out a website or app, such as npm run dev or python -m http.server 8000. It keeps running while you go on, and answers with its address. Only this PC can reach it." ["action" "string" "start, log (what it printed) or stop" true, "command" "string" "The command, for start" false, "folder" "string" "Full path of the project's folder, for start" false, "port" "integer" "The port, when it matters or when several run" false, "network" "boolean" "true only when the user wants to open it on another device, such as their phone" false]
+    big "test_page" "Try out a web page like a person does, in your own hidden browser without the user's sign-ins: a page from local_server, a page file, or a public site. You get its controls, its text, what each step did, and every error it reported. The page stays open for the next call, so go on without url. Test both sizes, use every control, and check that results are right, not only that something happened." ["url" "string" "Address or full path of the page, to open it. Leave out to go on with the open page" false, "size" "string" "desktop or phone" false, "steps" "steps" "What to do in order. Each one of {do:click,name} {do:type,name,text} {do:select,name,text} {do:press,keys,name} {do:scroll,direction} {do:wait,seconds,text} {do:back}; number, from the last list, can stand for name" false, "picture" "boolean" "true to also see it, to judge how it looks" false]
+    big "test_site" "Test a whole website or web app fast. With only url it walks through all pages at computer and phone size, and answers with their controls and all that is broken. With plan it runs all your checks by itself, each in a fresh browser, and answers which are wrong and what the page showed then. So for any test bigger than a few clicks: first url alone, then ONE plan with every check you can think of (each function, wrong and empty input, limits, phone size), then test_page only to look closer at what went wrong." ["url" "string" "Address or full path of the front page" true, "plan" "string" "Plain lines, for example:\n# Sign up works (both)\nopen /signup\ntype Email = a@b.co\nchoose Country = India\nclick Sign up\nsee Welcome\nnot see Error\nA new # line starts the next check; (phone) or (both) sets the size. Other lines: press enter, value Total = 12 (or on, off, disabled, empty), count Apple = 2, at /home, wait 2, back, reload. Lines under \"# before each\" come first in every check, such as signing in. Names are those of the controls; every check ends with what must be seen." false]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -176,6 +179,8 @@ pub struct Hands {
     pub past: Past,
     /// The to-dos he was shown, by number.
     pub todos: crate::notes::Seen,
+    /// The page he tries out.
+    pub tester: crate::hidden::Tester,
     /// The mouse and the keyboard. Jobs have them for one step, then it is the next one's turn.
     pub turn: Arc<Mutex<()>>,
     make: Maker,
@@ -184,7 +189,7 @@ pub struct Hands {
 }
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
-        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), todos: Default::default(), turn: Default::default(), make, desk: None, web: None }
+        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), todos: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// Made only when a window is needed for the first time.
     pub fn desk(&mut self) -> Res<&mut dyn Desk> {
@@ -239,10 +244,12 @@ impl Hands {
         self.known.clear();
         self.kept.clear();
         self.todos = Default::default();
+        self.tester.close();
+        crate::servers::end(None);
         self.picture = None;
     }
     /// An address can carry your words to a stranger. So one that he made up is shown to you, once he has read something of yours.
-    fn may_open(&mut self, u: &Url) -> bool {
+    pub(crate) fn may_open(&mut self, u: &Url) -> bool {
         if !self.talk.saw_private || outside::quoted(u, &self.talk) {
             return true;
         }
@@ -264,7 +271,7 @@ fn link(a: &Args) -> Result<Url, String> {
     Url::parse(&t).ok().filter(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| h.contains('.') || h == "localhost" || h.starts_with('['))).ok_or("That is no link to a web page.".into())
 }
 /// These read something of yours, or a stranger's words on your screen.
-const YOURS: &[&str] = &["read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
+const YOURS: &[&str] = &["read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
 const WINDOWS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
 /// These need the mouse, the keyboard or the window in front, so only one job at a time does them.
 const HANDS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "quit_app", "arrange_window"];
@@ -292,6 +299,7 @@ pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
         "read_file" | "read_document" => h.room * 2,
         "search_files" => h.room * 11 / 6,
         "run_command" => h.room * 7 / 6,
+        "test_site" => h.room * 5 / 3,
         "notes_todo" => h.room * 3 + 2000,
         _ => h.room,
     };
@@ -534,6 +542,9 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             if !dir.is_dir() {
                 return failed(format!("There is no folder {}.", dir.display()));
             }
+            if crate::servers::starts(&c) {
+                return failed("That starts a server that keeps running, so use local_server for it, with the same command and folder.".into());
+            }
             // Nothing holds a command back on Windows once it runs. So each that does more than look is shown first, whole.
             let this = format!("command {}\n{c}", paths::key(&dir));
             if !asked && (why.is_some() || !guard::reads(&c)) && !h.talk.okayed.contains(&this) {
@@ -549,6 +560,9 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             front.step("Running a command");
             commands::run(&c, &dir, a.int("seconds").unwrap_or(60).clamp(1, 1800) as u64, &h.stop, &|t| front.step(t))
         }
+        "local_server" => crate::servers::server(h, a),
+        "test_page" => crate::hidden::page(h, a),
+        "test_site" => crate::hidden::site(h, a),
         "read_clipboard" => {
             front.step("Reading the clipboard");
             shell.clipboard().map_or_else(|e| e, |t| if t.trim().is_empty() { "There is no text on the clipboard.".into() } else { t })

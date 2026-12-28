@@ -24,16 +24,16 @@ impl Did {
     }
 }
 /// Tools that change something, or work something out.
-const ACTS: [&str; 18] = ["write_sheet", "write_document", "write_slides", "notes_done", "run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
+const ACTS: [&str; 21] = ["local_server", "test_page", "test_site", "write_sheet", "write_document", "write_slides", "notes_done", "run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
 /// Tools that only look. Anything else may have made the change he speaks of.
-const LOOKS: [&str; 14] = ["read_document", "find_duplicates", "notes_todo", "read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
+const LOOKS: [&str; 16] = ["test_page", "test_site", "read_document", "find_duplicates", "notes_todo", "read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
 
 pub fn acted(d: &Did) -> bool {
     d.is(&ACTS)
 }
 /// It made or changed something itself. A command counts as looking: it is what he proves things with.
 pub fn changed(d: &Did) -> bool {
-    acted(d) && d.name != "run_command"
+    acted(d) && !d.is(&["run_command", "test_page", "test_site"])
 }
 /// Worth a look: it did something, and either took a few steps or was asked for several things.
 pub fn due(did: &[Did], asked: &str) -> bool {

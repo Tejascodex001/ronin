@@ -231,7 +231,7 @@ fn table_xml(rows: &[Vec<String>]) -> String {
     x.push_str("</w:tblGrid>");
     for (i, r) in rows.iter().enumerate() {
         let first_non_empty = r.iter().find(|c| !c.trim().is_empty()).map(String::as_str).unwrap_or("");
-        let is_total = text::has(first_non_empty, r"^\**\s*(?:grand\s+|sub)?total\b") && !text::has(first_non_empty, r"^\**\s*sub");
+        let is_total = is_total(first_non_empty);
         let hdr = if i == 0 { "<w:tblHeader/>" } else { "" };
         x.push_str(&format!("<w:tr><w:trPr><w:cantSplit/>{hdr}</w:trPr>"));
         for (j, cell) in r.iter().enumerate() {
@@ -279,6 +279,53 @@ fn styles_xml() -> String {
         style("Heading3", "heading 3", 22, true, Some(2)),
         style("Point", "List Paragraph", 22, false, None)
     )
+}
+
+/// The same document as a page, to be printed. Looks as the Word file does.
+pub fn page(t: &str) -> String {
+    let words = |t: &str| {
+        inline_spans(t, false, false).into_iter().map(|(s, b, i)| {
+            let s = xml::esc(&s);
+            let s = if i { format!("<i>{s}</i>") } else { s };
+            if b { format!("<b>{s}</b>") } else { s }
+        }).collect::<String>()
+    };
+    let mut x = String::new();
+    let mut had_room = true;
+    for b in parse_blocks(t) {
+        x += &match &b {
+            Block::Title(t) => format!("<h1>{}</h1>", words(t)),
+            Block::Head(n, t) => format!("<h{n}>{}</h{n}>", words(t)),
+            Block::Line(t, right) => format!("<p{}>{}</p>", if *right { " class=r" } else { "" }, words(t)),
+            Block::Gap if had_room => String::new(),
+            Block::Gap => "<p>&nbsp;</p>".into(),
+            Block::Point(t) => format!("<div class=l><span>•</span><p>{}</p></div>", words(t)),
+            Block::Number(n, t) => format!("<div class=l><span>{n}</span><p>{}</p></div>", words(t)),
+            Block::Rule => "<hr>".into(),
+            Block::Page => "<div class=n></div>".into(),
+            Block::Table(rows) => {
+                let right: Vec<bool> = (0..rows[0].len()).map(|j| {
+                    let l: Vec<&str> = rows.iter().skip(1).map(|r| r[j].trim()).filter(|s| !s.is_empty()).collect();
+                    !l.is_empty() && l.iter().all(|v| is_amount(v))
+                }).collect();
+                let row = |i: usize, r: &Vec<String>| {
+                    let sum = r.iter().find(|c| !c.trim().is_empty()).is_some_and(|c| is_total(c));
+                    let cells: String = r.iter().enumerate().map(|(j, c)| {
+                        let k = if i == 0 { "th" } else { "td" };
+                        format!("<{k}{}>{}</{k}>", if right[j] { " class=r" } else { "" }, if sum { format!("<b>{}</b>", words(c)) } else { words(c) })
+                    }).collect();
+                    format!("<tr>{cells}</tr>")
+                };
+                format!("<table><thead>{}</thead><tbody>{}</tbody></table>", row(0, &rows[0]), rows.iter().enumerate().skip(1).map(|(i, r)| row(i, r)).collect::<String>())
+            }
+        };
+        had_room = !matches!(b, Block::Line(..) | Block::Point(_) | Block::Number(..) | Block::Rule);
+    }
+    let title = text::groups(t, r"(?m)^#\s+(.+?)\s*#*$").map_or(String::new(), |g| xml::esc(&g[1].replace('*', "")));
+    format!("<!doctype html><meta charset=utf-8><title>{title}</title><style>*{{margin:0;padding:0;box-sizing:border-box}}body{{font:11pt/1.25 Arial,Helvetica,'Segoe UI','Nirmala UI',sans-serif;color:#1b1f27;overflow-wrap:anywhere}}p{{margin-bottom:3pt;white-space:pre-wrap}}h1{{font-size:20pt;margin-bottom:8pt}}h2{{font-size:13pt;margin:12pt 0 5pt}}h3{{font-size:12pt;margin:9pt 0 5pt}}h1,h2,h3{{break-after:avoid;line-height:1.2}}.r{{text-align:right}}.l{{display:flex;padding-left:6pt}}.l span{{min-width:16pt;padding-right:4pt}}hr{{border:0;border-top:.5pt solid #9aa3b0;margin:6pt 0}}.n{{break-after:page}}table{{width:100%;border-collapse:collapse;font-size:10pt;margin:2pt 0 9pt;border-top:.5pt solid #9aa3b0;border-bottom:.5pt solid #9aa3b0}}th,td{{padding:3pt 5pt;text-align:left;border-bottom:.5pt solid #d8dce3}}th.r,td.r{{text-align:right;white-space:nowrap}}th{{background:#eef1f5}}tr{{break-inside:avoid}}</style>{x}")
+}
+fn is_total(c: &str) -> bool {
+    text::has(c, r"^\**\s*(?:grand\s+|sub)?total\b") && !text::has(c, r"^\**\s*sub")
 }
 
 /// Creates a new .docx file at `path`. Refuses to overwrite an existing file.

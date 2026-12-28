@@ -96,25 +96,52 @@ mod native {
         }
         false
     }
-    // GetExtendedTcpTable returns a count followed by six DWORDs per IPv4 owner row.
-    pub fn owns(pid: u32, port: u16) -> bool {
+    /// All that listen now: a count, then one row for each.
+    fn table(family: u32) -> Vec<u32> {
         #[link(name = "iphlpapi")]
         extern "system" {
             fn GetExtendedTcpTable(table: *mut u32, size: *mut u32, sort: i32, family: u32, class: u32, reserved: u32) -> u32;
         }
         let mut size = 4096u32;
-        for _ in 0..3 {
-            let mut table = vec![0u32; size.div_ceil(4) as usize];
-            // AF_INET, TCP_TABLE_OWNER_PID_LISTENER. A changing table can require another attempt.
-            match unsafe { GetExtendedTcpTable(table.as_mut_ptr(), &mut size, 0, 2, 3, 0) } {
-                122 => continue,
-                0 => return table[1..].chunks_exact(6).take(table[0] as usize).any(|row| {
-                    row[1].to_ne_bytes() == [127, 0, 0, 1] && u16::from_be(row[2] as u16) == port && row[5] == pid
-                }),
-                _ => return false,
+        for _ in 0..4 {
+            let mut t = vec![0u32; size.div_ceil(4) as usize];
+            // TCP_TABLE_OWNER_PID_LISTENER. A changing table can require another attempt.
+            match unsafe { GetExtendedTcpTable(t.as_mut_ptr(), &mut size, 0, family, 3, 0) } {
+                122 => size += 1024,
+                0 => {
+                    let n = t[0] as usize * if family == 2 { 6 } else { 14 };
+                    t.truncate(n + 1);
+                    return t;
+                }
+                _ => break,
             }
         }
-        false
+        vec![]
+    }
+    pub fn owns(pid: u32, port: u16) -> bool {
+        table(2).get(1..).unwrap_or(&[]).chunks_exact(6).any(|row| row[1].to_ne_bytes() == [127, 0, 0, 1] && u16::from_be(row[2] as u16) == port && row[5] == pid)
+    }
+    /// Everything that runs in this job.
+    pub fn members(job: &OwnedHandle) -> Vec<u32> {
+        // Two counts, then the numbers.
+        let mut l = vec![0usize; 1025];
+        let ok = unsafe { QueryInformationJobObject(Some(HANDLE(job.as_raw_handle())), JobObjectBasicProcessIdList, l.as_mut_ptr() as _, size_of_val(&l[..]) as _, None) };
+        let n = unsafe { *(l.as_ptr() as *const u32).add(1) } as usize;
+        if ok.is_err() && n == 0 { vec![] } else { l[1..].iter().take(n).map(|p| *p as u32).collect() }
+    }
+    /// Which ports these programs have open, and whether only this PC reaches them.
+    pub fn open(pids: &[u32]) -> Vec<(u16, bool)> {
+        let mut out = vec![];
+        // The old addresses come in rows of 6 numbers, the new ones in rows of 14.
+        for (family, wide, port, pid) in [(2, 6, 2, 5), (23, 14, 5, 13)] {
+            for row in table(family).get(1..).unwrap_or(&[]).chunks_exact(wide) {
+                if pids.contains(&row[pid]) {
+                    let home = if family == 2 { row[1].to_ne_bytes()[0] == 127 } else { row[..3] == [0; 3] && u32::from_be(row[3]) == 1 };
+                    out.push((u16::from_be(row[port] as u16), home));
+                }
+            }
+        }
+        out
     }
     pub fn memory(child: &Child) -> (u64, u64) {
         let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
@@ -139,6 +166,16 @@ fn drain(mut pipe: io::PipeReader, tail: Arc<Mutex<Vec<u8>>>) {
 #[cfg(windows)]
 pub fn contained(cmd: &mut Command, helper: bool) -> Res<(Child, std::os::windows::io::OwnedHandle)> {
     native::start(cmd, helper)
+}
+/// The numbers of all programs in a job.
+#[cfg(windows)]
+pub fn members(job: &std::os::windows::io::OwnedHandle) -> Vec<u32> {
+    native::members(job)
+}
+/// The ports the programs of a job have open, and whether only this PC reaches each.
+#[cfg(windows)]
+pub fn listens(job: &std::os::windows::io::OwnedHandle) -> Vec<(u16, bool)> {
+    native::open(&native::members(job))
 }
 /// What a program started and left running may go on without us.
 #[cfg(windows)]
