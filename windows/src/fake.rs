@@ -1,0 +1,155 @@
+//! A computer that isn't there: for the tests, and for trying Ronin out on a Mac. Nothing real is opened, thrown away or typed into.
+use crate::config;
+use crate::desk::*;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Mutex;
+
+#[derive(Default)]
+pub struct TestShell {
+    clip: Mutex<String>,
+    sound: Mutex<(u32, bool)>,
+    pub keys: Mutex<HashMap<String, String>>,
+}
+impl Shell for TestShell {
+    fn open_url(&self, url: &str) -> Res<()> {
+        println!("  opened: {url}");
+        Ok(())
+    }
+    fn open_file(&self, p: &Path) -> Res<()> {
+        println!("  opened: {}", p.display());
+        Ok(())
+    }
+    fn trash(&self, p: &Path) -> Res<()> {
+        let bin = config::trial().ok_or("There is no Recycle Bin here.")?.join("Bin");
+        std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+        let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let to = (0..).map(|n| bin.join(if n == 0 { name.clone() } else { format!("{n} {name}") })).find(|t| !t.exists()).unwrap();
+        std::fs::rename(p, to).map_err(|e| e.to_string())
+    }
+    fn clipboard(&self) -> Res<String> {
+        Ok(self.clip.lock().unwrap().clone())
+    }
+    fn set_clipboard(&self, t: &str) -> Res<()> {
+        *self.clip.lock().unwrap() = t.into();
+        Ok(())
+    }
+    fn volume(&self) -> Res<(u32, bool)> {
+        Ok(*self.sound.lock().unwrap())
+    }
+    fn set_volume(&self, percent: Option<u32>, mute: Option<bool>) -> Res<()> {
+        let mut s = self.sound.lock().unwrap();
+        *s = (percent.unwrap_or(s.0), mute.unwrap_or(s.1));
+        Ok(())
+    }
+    fn media(&self, _: &str) -> Res<()> {
+        Ok(())
+    }
+    fn notify(&self, title: &str, text: &str) {
+        println!("  note: {title} | {text}");
+    }
+    fn key(&self, name: &str) -> Option<String> {
+        self.keys.lock().unwrap().get(name).cloned()
+    }
+    fn set_key(&self, name: &str, key: Option<&str>) -> Res<()> {
+        let mut k = self.keys.lock().unwrap();
+        match key {
+            Some(v) => k.insert(name.into(), v.into()),
+            None => k.remove(name),
+        };
+        Ok(())
+    }
+}
+
+/// One window with a field, a button to send, one to tick, and the text of RONIN_SCREEN.
+#[derive(Default)]
+pub struct TestDesk {
+    field: String,
+    ticked: bool,
+    sent: u32,
+}
+impl TestDesk {
+    fn win() -> Win {
+        Win { id: 1, app: "Test".into(), exe: "test.exe".into(), title: "Test".into(), front: true, ..Default::default() }
+    }
+}
+impl Desk for TestDesk {
+    fn windows(&mut self) -> Res<Vec<Win>> {
+        Ok(vec![Self::win()])
+    }
+    fn look(&mut self, _: u64) -> Res<Look> {
+        let it = |id, kind: &str, name: &str| Item { id, kind: kind.into(), name: name.into(), enabled: true, works: kind != "text", ..Default::default() };
+        let mut items = vec![
+            Item { writes: true, focused: true, value: self.field.clone(), ..it(1, "field", "Message") },
+            it(2, "button", "Send"),
+            Item { state: if self.ticked { "on" } else { "off" }.into(), ..it(3, "checkbox", "Dark mode") },
+            it(4, "text", &format!("Sent: {}", self.sent)),
+            Item { password: true, writes: true, ..it(5, "field", "Password") },
+        ];
+        items.extend(std::env::var("RONIN_SCREEN").unwrap_or_default().lines().enumerate().map(|(n, l)| it(10 + n as u32, "text", l)));
+        Ok(Look { win: Self::win(), url: None, items, cut: false })
+    }
+    fn picture(&mut self, _: u64, _: u32) -> Res<Vec<u8>> {
+        // The smallest picture there is: one white dot.
+        Ok(vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0, 0x3a, 0x7e, 0x9b, 0x55, 0, 0, 0, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0x0f, 0, 1, 1, 1, 0, 0x1b, 0xb6, 0xee, 0x56, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82])
+    }
+    fn press(&mut self, _: u64, item: u32, _: Press) -> Res<bool> {
+        match item {
+            2 => {
+                self.sent += 1;
+                self.field.clear();
+            }
+            3 => self.ticked = !self.ticked,
+            _ => {}
+        }
+        Ok(false)
+    }
+    fn press_at(&mut self, _: u64, _: i32, _: i32, _: Press) -> Res<bool> {
+        Ok(false)
+    }
+    fn write(&mut self, _: u64, item: u32, text: &str, replace: bool) -> Res<String> {
+        if item != 1 {
+            return Err("That can't be written in.".into());
+        }
+        if replace {
+            self.field.clear();
+        }
+        self.field += text;
+        Ok(self.field.clone())
+    }
+    fn type_text(&mut self, _: u64, text: &str) -> Res<()> {
+        self.field += text;
+        Ok(())
+    }
+    fn keys(&mut self, _: u64, keys: &str) -> Res<()> {
+        if keys == "enter" {
+            self.press(1, 2, Press::Once)?;
+        }
+        Ok(())
+    }
+    fn scroll(&mut self, _: u64, _: Option<u32>, _: Way, _: u32) -> Res<()> {
+        Ok(())
+    }
+    fn drag(&mut self, _: u64, _: (i32, i32), _: (i32, i32)) -> Res<()> {
+        Ok(())
+    }
+    fn front(&mut self, _: u64) -> Res<()> {
+        Ok(())
+    }
+    fn close(&mut self, _: u64) -> Res<()> {
+        Ok(())
+    }
+    fn apps(&mut self) -> Res<Vec<String>> {
+        Ok(vec!["Test".into()])
+    }
+    fn open_app(&mut self, name: &str) -> Res<Win> {
+        if name.eq_ignore_ascii_case("test") {
+            Ok(Self::win())
+        } else {
+            Err(format!("There is no program \"{name}\"."))
+        }
+    }
+    fn user_busy(&mut self) -> bool {
+        false
+    }
+}

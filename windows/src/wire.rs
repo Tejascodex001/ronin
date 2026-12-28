@@ -176,6 +176,9 @@ pub struct Wire {
 }
 /// All web traffic goes over lines like this one: no detours, and it lets go when told to stop.
 pub fn agent(stop: &Stop, detours: u32) -> ureq::Agent {
+    agent_with(stop, detours, DefaultResolver::default())
+}
+pub fn agent_with(stop: &Stop, detours: u32, names: impl ureq::unversioned::resolver::Resolver) -> ureq::Agent {
     let c = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(detours)
@@ -188,7 +191,7 @@ pub fn agent(stop: &Stop, detours: u32) -> ureq::Agent {
         .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
         .build();
     let line = ().chain(t::ConnectProxyConnector::default()).chain(t::TcpConnector::default()).chain(Watch(stop.clone())).chain(t::NativeTlsConnector::default());
-    ureq::Agent::with_parts(c, line, DefaultResolver::default())
+    ureq::Agent::with_parts(c, line, names)
 }
 pub fn line(e: &ureq::Error, stop: &Stop) -> Trouble {
     if stop.load(SeqCst) {

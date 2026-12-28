@@ -1,18 +1,26 @@
 #![allow(dead_code)]
 mod address;
+mod check;
+mod cli;
+mod commands;
 mod config;
 mod desk;
 mod engine;
+mod fake;
+mod files;
 mod guard;
 mod outside;
 mod paths;
+mod pc;
 #[cfg(windows)]
 mod probe;
 mod quirks;
 mod repair;
+mod screen;
 mod talk;
 mod text;
 mod tools;
+mod web;
 #[cfg(windows)]
 mod win;
 mod wire;
@@ -49,6 +57,9 @@ fn main() {
                 1
             }
         });
+    }
+    if cli::run() {
+        return;
     }
     println!("Ronin for Windows {}", env!("CARGO_PKG_VERSION"));
 }

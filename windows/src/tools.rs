@@ -1,6 +1,24 @@
+//! What he can do. Every act of a brain goes through `call`: first the rules, then a question when one is due, then the act.
 use serde_json::{json, Map, Value};
 
-pub const NO: &str = "The user said no.";
+use crate::config::{self, Config};
+use crate::desk::{Desk, Res, Shell};
+use crate::guard::{self, Verdict};
+use crate::outside::{self, Fine};
+use crate::screen::{self, Screen};
+use crate::talk::Talk;
+use crate::text::{first, has, letters, Args};
+use crate::web::{self, Web};
+use crate::wire::Stop;
+use crate::{commands, files, paths};
+use std::collections::HashSet;
+use std::io::Write;
+use std::sync::Arc;
+use url::Url;
+
+pub const NO: &str = "The user said no. Do not try again, and not in another way either: no other key, button, command or tool for the same thing. Say what you left out.";
+pub const LOCKED: &str = "That may hold passwords or keys, so it is off limits.";
+pub const SETTINGS: &str = "That is outside the user's own files, or a hidden or settings file, so I don't change it.";
 /// name, type ("string", "integer", "boolean", "strings"), what it is, whether it is needed
 pub type Need = (&'static str, &'static str, &'static str, bool);
 pub struct Tool {
@@ -21,4 +39,426 @@ impl Tool {
     pub fn claude(&self) -> Value {
         json!({"name": self.name, "description": self.about, "input_schema": self.shape()})
     }
+}
+
+macro_rules! tools {
+    ($($slim:ident $name:literal $about:literal [$($n:literal $t:literal $a:literal $must:literal),*])*) => {
+        &[$(Tool { name: $name, about: $about, needs: &[$(($n, $t, $a, $must)),*], slim: slim!($slim) }),*]
+    };
+}
+macro_rules! slim {
+    (small) => { true };
+    (big) => { false };
+}
+/// The order stays the same for good, so that a brain can keep having read it.
+pub const ALL: &[Tool] = tools! {
+    small "look_at_screen" "Read a window: its text and numbered controls. Works for windows behind others too. Needed before you click or type." ["app" "string" "Program or window title. Empty for the one in front" false, "find" "string" "Only show what matches these words" false, "picture" "boolean" "Also get a picture, when how it looks matters" false]
+    small "open_app" "Start a program or bring it to the front, and read its window." ["name" "string" "Its name in the Start menu" true]
+    small "quit_app" "Close a program. It asks the user itself about unsaved work." ["name" "string" "The program" true]
+    big "open_apps" "List the open windows." []
+    small "click" "Press a numbered control of the window you looked at last." ["item" "integer" "Its number" false, "how" "string" "once, double or right" false, "x" "integer" "Only when it has no number: the spot on the screen" false, "y" "integer" "" false]
+    small "type_text" "Write into a field of that window, in place of what stands there." ["text" "string" "What to write" true, "item" "integer" "The field's number. Without it: where the cursor is" false, "add" "boolean" "Behind what stands there" false, "enter" "boolean" "Press Enter afterwards" false]
+    small "press_key" "Press keys in that window, such as enter, ctrl+s, alt+left." ["keys" "string" "The keys" true]
+    big "scroll" "Scroll that window and read it again." ["way" "string" "down, up, left, right, top or bottom" true, "pages" "integer" "How far, 1 if left out" false, "item" "integer" "Only scroll the list with this number" false]
+    big "drag" "Drag one numbered thing onto another." ["from" "integer" "Its number" true, "to" "integer" "The other's number" true]
+    big "do_steps" "Do several things in that window at once. Much faster than one by one, so use it whenever the numbers are known." ["steps" "steps" "Each one of {do:click,item} {do:type,item,text,enter} {do:key,keys} {do:scroll,way} {do:wait,seconds}" true]
+    big "wait_for_user" "Hand the window to the user for what only they may do: a password or sign-in, a code, a payment, an \"I'm not a robot\" check. Comes back when they are done." ["what" "string" "What they should do, one sentence" true]
+    small "open_url" "Open a page in the user's browser, for them to see." ["url" "string" "Full link" true]
+    small "open_search" "Open a search in the user's browser, when they want to see the results themselves." ["query" "string" "Search words, without the site's name" true, "site" "string" "The site to search on, if they named one" false]
+    small "web_search" "Search the web yourself. Gives titles, links and short texts." ["query" "string" "Search words" true]
+    small "read_page" "Read a public web page yourself." ["url" "string" "Full link" true, "from" "integer" "Read on from this letter" false]
+    big "list_folder" "List what is in a folder." ["path" "string" "The folder" true, "kind" "string" "Only this ending, such as pdf" false]
+    small "find_files" "Find files and folders by name." ["name" "string" "Words of the name" true, "folder" "string" "Where; the user's own folder if left out" false]
+    big "search_files" "Find text inside files. Gives files, line numbers and lines." ["text" "string" "The text" true, "folder" "string" "Where" true, "kind" "string" "Only this ending, such as py" false]
+    small "read_file" "Read a file, with line numbers." ["path" "string" "The file" true, "from" "integer" "First line" false, "to" "integer" "Last line" false]
+    small "write_file" "Write a text file. The old one goes to the Recycle Bin." ["path" "string" "The file" true, "text" "string" "All of its text" true, "add" "boolean" "Add to its end instead" false]
+    big "edit_file" "Change a part of a text file." ["path" "string" "The file" true, "old" "string" "The text as it stands there, exact, and enough of it to be the only place" true, "new" "string" "What to put there" true, "all" "boolean" "Every place" false]
+    big "move_file" "Move or rename a file or folder." ["from" "string" "What" true, "to" "string" "The new path" true]
+    big "trash_file" "Put a file or folder into the Recycle Bin." ["path" "string" "What" true]
+    big "make_folder" "Make a folder." ["path" "string" "The folder" true]
+    big "open_file" "Open a file or folder on the screen, for the user to see." ["path" "string" "What" true]
+    big "run_command" "Run a PowerShell command and get its output. For work on files, projects and programs that no other tool does. Only ones that just look run at once; for the others the user is asked, so put a job into few commands." ["command" "string" "The command" true, "folder" "string" "Where to run it" false, "seconds" "integer" "How long it may take, 60 if left out, at most 1800" false]
+    big "read_clipboard" "Read the text on the clipboard." []
+    big "set_clipboard" "Put text on the clipboard." ["text" "string" "The text" true]
+    small "set_timer" "Start a countdown. The user is told when it ends." ["minutes" "number" "How long" true, "label" "string" "What it is for" false]
+    small "set_volume" "Set the sound." ["percent" "integer" "0 to 100" false, "mute" "boolean" "Off or on again" false]
+    small "media" "The play, pause and skip keys, for what is loaded already." ["action" "string" "play, pause, next or previous" true]
+    big "draft_email" "Open a filled-in draft in the user's mail program. Never sends it. The mail is from the user, so never sign it as Ronin." ["to" "string" "Addresses, empty if not known" false, "subject" "string" "Subject" true, "body" "string" "The mail" true]
+    small "take_note" "Add a line to the user's notes file." ["text" "string" "The note" true]
+    big "remember" "Remember a lasting fact about the user that they told you." ["fact" "string" "One short sentence" true]
+    big "pc_status" "Battery, free disk space and memory." []
+};
+pub fn tool(name: &str) -> Option<&'static Tool> {
+    ALL.iter().find(|t| t.name == name)
+}
+
+/// What the tools need of the user: the panel, or a line in a test.
+pub trait Front: Send + Sync {
+    /// What he does right now, one short line.
+    fn step(&self, t: &str);
+    /// The answer so far, whole each time.
+    fn words(&self, t: &str);
+    /// True only for a clear Yes. False when it was stopped.
+    fn confirm(&self, title: &str, detail: &str, serious: bool) -> bool;
+    /// The standing question before a command. It shows the whole of it.
+    fn command(&self, detail: &str) -> bool;
+}
+pub type Maker = Box<dyn Fn() -> Res<Box<dyn Desk>>>;
+pub struct Hands {
+    pub stop: Stop,
+    pub shell: Arc<dyn Shell>,
+    pub front: Arc<dyn Front>,
+    pub config: Config,
+    pub talk: Talk,
+    pub screen: Screen,
+    /// Files whose old copy is in the bin already, for this answer.
+    pub kept: HashSet<String>,
+    /// Links he was given or has read, whole.
+    pub known: HashSet<String>,
+    /// For the next message.
+    pub picture: Option<Vec<u8>>,
+    /// The brain can see pictures.
+    pub eyes: bool,
+    /// How many letters an answer of a tool may have.
+    pub room: usize,
+    make: Maker,
+    desk: Option<Box<dyn Desk>>,
+    web: Option<Web>,
+}
+impl Hands {
+    pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
+        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, make, desk: None, web: None }
+    }
+    /// Made only when a window is needed for the first time.
+    pub fn desk(&mut self) -> Res<&mut dyn Desk> {
+        if self.desk.is_none() {
+            self.desk = Some((self.make)()?);
+        }
+        Ok(self.desk.as_mut().unwrap().as_mut())
+    }
+    fn web(&mut self) -> &Web {
+        let stop = &self.stop;
+        self.web.get_or_insert_with(|| Web::new(stop))
+    }
+    pub fn know(&mut self, u: &str) {
+        if let Ok(u) = Url::parse(u) {
+            if let Some(h) = u.host_str() {
+                self.talk.been.insert(h.to_lowercase());
+            }
+            self.known.insert(u.to_string());
+        }
+    }
+    /// A new request of yours.
+    pub fn hear(&mut self, t: &str) {
+        self.talk.say(t);
+        for l in web::found(t) {
+            self.known.insert(l);
+        }
+        self.kept.clear();
+        self.screen.fresh();
+        self.picture = None;
+    }
+    pub fn forget(&mut self) {
+        self.talk = Talk::default();
+        self.screen.forget();
+        self.known.clear();
+        self.kept.clear();
+        self.picture = None;
+    }
+    /// An address can carry your words to a stranger. So one that he made up is shown to you, once he has read something of yours.
+    fn may_open(&mut self, u: &Url) -> bool {
+        if !self.talk.saw_private || outside::quoted(u, &self.talk) {
+            return true;
+        }
+        let carries = outside::carries(u, &self.talk, false);
+        if !carries && web::harmless(u, &self.known, &self.talk.wish) {
+            return true;
+        }
+        let why = if carries { "The address comes from the text I read, with something added to it:" } else { "I made up this address myself, after reading something of yours:" };
+        let ok = self.front.confirm("Open this link?", &format!("{why}\n{u}"), true);
+        if ok {
+            self.known.insert(u.to_string());
+        }
+        ok
+    }
+}
+fn link(a: &Args) -> Result<Url, String> {
+    let t = a.text("url");
+    let t = if t.contains("://") { t } else { format!("https://{t}") };
+    Url::parse(&t).ok().filter(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| h.contains('.') || h == "localhost" || h.starts_with('['))).ok_or("That is no link to a web page.".into())
+}
+/// These read something of yours, or a stranger's words on your screen.
+const YOURS: &[&str] = &["read_file", "search_files", "list_folder", "find_files", "run_command", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
+const WINDOWS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
+
+pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
+    if let Some(t) = tool(name) {
+        if let Some(n) = t.needs.iter().find(|n| n.3 && a.0.get(n.0).is_none_or(Value::is_null)) {
+            return format!("Nothing was done: {name} needs \"{}\" ({}).", n.0, n.2);
+        }
+    }
+    let mut asked = false;
+    if let Fine::Ask { detail, keys } = outside::fine(name, a, &mut h.talk) {
+        if !h.front.confirm("Did you want this too?", &detail, true) {
+            return outside::NO.into();
+        }
+        h.talk.okayed.extend(keys);
+        asked = true;
+    }
+    let room = match name {
+        "read_file" => h.room * 2,
+        "search_files" => h.room * 11 / 6,
+        "run_command" => h.room * 7 / 6,
+        _ => h.room,
+    };
+    let r = act(h, name, a, asked);
+    if YOURS.contains(&name) {
+        h.talk.saw_private = true;
+        h.talk.saw_outside |= WINDOWS.contains(&name);
+    }
+    if ["web_search", "read_page"].contains(&name) {
+        for l in web::found(&r) {
+            h.know(&l);
+        }
+    }
+    let r = if letters(&r) > room { format!("{}\n[The rest is left out.]", first(&r, room - 400)) } else { r };
+    outside::mark(name, &r, room, &mut h.talk)
+}
+fn short(p: &std::path::Path) -> String {
+    p.file_name().map_or(p.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
+    let front = h.front.clone();
+    let shell = h.shell.clone();
+    let at = |k: &str| paths::path(&a.text(k));
+    let home = |k: &str| if a.text(k).is_empty() { paths::home() } else { paths::path(&a.text(k)) };
+    let count = |k: &str| a.int(k).filter(|n| *n > 0).map(|n| n as usize);
+    let done = |r: Res<()>, t: String| r.map_or_else(|e| e, |_| t);
+    match name {
+        "look_at_screen" => {
+            front.step("Looking at the window");
+            screen::look(h, a)
+        }
+        "open_app" => {
+            front.step(&format!("Opening {}", a.text("name")));
+            screen::open_app(h, &a.text("name"))
+        }
+        "quit_app" => {
+            front.step(&format!("Closing {}", a.text("name")));
+            screen::quit_app(h, &a.text("name"))
+        }
+        "open_apps" => screen::open_apps(h),
+        "click" | "type_text" | "press_key" | "scroll" | "drag" | "do_steps" => screen::act(h, name, a),
+        "wait_for_user" => {
+            front.step("Waiting for you");
+            if !h.front.confirm("Your turn", &format!("{}\n\nPress Yes when it is done.", a.text("what")), false) {
+                return "The user did not do it. Go on without it, or say what is still open.".into();
+            }
+            format!("The user says it is done.\n{}", screen::look(h, &Args(json!({}))))
+        }
+        "open_url" => match link(a) {
+            Err(e) => e,
+            Ok(u) if !h.may_open(&u) => NO.into(),
+            Ok(u) => {
+                front.step(&format!("Opening {}", u.host_str().unwrap_or("a page")));
+                h.know(u.as_str());
+                done(shell.open_url(u.as_str()), "The page is open in the browser.".into())
+            }
+        },
+        "open_search" => {
+            let u = web::results(&a.text("query"), &a.text("site"));
+            if !h.may_open(&u) {
+                return NO.into();
+            }
+            front.step(&format!("Searching for {}", first(&a.text("query"), 60)));
+            h.know(u.as_str());
+            done(shell.open_url(u.as_str()), "The search is open in the browser.".into())
+        }
+        "web_search" => {
+            let q = a.text("query");
+            front.step(&format!("Searching the web for {}", first(&q, 60)));
+            let l = h.web().search(&q);
+            if l.is_empty() {
+                return "The search gave nothing. Try other words, or read a page you know.".into();
+            }
+            l.iter().map(|x| format!("{}\n{}\n{}", x.title, x.link, x.note)).collect::<Vec<_>>().join("\n\n")
+        }
+        "read_page" => match link(a) {
+            Err(e) => e,
+            Ok(u) if !h.may_open(&u) => NO.into(),
+            Ok(u) => {
+                front.step(&format!("Reading {}", u.host_str().unwrap_or("a page")));
+                let room = h.room - 400;
+                h.web().page(&u, a.int("from").unwrap_or(0).max(0) as usize, room).unwrap_or_else(|e| e)
+            }
+        },
+        "list_folder" => {
+            front.step(&format!("Looking in {}", short(&at("path"))));
+            files::list(&at("path"), &a.text("kind"))
+        }
+        "find_files" => {
+            front.step(&format!("Looking for {}", a.text("name")));
+            files::find(&a.text("name"), &home("folder"))
+        }
+        "search_files" => {
+            front.step(&format!("Searching for {}", first(&a.text("text"), 40)));
+            files::search(&a.body("text"), &home("folder"), &a.text("kind"))
+        }
+        "read_file" => {
+            front.step(&format!("Reading {}", short(&at("path"))));
+            files::read(&at("path"), count("from").unwrap_or(1), count("to"))
+        }
+        "write_file" => {
+            front.step(&format!("Writing {}", short(&at("path"))));
+            files::write(&at("path"), &a.body("text"), a.yes("add"), &mut h.kept, &*shell)
+        }
+        "edit_file" => {
+            front.step(&format!("Changing {}", short(&at("path"))));
+            files::edit(&at("path"), &a.body("old"), &a.body("new"), a.yes("all"), &mut h.kept, &*shell)
+        }
+        "move_file" => {
+            front.step(&format!("Moving {}", short(&at("from"))));
+            files::movefile(&at("from"), &at("to"))
+        }
+        "trash_file" => {
+            front.step(&format!("Putting {} into the Recycle Bin", short(&at("path"))));
+            files::trash(&at("path"), &*shell)
+        }
+        "make_folder" => files::folder(&at("path")),
+        "open_file" => {
+            let p = at("path");
+            if !p.exists() {
+                return format!("There is nothing at {}.", p.display());
+            }
+            if paths::secret(&p) {
+                return LOCKED.into();
+            }
+            if guard::runs(&p) {
+                return format!("Opening that would run or install something, so the user must open it. It is at {}.", p.display());
+            }
+            front.step(&format!("Opening {}", short(&p)));
+            done(shell.open_file(&p), format!("{} is open.", short(&p)))
+        }
+        "run_command" => {
+            let c = a.body("command");
+            let dir = home("folder");
+            if c.trim().is_empty() {
+                return "Give the command.".into();
+            }
+            let why = match guard::verdict(&c) {
+                Verdict::Block(w) => return format!("I don't run that: {w}"),
+                Verdict::Ask(w) => Some(w),
+                Verdict::Run => None,
+            };
+            if !dir.is_dir() {
+                return format!("There is no folder {}.", dir.display());
+            }
+            // Nothing holds a command back on Windows once it runs. So each that does more than look is shown first, whole.
+            let this = format!("command {}\n{c}", paths::key(&dir));
+            if !asked && (why.is_some() || !guard::reads(&c)) && !h.talk.okayed.contains(&this) {
+                let t = format!("{c}\n\nIn {}{}", paths::short(&dir), why.map_or(String::new(), |w| format!("\n{w}")));
+                if !front.command(&t) {
+                    return NO.into();
+                }
+                // The same one once more, such as a test after a fix, needs no second Yes.
+                if why.is_none() {
+                    h.talk.okayed.insert(this);
+                }
+            }
+            front.step("Running a command");
+            commands::run(&c, &dir, a.int("seconds").unwrap_or(60).clamp(1, 1800) as u64, &h.stop, &|t| front.step(t))
+        }
+        "read_clipboard" => {
+            front.step("Reading the clipboard");
+            shell.clipboard().map_or_else(|e| e, |t| if t.trim().is_empty() { "There is no text on the clipboard.".into() } else { t })
+        }
+        "set_clipboard" => done(shell.set_clipboard(&a.body("text")), "It is on the clipboard.".into()),
+        "set_timer" => {
+            let m = a.0["minutes"].as_f64().or_else(|| a.text("minutes").parse().ok()).unwrap_or(0.0);
+            timer(shell, m, &a.text("label"))
+        }
+        "set_volume" => {
+            let mute = a.0.get("mute").filter(|v| !v.is_null()).map(|_| a.yes("mute"));
+            let p = a.int("percent").map(|p| p.clamp(0, 100) as u32);
+            if p.is_none() && mute.is_none() {
+                return shell.volume().map_or_else(|e| e, |(v, m)| format!("The volume is {v}%{}.", if m { ", muted" } else { "" }));
+            }
+            // Louder also means: not muted any more.
+            let mute = mute.or(p.filter(|p| *p > 0).map(|_| false));
+            done(shell.set_volume(p, mute), match (p, mute) {
+                (Some(p), _) => format!("The volume is {p}%."),
+                (_, Some(true)) => "The sound is off.".into(),
+                _ => "The sound is on.".into(),
+            })
+        }
+        "media" => {
+            let w = a.text("action").to_lowercase();
+            let k = if has(&w, "next|skip|forward") { "next" } else if has(&w, "prev|back|last") { "previous" } else if has(&w, "stop") { "stop" } else { "playpause" };
+            done(shell.media(k), "The key was pressed. Whether something plays I can't tell from here.".into())
+        }
+        "draft_email" => {
+            let esc = |t: &str| url::form_urlencoded::byte_serialize(t.replace('\n', "\r\n").as_bytes()).collect::<String>().replace('+', "%20");
+            let (to, body) = (a.text("to"), a.body("body"));
+            let head = format!("mailto:{}?subject={}", esc(&to).replace("%40", "@").replace("%2C", ","), esc(&a.text("subject")));
+            front.step("Writing a mail");
+            // Windows cuts such an address off at about 2000 letters.
+            let whole = format!("{head}&body={}", esc(&body));
+            if whole.len() < 2000 {
+                return done(shell.open_url(&whole), "The draft is open. It has not been sent.".into());
+            }
+            if let Err(e) = shell.set_clipboard(&body) {
+                return e;
+            }
+            done(shell.open_url(&head), "The draft is open, but its text is too long to be put in this way. It is on the clipboard: the user presses Ctrl+V in the mail. It has not been sent.".into())
+        }
+        "take_note" => {
+            front.step("Writing a note");
+            let p = config::trial().map_or_else(|| paths::home().join("Documents").join("Ronin notes.md"), |t| t.join("notes.md"));
+            append(&p, &a.text("text"))
+        }
+        "remember" => {
+            let f = a.text("fact").replace('\n', " ");
+            if !outside::yours(&f, &h.talk) {
+                return "Not saved: the user didn't say this or ask for it. If it is worth keeping, ask them in your answer.".into();
+            }
+            if memory().lines().any(|l| l.trim_start_matches("- ").eq_ignore_ascii_case(&f)) {
+                return "That is known already.".into();
+            }
+            append(&config::dir().join("memory.md"), &f)
+        }
+        "pc_status" => crate::pc::status(),
+        _ => format!("There is no tool \"{name}\"."),
+    }
+}
+fn append(p: &std::path::Path, t: &str) -> String {
+    let go = || -> std::io::Result<()> {
+        std::fs::create_dir_all(p.parent().unwrap())?;
+        writeln!(std::fs::OpenOptions::new().create(true).append(true).open(p)?, "- {t}")
+    };
+    go().map_or_else(|e| format!("Nothing was saved: {e}"), |_| format!("Added to {}.", short(p)))
+}
+pub fn memory() -> String {
+    std::fs::read_to_string(config::dir().join("memory.md")).unwrap_or_default()
+}
+/// Minutes, 0 to a day.
+pub fn timer(shell: Arc<dyn Shell>, minutes: f64, label: &str) -> String {
+    if !(minutes > 0.0 && minutes <= 1440.0) {
+        return "A timer can run up to 24 hours.".into();
+    }
+    let label = if label.is_empty() { "The time is up.".to_string() } else { label.to_string() };
+    let s = std::time::Duration::from_secs_f64(minutes * 60.0);
+    let end = std::time::SystemTime::now() + s;
+    let r = std::thread::Builder::new().stack_size(128 << 10).spawn(move || {
+        // By the clock on the wall, so time asleep counts too.
+        while let Ok(left) = end.duration_since(std::time::SystemTime::now()) {
+            std::thread::sleep(left.min(std::time::Duration::from_secs(30)));
+        }
+        shell.notify("Timer", &label);
+    });
+    if r.is_err() {
+        return "The timer could not be started.".into();
+    }
+    let s = s.as_secs();
+    let t = [(s / 3600, "hour"), (s % 3600 / 60, "minute"), (s % 60, "second")].iter().filter(|x| x.0 > 0).map(|(n, w)| format!("{n} {w}{}", if *n == 1 { "" } else { "s" })).collect::<Vec<_>>().join(" ");
+    format!("The timer runs for {t}. It needs Ronin to stay open.")
 }

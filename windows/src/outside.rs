@@ -352,10 +352,10 @@ pub fn fine(tool: &str, a: &Args, b: &mut Talk) -> Fine {
             }
         }
         "run_command" => {
-            // The wall never runs these at all.
             let c = a.body("command");
             let dir = if a.text("folder").is_empty() { paths::home() } else { paths::path(&a.text("folder")) };
-            if !matches!(guard::verdict(&c), Verdict::Run) {
+            // The wall never runs these at all.
+            if matches!(guard::verdict(&c), Verdict::Block(_)) {
                 return Fine::Go;
             }
             let t = targets(&c, &dir);

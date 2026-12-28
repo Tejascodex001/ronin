@@ -1,0 +1,161 @@
+//! The last look before he says "done": was everything you asked for really done, and does something he saw prove it?
+//! Only for jobs that changed something or took several steps, so a quick question stays quick.
+use crate::text::{first, groups, has, letters, swap, Args};
+use crate::{guard, outside, tools};
+use serde_json::Value;
+
+#[derive(Clone, Debug)]
+pub struct Did {
+    pub name: String,
+    pub args: Value,
+    pub result: String,
+}
+impl Did {
+    fn is(&self, l: &[&str]) -> bool {
+        l.contains(&self.name.as_str())
+    }
+    /// The app itself says that nothing came of it.
+    fn refused(&self) -> bool {
+        ["Nothing ", "Not scrolled", "The arguments were not", tools::NO, outside::NO, tools::SETTINGS, tools::LOCKED].iter().any(|p| self.result.starts_with(p))
+    }
+}
+/// Tools that change something, or work something out.
+const ACTS: [&str; 14] = ["run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
+/// Tools that only look. Anything else may have made the change he speaks of.
+const LOOKS: [&str; 11] = ["read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
+
+pub fn acted(d: &Did) -> bool {
+    d.is(&ACTS)
+}
+/// It made or changed something itself. A command counts as looking: it is what he proves things with.
+pub fn changed(d: &Did) -> bool {
+    acted(d) && d.name != "run_command"
+}
+/// Worth a look: it did something, and either took a few steps or was asked for several things.
+pub fn due(did: &[Did], asked: &str) -> bool {
+    let n = did.iter().filter(|d| acted(d)).count();
+    n >= 3 || n >= 1 && (letters(asked) > 160 || did.len() >= 4 || !open(did).is_empty()) || did.len() >= 2 && sums(asked)
+}
+/// Money and sums out of several papers: a wrong amount costs more than one more look.
+pub fn sums(asked: &str) -> bool {
+    has(asked, r"\b(how much|cheap(er|est)|totals?|altogether|add(ed)? up|sums?|owes?|average|compare|which (one|offer|supplier)|most expensive)\b")
+}
+/// What the app itself knows went wrong and was not tried again with success.
+pub fn open(did: &[Did]) -> Vec<String> {
+    let mut bad: Vec<(String, Option<String>)> = vec![];
+    for d in did.iter().filter(|d| acted(d)) {
+        let head = d.result.lines().next().unwrap_or("");
+        let a = Args(d.args.clone());
+        let tool = program(&a.text("command"));
+        let key = if d.name == "run_command" { format!("run_command {tool}") } else { format!("{}{}", d.name, a.text("path")) };
+        // These end with 1 to say "nothing found" or "not the same", which is an answer and no failure.
+        if ["grep", "rg", "diff", "cmp", "test", "[", "pgrep", "findstr", "fc", "robocopy"].contains(&tool.as_str()) && has(head, r"^(?:It )?(?:failed|stopped|ended) with[^0-9]*1\b|^Exit code 1\b") {
+            continue;
+        }
+        let failed = head.starts_with("Nothing was done") || has(head, r"^(?:It )?(?:failed|stopped|ended) (?:with|after)|^Exit code [1-9]|^The arguments were not");
+        let now = failed.then(|| format!("{}: {}", d.name, first(head, 160)));
+        match bad.iter_mut().find(|b| b.0 == key) {
+            Some(b) => b.1 = now,
+            None => bad.push((key, now)),
+        }
+    }
+    bad.into_iter().filter_map(|b| b.1).collect()
+}
+/// The program a command line really runs, so that a later `dir` that works does not hide a test that failed.
+pub fn program(line: &str) -> String {
+    let parts: Vec<&str> = line.split([';', '&', '|', '\n']).map(str::trim).filter(|p| !p.is_empty()).collect();
+    let main = parts.iter().find(|p| !has(p, r"^(?:cd|export|set|source|mkdir|echo|set-location|write-output)\b|^\$?[A-Za-z_:]+\s*=\s*\S*$")).or(parts.first()).copied().unwrap_or("");
+    let w = main.split_whitespace().find(|w| !w.contains('=')).unwrap_or("").trim_matches(['"', '\'']);
+    let n = w.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+    n.strip_suffix(".exe").unwrap_or(&n).to_string()
+}
+/// Asked in the same talk. Everything before it is already read, so this costs little.
+pub fn look(asked: &str, did: &[Did]) -> String {
+    let bad = open(did);
+    let bad = if bad.is_empty() { String::new() } else { format!("\nThese steps failed, and nothing after them shows that the same thing worked: {}", bad.join("; ")) };
+    format!(
+        "(The app: the user has not seen that answer yet. First check it against the request, word for word: \"{}\"\n\
+        Go through every single thing it asks for or forbids: names, places, formats, numbers, order, what must stay as it was. For each one, is there a tool result AFTER your last change that shows it is right? What you meant to do, or a command that only ran without an error, is no proof. Rules in a file the request points to, such as a README, count as asked, each of them: tests that pass only prove what they test, so try every rule they leave out yourself. Look out for total rows, near-duplicates, odd names, cut-off lists, later text that changes earlier text, and sums: do the parts add up to the whole? When you name the cheapest, the most or the last, hold it against every other number once more.{bad}\n\
+        If something is wrong, missing or not proven, call tools now to look and put it right. If everything is proven and that answer is right as it stands, reply with only: OK. If anything in it has to change, write the whole new answer.)",
+        first(asked, 2000)
+    )
+}
+pub fn made(d: &Did) -> bool {
+    if d.is(&LOOKS) || d.refused() {
+        return false;
+    }
+    // The file tools say so when it worked. Any other answer of theirs is a refusal or a failure.
+    if d.is(&["write_file", "edit_file", "move_file", "trash_file", "make_folder", "take_note"]) {
+        return ["Saved ", "Added to ", "Changed ", "Moved to ", "It's in the Recycle Bin", "Made "].iter().any(|p| d.result.starts_with(p));
+    }
+    if d.name != "run_command" {
+        return true;
+    }
+    let c = Args(d.args.clone()).body("command");
+    if guard::reads(&c) {
+        return false;
+    }
+    // A command that only reads: every program in it does, and nothing goes into a file.
+    if swap(&c, r"\d?>\s*(/dev/null|\$null)|2>&1", "").contains('>') || has(&c, r"\bsed\s+-[a-z]*i|\s-(?:delete|exec\w*)\b") {
+        return true;
+    }
+    !c.split([';', '|', '&', '\n']).map(str::trim).filter(|p| !p.is_empty()).all(|p| has(p, r"^(?:cat|grep|rg|ls|dir|type|head|tail|wc|diff|cmp|find|findstr|sed|awk|cd|echo|pwd|stat|file|sort|uniq|cut|tr|less|nl|test|which|where|date|jq|od|xxd|du|tree|git (?:status|diff|log|show)|(?:get|select|sort|measure|test|format|compare|group|resolve)-\w+|where-object|write-output)\b"))
+}
+/// You want something on this computer to be different afterwards. Something to write or think up can be an answer in words, so that needs a file or folder in it.
+pub fn wants(asked: &str) -> bool {
+    has(asked, r"\b(?:fix|correct|repair|chang|updat|edit|replac|renam|mov|delet|remov|tidy|clean|sort|install|sav|add)\w*\b") && !has(asked, r"^\W*(?:how|what|why|when|where|who|which|is|are|was|does|did|has|have)\b")
+        || has(asked, r"[/~\\][^\s]+[\s\S]*\b(?:writ|creat|mak|build|put)\w*|\b(?:writ|creat|mak|build|put)\w*[\s\S]*[/~\\][^\s]+")
+}
+/// "Fixed", "I've changed it", "Done": he says that it is different now.
+pub fn claims(said: &str) -> bool {
+    groups(said, r"(?:^|[.!\n]\s*|\b(?:i|i['’]ve|i have|it['’]?s|is|are|was|were|has been|have been|all|now)\s+(?:now |just |also |been )?)(?:done|fixed|corrected|repaired|changed|updated|edited|replaced|renamed|moved|deleted|removed|tidied|cleaned|sorted|installed|saved|added|written|wrote|created|made|built|put|finished)\b").is_some()
+        && !has(said, r"\b(?:nothing|not|no|couldn['’]?t|can['’]?t|didn['’]?t|already|without)\b")
+}
+/// They want something in front of their eyes: "show me the comments", "scroll down to the reviews". "Show me how" wants words.
+pub fn sees(asked: &str) -> bool {
+    has(asked, r"\b(?:show me|let me see|scroll|take me|bring me|bring up|jump to|go to)\b(?! (?:how|what|why|a (?:way|summary|list|plan|draft)|your)\b)") || opens(asked)
+}
+pub fn opens(asked: &str) -> bool {
+    has(asked, r"(?:^|[,.] ?|\b(?:and|then|please|you|to|ronin) )open (?:up )?(?:the|a|an|my|this|that|its) ")
+}
+/// Anything that puts something into view, or is no mere look.
+fn shown(d: &Did) -> bool {
+    (!d.is(&LOOKS) || d.name == "scroll") && !d.refused()
+}
+/// He looked at the window or page, and only told what is there.
+pub fn only(did: &[Did], asked: &str) -> bool {
+    did.iter().any(|d| d.name == "look_at_screen" || d.name == "read_page" && opens(asked)) && !did.iter().any(shown)
+}
+pub const UNSEEN: &str = "(The app: the user has not seen that answer yet. They want to SEE it, and you only read it. If it is in this window, bring it into view now with scroll, and say what is in view. If they asked you to open something and you only read it, open it for them now, a page with open_url. If it was a question for you to answer in words, give the answer again.)";
+pub const UNPROVEN: &str = "(The app: the user has not seen that answer yet. It says something was changed, but nothing has been changed since they asked: no file, no window, no setting. If they want a change, make it now with the tools and look at the result. If it isn't needed or can't be done, say that plainly.)";
+pub fn fine(s: &str) -> bool {
+    has(s.trim(), r#"^["'*(]*ok(?:ay)?["'*).!]*$"#)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    fn did(name: &str, args: Value, result: &str) -> Did {
+        Did { name: name.into(), args, result: result.into() }
+    }
+    #[test]
+    fn knows_what_was_done() {
+        let ran = |c: &str| did("run_command", json!({"command": c}), "ok");
+        assert!(!made(&ran("cat a.txt | grep b")) && !made(&ran("Get-ChildItem | Sort-Object Length")) && made(&ran("echo hi > a.txt")) && made(&ran("npm install")));
+        assert!(made(&did("write_file", json!({}), "Saved ~/a.txt")) && !made(&did("write_file", json!({}), "It is there already")));
+        assert_eq!(program("cd x; & \"C:\\bin\\Python.exe\" a.py"), "python");
+        // A failure is over only when the same program works later.
+        let bad = did("run_command", json!({"command": "npm test"}), "Exit code 1\nboom");
+        assert_eq!(open(&[bad.clone(), ran("dir")]).len(), 1);
+        assert!(open(&[bad, ran("npm test")]).is_empty());
+        assert!(open(&[did("run_command", json!({"command": "findstr x a.txt"}), "Exit code 1")]).is_empty());
+    }
+    #[test]
+    fn knows_a_claim() {
+        assert!(claims("Fixed the typo.") && claims("I've moved it.") && !claims("There is no typo in it, so I left it as it is."));
+        assert!(wants("Fix the typo in ~/a.txt") && !wants("Why was the bridge moved?") && !wants("Write a short poem about rain"));
+        assert!(fine("OK.") && fine("**OK**") && !fine("OK, but one thing"));
+        assert!(sees("open the article") && !sees("show me how to do it"));
+    }
+}

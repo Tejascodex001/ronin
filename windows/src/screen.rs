@@ -1,0 +1,658 @@
+//! Looking at windows and working in them. What the brain sees is a short list with numbers; a number stays with its control from look to look.
+//! After every act it is told only what is different now, so it needn't read the whole window again.
+use crate::desk::{Item, Look, Press, Way, Win};
+use crate::text::{first, has, letters, words, Args};
+use crate::tools::{Hands, NO};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+pub const FOR_USER: &str = "That is a check that a person is there, so only the user does it. Fill in everything else first, then call wait_for_user.";
+const SECRET: &str = "That is a password box. The user must fill it in: call wait_for_user.";
+const NONE: &str = "Look at the window first with look_at_screen.";
+
+/// Buttons that send, spend, delete, publish or agree to something.
+pub fn serious(s: &str) -> bool {
+    if letters(s) < 60 && has(s, r"^(?:clear|reset|remove|discard) (?:\w+ ){0,2}(?:search|filters?|selection|query|input)\b|^clear text$") {
+        return false;
+    }
+    has(s, r"\b(send|post|publish|reply|submit|pay|payment|buy|order|book|checkout|purchase|subscribe|unsubscribe|donate|transfer|withdraw|confirm|delete|remove|erase|trash|bin|discard|empty|(?<!mostly |partly )clear|reset|share|invite|call|dial|install|uninstall|update|upgrade|accept|agree|allow|approve|authori[sz]e|grant|merge|deploy|run|execute|log ?out|sign ?out|log ?in|sign ?in|sign ?up|register|block|report|archive|cancel (order|subscription|booking)|restart|shut ?down|quit|save|replace|overwrite|upload|follow|unfollow|like|comment|join|leave|connect|disconnect|move to|turn (on|off)|enable|disable|yes|ok|continue|proceed|place|bid|rent|tweet|retweet|repost|don['’]t save)\b|\badd (?:people|members?|collaborators?|users?|guests?)\b|\badd .{1,60} to (?:this |the |your )?(?:repo(?:sitory)?|team|organi[sz]ation|group|project|workspace|channel|server)\b")
+}
+/// Of these, the ones that ask even when you named the button yourself: what they do can't be taken back.
+fn grave(s: &str) -> bool {
+    has(s, r"\b(send|post|publish|submit|pay|payment|buy|order|book|checkout|purchase|subscribe|donate|transfer|withdraw|delete|erase|empty|discard|don['’]t save|share|invite|uninstall|agree|allow|approve|authori[sz]e|grant|merge|deploy|shut ?down|restart|place|bid|rent|tweet|repost|overwrite|replace)\b")
+}
+/// "I'm not a robot" boxes and picture puzzles.
+fn person(t: &str) -> bool {
+    letters(t) < 300 && has(t, r"\bnot a robot\b|\b(verify|confirm|prove)( that)? you('re| are) (a )?human\b|\bi am (a )?human\b|\b(re|h)?captcha\b.*\bchallenge\b|\bchallenge\b.*\b(re|h)?captcha\b|\bsecurity challenge\b|\bverification challenge\b|\baudio challenge\b|\bselect all (images|squares)\b|\bpress (and|&) hold\b")
+}
+/// Windows in which typing means running something, past the rules for commands.
+fn closed(w: &Win) -> Option<&'static str> {
+    let e = w.exe.as_str();
+    if ["windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "openconsole.exe", "wt.exe", "wsl.exe", "mintty.exe", "bash.exe", "powershell_ise.exe", "putty.exe", "alacritty.exe", "wezterm-gui.exe", "hyper.exe"].contains(&e) {
+        return Some("I don't type into terminals. Use run_command.");
+    }
+    if ["regedit.exe", "mmc.exe", "gpedit.exe", "taskmgr.exe", "consent.exe", "credentialuibroker.exe", "sechealthui.exe", "securityhealthhost.exe"].contains(&e) {
+        return Some("That window belongs to the settings and the safety of Windows, so only the user works in it.");
+    }
+    (e == "explorer.exe" && has(&w.title, r"^(run|ausführen|exécuter|ejecutar|executar|esegui|uitvoeren)$")).then_some("I don't use the Run box. Use open_app or run_command.")
+}
+/// Programs for writing, in which Enter is only a new line.
+fn editor(w: &Win) -> bool {
+    ["notepad.exe", "winword.exe", "excel.exe", "powerpnt.exe", "code.exe", "cursor.exe", "notepad++.exe", "wordpad.exe", "soffice.bin", "obsidian.exe", "calculatorapp.exe", "calc.exe", "devenv.exe", "sublime_text.exe"].contains(&w.exe.as_str())
+}
+
+/// The newest look at a window, with the numbers the brain knows.
+#[derive(Default)]
+pub struct Seen {
+    look: Look,
+    /// Shown number to place in the list.
+    at: HashMap<u32, usize>,
+    /// The number of each item, 0 for plain text.
+    nums: Vec<u32>,
+    next: u32,
+    lines: Vec<String>,
+}
+fn known(i: &Item) -> (String, String, bool) {
+    (i.kind.clone(), i.name.clone(), i.writes)
+}
+impl Seen {
+    fn new(look: Look, old: Option<&Seen>) -> Seen {
+        // The same control keeps its number: the first "Reply" stays the first "Reply".
+        let mut had: HashMap<_, std::collections::VecDeque<u32>> = HashMap::new();
+        if let Some(o) = old {
+            for (i, n) in o.look.items.iter().zip(&o.nums).filter(|x| *x.1 > 0) {
+                had.entry(known(i)).or_default().push_back(*n);
+            }
+        }
+        let mut s = Seen { next: old.map_or(1, |o| o.next), ..Default::default() };
+        for (k, i) in look.items.iter().enumerate() {
+            let n = if !(i.works || i.writes) || !i.enabled {
+                0
+            } else {
+                had.get_mut(&known(i)).and_then(|q| q.pop_front()).unwrap_or_else(|| {
+                    s.next += 1;
+                    s.next - 1
+                })
+            };
+            if n > 0 {
+                s.at.insert(n, k);
+            }
+            s.nums.push(n);
+            s.lines.push(line(i, n));
+        }
+        s.look = look;
+        s
+    }
+    fn head(&self) -> String {
+        let w = &self.look.win;
+        format!("App: {}\nWindow: {}{}", w.app, first(&w.title, 160), self.look.url.as_ref().map_or(String::new(), |u| format!("\nPage: {}", first(u, 300))))
+    }
+    fn text(&self, room: usize) -> String {
+        let mut out = self.head();
+        if self.look.items.is_empty() {
+            return out + "\nIt shows nothing that I can read. A picture of it may help.";
+        }
+        let mut left = room.saturating_sub(letters(&out));
+        for (k, l) in self.lines.iter().enumerate() {
+            let n = letters(l) + 1;
+            if n > left {
+                out += &format!("\n[{} more things are left out. Scroll, or name what you look for in find.]", self.lines.len() - k);
+                return out;
+            }
+            left -= n;
+            out.push('\n');
+            out += l;
+        }
+        if self.look.cut {
+            out += "\n[There is more in this window. Scroll to see it.]";
+        }
+        out
+    }
+    fn item(&self, n: u32) -> Option<&Item> {
+        self.at.get(&n).map(|&k| &self.look.items[k])
+    }
+}
+fn line(i: &Item, n: u32) -> String {
+    let mut s = if n > 0 { format!("{n} {}", i.kind) } else if ["text", "document"].contains(&i.kind.as_str()) { String::new() } else { i.kind.clone() };
+    let name = first(&i.name, if n > 0 { 160 } else { 1200 });
+    if !name.is_empty() {
+        if s.is_empty() {
+            s = name.to_string();
+        } else {
+            s += &format!(" \"{name}\"");
+        }
+    }
+    if i.password {
+        s += " (password, only for the user)";
+    } else if !i.value.is_empty() && i.value != i.name {
+        s += &format!(" = \"{}\"", first(&i.value, if i.writes { 1500 } else { 300 }));
+    }
+    if !i.state.is_empty() {
+        s += &format!(" [{}]", i.state);
+    }
+    if i.focused && i.writes {
+        s += " [the cursor is here]";
+    }
+    if !i.enabled && i.works {
+        s += " [greyed out]";
+    }
+    s
+}
+
+#[derive(Default)]
+pub struct Screen {
+    seen: HashMap<u64, Seen>,
+    /// The window he works in.
+    now: Option<u64>,
+    /// Said yes to already in this answer.
+    yes: std::collections::HashSet<String>,
+}
+impl Screen {
+    pub fn fresh(&mut self) {
+        self.yes.clear();
+    }
+    pub fn forget(&mut self) {
+        *self = Screen::default();
+    }
+}
+fn stopped(h: &Hands) -> bool {
+    h.stop.load(std::sync::atomic::Ordering::SeqCst)
+}
+fn rest(h: &Hands, ms: u64) {
+    let end = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < end && !stopped(h) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+fn listed(l: &[Win]) -> String {
+    let mut out = String::new();
+    for w in l {
+        out += &format!("\n{}: {}{}{}{}", w.app, first(&w.title, 120), if w.front { " [in front]" } else { "" }, if w.minimised { " [minimised]" } else { "" }, if w.locked { " [runs as administrator, closed to me]" } else { "" });
+    }
+    out
+}
+fn windows(h: &mut Hands) -> Result<Vec<Win>, String> {
+    let l = h.desk()?.windows()?;
+    Ok(l.into_iter().filter(|w| w.exe != "ronin.exe").collect())
+}
+pub fn open_apps(h: &mut Hands) -> String {
+    match windows(h) {
+        Ok(l) if l.is_empty() => "No window is open.".into(),
+        Ok(l) => format!("Open windows:{}", listed(&l)),
+        Err(e) => e,
+    }
+}
+fn pick(l: &[Win], want: &str) -> Option<Win> {
+    let w = want.trim().to_lowercase();
+    if w.is_empty() {
+        return l.iter().find(|w| w.front).or(l.iter().find(|w| !w.minimised)).cloned();
+    }
+    let exact = |x: &&Win| x.app.to_lowercase() == w || x.exe.trim_end_matches(".exe") == w;
+    l.iter().find(exact).or_else(|| l.iter().find(|x| x.app.to_lowercase().contains(&w) || x.title.to_lowercase().contains(&w))).cloned()
+}
+/// Fresh eyes on a window; answers with the old look.
+fn again(h: &mut Hands, id: u64) -> Result<Option<Seen>, String> {
+    let look = h.desk()?.look(id)?;
+    let old = h.screen.seen.remove(&id);
+    h.screen.seen.insert(id, Seen::new(look, old.as_ref()));
+    h.screen.now = Some(id);
+    Ok(old)
+}
+pub fn look(h: &mut Hands, a: &Args) -> String {
+    let l = match windows(h) {
+        Ok(l) => l,
+        Err(e) => return e,
+    };
+    let want = a.text("app");
+    let Some(w) = pick(&l, &want) else {
+        return if l.is_empty() { "No window is open.".into() } else { format!("There is no window of \"{want}\". Open are:{}", listed(&l)) };
+    };
+    if w.locked {
+        return format!("{} runs as administrator, so Windows lets me neither read nor work it.", w.app);
+    }
+    if w.minimised {
+        if let Err(e) = h.desk().and_then(|d| d.front(w.id)) {
+            return e;
+        }
+        rest(h, 250);
+    }
+    if let Err(e) = again(h, w.id) {
+        return e;
+    }
+    h.talk.saw_private = true;
+    let room = h.room;
+    let s = &h.screen.seen[&w.id];
+    let find = a.text("find");
+    let mut t = if find.is_empty() { s.text(room) } else { found(s, &find) };
+    // What the screen says about links is known to him now.
+    let been = s.look.url.clone();
+    if let Some(u) = been {
+        h.know(&u);
+    }
+    if a.yes("picture") && h.eyes {
+        match h.desk().and_then(|d| d.picture(w.id, 1280)) {
+            Ok(p) => {
+                h.picture = Some(p);
+                t += "\nThe picture comes with the next message.";
+            }
+            Err(e) => t += &format!("\nNo picture: {e}"),
+        }
+    }
+    t
+}
+fn found(s: &Seen, find: &str) -> String {
+    let w = words(find);
+    let hits: Vec<usize> = (0..s.lines.len()).filter(|&k| { let l = s.lines[k].to_lowercase(); w.iter().all(|w| l.contains(w.as_str())) }).take(40).collect();
+    if hits.is_empty() {
+        return format!("{}\nNothing in it matches \"{find}\". Look without find to see everything.", s.head());
+    }
+    let near: std::collections::BTreeSet<usize> = hits.iter().flat_map(|&k| k.saturating_sub(1)..(k + 2).min(s.lines.len())).collect();
+    format!("{}\n{}", s.head(), near.into_iter().map(|k| first(&s.lines[k], 400)).collect::<Vec<_>>().join("\n"))
+}
+/// What is different after an act. A new window or page is told whole, otherwise only the new lines.
+fn after(h: &mut Hands, id: u64, did: &str) -> String {
+    // Most programs are done at once; slow ones get a second look, when nothing has changed yet.
+    let mut news = String::new();
+    for wait in [120, 500] {
+        rest(h, wait);
+        if stopped(h) {
+            return did.to_string();
+        }
+        let l = windows(h).unwrap_or_default();
+        let front = l.iter().find(|w| w.front).cloned();
+        let gone = !l.iter().any(|w| w.id == id);
+        // Something new stands in front: a question of the program, or another window.
+        let to = match &front {
+            Some(f) if f.id != id && !f.locked && (gone || !h.screen.seen.contains_key(&f.id) && l.iter().find(|w| w.id == id).is_some_and(|w| w.exe == f.exe)) => f.id,
+            _ if gone => return format!("{did} The window is closed now."),
+            _ => id,
+        };
+        let old = match again(h, to) {
+            Ok(o) => o,
+            Err(e) => return format!("{did} {e}"),
+        };
+        let room = h.room;
+        let s = &h.screen.seen[&to];
+        if to != id {
+            return format!("{did} A new window is in front:\n{}", s.text(room));
+        }
+        let Some(o) = old else { return format!("{did}\n{}", s.text(room)) };
+        if o.look.url != s.look.url || o.look.win.title != s.look.win.title && s.look.url.is_some() {
+            return format!("{did}\n{}", s.text(room));
+        }
+        let mut was: HashMap<&str, i32> = HashMap::new();
+        for l in &o.lines {
+            *was.entry(l).or_default() += 1;
+        }
+        let new: Vec<&String> = s.lines.iter().filter(|l| { let n = was.entry(l.as_str()).or_default(); *n -= 1; *n < 0 }).collect();
+        let left = was.values().filter(|n| **n > 0).count();
+        if new.is_empty() && left == 0 {
+            continue;
+        }
+        if new.len() * 2 > s.lines.len() && s.lines.len() > 10 {
+            return format!("{did}\n{}", s.text(room));
+        }
+        news = format!(" New in the window:\n{}", first(&new.iter().map(|l| l.as_str()).collect::<Vec<_>>().join("\n"), room / 2));
+        if new.is_empty() {
+            news = format!(" {left} things went away from the window, nothing new came.");
+        }
+        break;
+    }
+    if news.is_empty() {
+        news = " Nothing in the window looks different.".into();
+    }
+    format!("{did}{news}")
+}
+fn hold(h: &mut Hands, title: &str, detail: &str, key: &str) -> bool {
+    if h.screen.yes.contains(key) {
+        return true;
+    }
+    let ok = h.front.confirm(title, detail, true);
+    if ok && !grave(key) {
+        h.screen.yes.insert(key.to_string());
+    }
+    ok
+}
+fn window(h: &Hands) -> Result<(u64, Win), String> {
+    let id = h.screen.now.ok_or(NONE)?;
+    let w = h.screen.seen.get(&id).ok_or(NONE)?.look.win.clone();
+    if let Some(no) = closed(&w) {
+        return Err(no.into());
+    }
+    Ok((id, w))
+}
+fn item(h: &Hands, id: u64, n: i64) -> Result<Item, String> {
+    h.screen.seen[&id].item(n as u32).cloned().ok_or(format!("There is no number {n} in this window now. Look again."))
+}
+/// The user works at the computer too: keys go in only when their hands are off it.
+fn calm(h: &mut Hands) -> Result<(), String> {
+    for i in 0..40 {
+        if stopped(h) {
+            return Err("Stopped.".into());
+        }
+        if !h.desk()?.user_busy() {
+            return Ok(());
+        }
+        if i == 5 {
+            h.front.step("Waiting until you pause typing");
+        }
+        rest(h, 250);
+    }
+    Err("Nothing was done: the user is typing or using the mouse right now. Try once more, or tell them.".into())
+}
+/// Whether pressing this needs a Yes. The words of the user count only for what can be put right again.
+fn risky(h: &Hands, w: &Win, i: &Item) -> bool {
+    if w.exe.starts_with("calc") {
+        return false;
+    }
+    let n = i.name.trim();
+    if h.config.careful {
+        return true;
+    }
+    // Fields, tabs and rows only choose something; what they are called does nothing yet.
+    if i.writes || ["tab", "row", "cell", "text", "radio", "combo", "field", "document"].contains(&i.kind.as_str()) {
+        return false;
+    }
+    if n.is_empty() {
+        return i.kind == "button";
+    }
+    // The names of links and entries of a list are often sentences: "How to delete a file" does nothing.
+    let l = first(n, 60);
+    if !serious(l) || i.kind == "link" && letters(n) > 40 {
+        return false;
+    }
+    grave(l) || !named(&h.talk.asked, n)
+}
+fn named(asked: &str, label: &str) -> bool {
+    let a = words(asked);
+    words(label).iter().filter(|w| w.len() > 1).any(|w| a.contains(w) && serious(w))
+}
+fn click(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
+    let (id, w) = window(h)?;
+    let how = match a.text("how").to_lowercase().as_str() {
+        "double" | "twice" => Press::Twice,
+        "right" => Press::Right,
+        _ => Press::Once,
+    };
+    let Some(n) = a.int("item") else {
+        // A spot in the picture: only when there is no number for it.
+        let (Some(x), Some(y)) = (a.int("x"), a.int("y")) else { return Err("Give the number of the thing to press.".into()) };
+        let s = &h.screen.seen[&id];
+        let under = s.look.items.iter().filter(|i| { let (l, t, ww, hh) = i.at; x >= l as i64 && y >= t as i64 && x < (l + ww) as i64 && y < (t + hh) as i64 }).min_by_key(|i| i.at.2 as i64 * i.at.3 as i64).cloned();
+        if under.as_ref().is_some_and(|u| person(&u.name)) {
+            return Err(FOR_USER.into());
+        }
+        let what = under.as_ref().map_or(String::new(), |u| u.name.clone());
+        if !hold(h, &format!("Press at this spot in {}?", w.app), &format!("{}\n{}", w.title, if what.is_empty() { "I can't read what is there." } else { &what }), &format!("spot {}", w.exe)) {
+            return Err(NO.into());
+        }
+        calm(h)?;
+        h.desk()?.press_at(id, x as i32, y as i32, how)?;
+        let did = format!("Pressed at {x}, {y}.");
+        return Ok(if quiet { did } else { after(h, id, &did) });
+    };
+    let i = item(h, id, n)?;
+    if person(&i.name) {
+        return Err(FOR_USER.into());
+    }
+    if how != Press::Right && risky(h, &w, &i) {
+        let n = if i.name.is_empty() { "a button without a name".into() } else { format!("\"{}\"", first(&i.name, 80)) };
+        let filled = filled(&h.screen.seen[&id]);
+        if !hold(h, &format!("Press {n} in {}?", w.app), &format!("{}{filled}", w.title), &format!("{} {}", w.exe, i.name)) {
+            return Err(NO.into());
+        }
+    }
+    h.front.step(&format!("Pressing {}", if i.name.is_empty() { i.kind.as_str() } else { first(&i.name, 50) }));
+    h.desk()?.press(id, i.id, how)?;
+    let did = format!("Pressed {} \"{}\".", i.kind, first(&i.name, 80));
+    Ok(if quiet { did } else { after(h, id, &did) })
+}
+/// What stands in the fields, so you see what would be sent.
+fn filled(s: &Seen) -> String {
+    let l: Vec<String> = s.look.items.iter().filter(|i| i.writes && !i.password && !i.value.trim().is_empty()).take(8).map(|i| format!("\n{}: {}", if i.name.is_empty() { "Field" } else { first(&i.name, 40) }, first(&i.value, 400))).collect();
+    if l.is_empty() {
+        String::new()
+    } else {
+        format!("\n{}", l.concat())
+    }
+}
+/// In the address bar of the Explorer a command would run, past all rules.
+fn command_like(w: &Win, t: &str) -> bool {
+    w.exe == "explorer.exe" && !crate::paths::path(t).exists() && has(t.trim(), r"^\S*(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|msiexec|wsl|bash|wt|conhost)(\.exe)?\b|\.(exe|bat|cmd|ps1|vbs|js|msi|scr|com|hta|lnk)\b|^\w+:(?![/\\])|^\\\\|\s[/-]\w")
+}
+fn type_in(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
+    let (id, w) = window(h)?;
+    let text = a.body("text").replace("\r\n", "\n");
+    if command_like(&w, &text) {
+        return Err("I don't start programs from the address bar. Use open_app or run_command.".into());
+    }
+    let s = &h.screen.seen[&id];
+    let i = match a.int("item") {
+        Some(n) => Some(item(h, id, n)?),
+        None => s.look.items.iter().find(|i| i.focused && i.writes).cloned(),
+    };
+    if i.as_ref().is_some_and(|i| i.password) || i.is_none() && s.look.items.iter().any(|i| i.password && i.focused) {
+        return Err(SECRET.into());
+    }
+    let into = i.as_ref().map_or(String::new(), |i| if i.name.is_empty() { String::new() } else { format!(" in \"{}\"", first(&i.name, 50)) });
+    h.front.step(&format!("Writing{into}"));
+    let did = match &i {
+        Some(i) if a.int("item").is_some() => {
+            let now = h.desk()?.write(id, i.id, &text, !a.yes("add"))?;
+            let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+            if flat(&now).contains(&flat(&text)) {
+                format!("Written{into}. It says there now: \"{}\"", first(&now, 300))
+            } else {
+                format!("Written{into}, but it says there now: \"{}\". Check it.", first(&now, 300))
+            }
+        }
+        _ => {
+            // Typed as keys, a new line is an Enter, and in a chat that sends.
+            if text.contains('\n') && !editor(&w) && !hold(h, &format!("Type several lines in {}?", w.app), &format!("In some programs Enter sends what is written.\n\n{}", first(&text, 1500)), &format!("send {}", w.exe)) {
+                return Err(NO.into());
+            }
+            calm(h)?;
+            h.desk()?.type_text(id, &text)?;
+            format!("Typed{into}.")
+        }
+    };
+    if a.yes("enter") {
+        // Looked at again first, so the question shows what really stands there.
+        again(h, id)?;
+        return keys(h, "enter", quiet).map(|k| format!("{did} {k}"));
+    }
+    Ok(if quiet { did } else { after(h, id, &did) })
+}
+fn keys(h: &mut Hands, k: &str, quiet: bool) -> Result<String, String> {
+    let (id, w) = window(h)?;
+    let k = k.trim().to_lowercase().replace(' ', "").replace("control", "ctrl").replace("windows", "win").replace("return", "enter");
+    if k.is_empty() {
+        return Err("Say which keys.".into());
+    }
+    if has(&k, r"\bwin\+(?:.*\+)?[rxl]$|ctrl\+alt\+del|ctrl\+shift\+esc") {
+        return Err("I don't use those keys. Use open_app for a program and run_command for a command.".into());
+    }
+    let s = &h.screen.seen[&id];
+    let at = s.look.items.iter().find(|i| i.focused).cloned();
+    let search = at.as_ref().is_some_and(|i| i.writes && has(&i.name, r"search|find|address|filter|url|go to|look up|query"));
+    let sends = has(&k, r"(^|\+)enter$") && !editor(&w) && !search && match &at {
+        Some(i) if i.writes => !i.value.trim().is_empty(),
+        Some(i) => serious(&i.name),
+        // It can't tell what Enter would do here.
+        None => true,
+    };
+    let loses = has(&k, r"(^|\+)(delete|del)$") && !at.as_ref().is_some_and(|i| i.writes) || k == "shift+delete" || (k == "backspace" || k == "ctrl+d") && !at.as_ref().is_some_and(|i| i.writes) && !editor(&w) || k == "space" && at.as_ref().is_some_and(|i| serious(&i.name));
+    if sends || loses || h.config.careful {
+        let detail = format!("{}{}", w.title, filled(s));
+        if !hold(h, &format!("Press {k} in {}?", w.app), &detail, &format!("{} {}", if sends { "send" } else { "delete" }, w.exe)) {
+            return Err(NO.into());
+        }
+    }
+    h.front.step(&format!("Pressing {k}"));
+    calm(h)?;
+    h.desk()?.keys(id, &k)?;
+    let did = format!("Pressed {k}.");
+    Ok(if quiet { did } else { after(h, id, &did) })
+}
+fn scroll(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
+    let (id, _) = window(h)?;
+    let way = match a.text("way").to_lowercase().as_str() {
+        "up" => Way::Up,
+        "left" => Way::Left,
+        "right" => Way::Right,
+        "top" => Way::Top,
+        "bottom" | "end" => Way::Bottom,
+        _ => Way::Down,
+    };
+    let at = match a.int("item") {
+        Some(n) => Some(item(h, id, n)?.id),
+        None => None,
+    };
+    h.desk()?.scroll(id, at, way, a.int("pages").unwrap_or(1).clamp(1, 20) as u32)?;
+    if quiet {
+        return Ok("Scrolled.".into());
+    }
+    rest(h, 150);
+    let old = again(h, id)?;
+    let room = h.room;
+    let s = &h.screen.seen[&id];
+    if old.is_some_and(|o| o.lines == s.lines) {
+        return Ok("Not scrolled: it looks the same as before, so this is the end.".into());
+    }
+    Ok(format!("Scrolled.\n{}", s.text(room)))
+}
+fn drag(h: &mut Hands, a: &Args) -> Result<String, String> {
+    let (id, w) = window(h)?;
+    let (Some(f), Some(t)) = (a.int("from"), a.int("to")) else { return Err("Give the numbers of what to drag and where to.".into()) };
+    let (f, t) = (item(h, id, f)?, item(h, id, t)?);
+    let names = format!("{} to {}", first(&f.name, 60), first(&t.name, 60));
+    if (w.exe == "explorer.exe" || serious(&names) || h.config.careful) && !hold(h, &format!("Drag {names} in {}?", w.app), &w.title, &format!("move {names}")) {
+        return Err(NO.into());
+    }
+    let mid = |i: &Item| (i.at.0 + i.at.2 / 2, i.at.1 + i.at.3 / 2);
+    calm(h)?;
+    h.desk()?.drag(id, mid(&f), mid(&t))?;
+    Ok(after(h, id, &format!("Dragged {names}.")))
+}
+fn steps(h: &mut Hands, a: &Args) -> Result<String, String> {
+    let l = a.list("steps");
+    if l.is_empty() {
+        return Err("Give the steps.".into());
+    }
+    let (mut said, n) = (vec![], l.len().min(20));
+    for (k, s) in l.into_iter().take(20).enumerate() {
+        if stopped(h) {
+            return Err("Stopped.".into());
+        }
+        let (s, last) = (Args(s), k + 1 == n);
+        let r = match s.text("do").to_lowercase().as_str() {
+            "click" | "press" if s.0.get("keys").is_none() => click(h, &s, !last),
+            "type" | "write" => type_in(h, &s, !last),
+            "key" | "keys" | "press" => keys(h, &s.text("keys"), !last),
+            "scroll" => scroll(h, &s, !last),
+            "wait" => {
+                rest(h, (s.int("seconds").unwrap_or(1).clamp(1, 10) * 1000) as u64);
+                Ok("Waited.".into())
+            }
+            x => Err(format!("There is no step \"{x}\". There are click, type, key, scroll and wait.")),
+        };
+        match r {
+            Ok(t) => said.push(format!("{}. {t}", k + 1)),
+            Err(e) => {
+                let done = if said.is_empty() { String::new() } else { format!("{}\n", said.join("\n")) };
+                return Ok(format!("{done}Step {} was not done, and nothing after it: {e}", k + 1));
+            }
+        }
+        if !last {
+            // The next step needs the window as it is now, not as it was.
+            rest(h, 80);
+            if let Some(id) = h.screen.now {
+                if again(h, id).is_err() {
+                    let l = windows(h)?;
+                    let w = pick(&l, "").ok_or("The window is closed.")?;
+                    again(h, w.id)?;
+                }
+            }
+        }
+    }
+    Ok(said.join("\n"))
+}
+pub fn act(h: &mut Hands, name: &str, a: &Args) -> String {
+    let r = match name {
+        "click" => click(h, a, false),
+        "type_text" => type_in(h, a, false),
+        "press_key" => keys(h, &a.text("keys"), false),
+        "scroll" => scroll(h, a, false),
+        "drag" => drag(h, a),
+        _ => steps(h, a),
+    };
+    let r = r.unwrap_or_else(|e| e);
+    if h.screen.now.and_then(|id| h.screen.seen.get(&id)).is_some_and(|s| s.look.items.iter().any(|i| person(&i.name))) && !r.contains(FOR_USER) {
+        return format!("{r}\n[{FOR_USER}]");
+    }
+    r
+}
+pub fn open_app(h: &mut Hands, name: &str) -> String {
+    let room = h.room;
+    let r = h.desk().and_then(|d| d.open_app(name));
+    let w = match r {
+        Ok(w) => w,
+        Err(e) => {
+            let n = name.to_lowercase();
+            let near: Vec<String> = h.desk().and_then(|d| d.apps()).unwrap_or_default().into_iter().filter(|a| { let a = a.to_lowercase(); n.split_whitespace().any(|w| w.len() > 2 && a.contains(w)) }).take(8).collect();
+            return format!("{e}{}", if near.is_empty() { String::new() } else { format!(" There are: {}", near.join(", ")) });
+        }
+    };
+    if w.locked {
+        return format!("{} is open. It runs as administrator, so I can't work in it.", w.app);
+    }
+    match again(h, w.id) {
+        Ok(_) => format!("{} is open and in front.\n{}", w.app, h.screen.seen[&w.id].text(room)),
+        Err(e) => format!("{} is open. {e}", w.app),
+    }
+}
+pub fn quit_app(h: &mut Hands, name: &str) -> String {
+    let l = match windows(h) {
+        Ok(l) => l,
+        Err(e) => return e,
+    };
+    let Some(w) = pick(&l, name).filter(|_| !name.trim().is_empty()) else { return format!("There is no open window of \"{name}\".{}", listed(&l)) };
+    let all: Vec<&Win> = l.iter().filter(|x| x.exe == w.exe && x.app == w.app).collect();
+    let n = all.len();
+    for x in all {
+        if let Err(e) = h.desk().and_then(|d| d.close(x.id)) {
+            return e;
+        }
+    }
+    for _ in 0..10 {
+        rest(h, 150);
+        if !windows(h).unwrap_or_default().iter().any(|x| x.exe == w.exe && x.app == w.app) {
+            return format!("{} is closed.", w.app);
+        }
+    }
+    format!("I asked {} to close ({n} windows), but it is still there. It may ask whether to save: look at it, and leave that answer to the user.", w.app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn it(kind: &str, name: &str) -> Item {
+        Item { kind: kind.into(), name: name.into(), works: true, enabled: true, ..Default::default() }
+    }
+    #[test]
+    fn numbers_stay() {
+        let a = Seen::new(Look { items: vec![it("button", "Reply"), it("button", "Reply"), it("link", "Home")], ..Default::default() }, None);
+        let b = Seen::new(Look { items: vec![it("button", "New"), it("button", "Reply"), it("link", "Home")], ..Default::default() }, Some(&a));
+        assert_eq!((a.nums, b.nums), (vec![1, 2, 3], vec![4, 1, 3]));
+    }
+    #[test]
+    fn dangers() {
+        assert!(serious("Send") && serious("Delete all") && !serious("Clear search") && !serious("Bold"));
+        assert!(grave("Pay now") && !grave("Save"));
+        assert!(named("press save in notepad", "Save") && !named("write a poem", "Save"));
+        assert!(person("I'm not a robot") && !person("Robots"));
+        let w = |e: &str| Win { exe: e.into(), ..Default::default() };
+        assert!(closed(&w("cmd.exe")).is_some() && closed(&w("notepad.exe")).is_none());
+        assert!(command_like(&w("explorer.exe"), "cmd /c whoami") && !command_like(&w("notepad.exe"), "cmd /c whoami"));
+    }
+}

@@ -1,0 +1,163 @@
+//! Runs a command line and gives back what it printed. A stop or the end of its time ends it with everything it started.
+use crate::text::{last, letters};
+use crate::wire::Stop;
+use std::io::Read;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::Ordering::SeqCst;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const ROOM: usize = 13_000;
+
+#[cfg(windows)]
+struct Tree(windows::Win32::Foundation::HANDLE);
+#[cfg(windows)]
+impl Tree {
+    /// Everything the command starts belongs to the same job, so all of it can be ended at once.
+    fn of(c: &Child) -> Option<Tree> {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::{Foundation::HANDLE, System::JobObjects::*};
+        unsafe {
+            let j = CreateJobObjectW(None, None).ok()?;
+            let t = Tree(j);
+            AssignProcessToJobObject(j, HANDLE(c.as_raw_handle())).ok()?;
+            Some(t)
+        }
+    }
+    fn end(&self) {
+        unsafe {
+            let _ = windows::Win32::System::JobObjects::TerminateJobObject(self.0, 1);
+        }
+    }
+}
+#[cfg(windows)]
+impl Drop for Tree {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+#[cfg(not(windows))]
+struct Tree(u32);
+#[cfg(not(windows))]
+impl Tree {
+    fn of(c: &Child) -> Option<Tree> {
+        Some(Tree(c.id()))
+    }
+    fn end(&self) {
+        let _ = Command::new("/bin/kill").args(["-9", &format!("-{}", self.0)]).stderr(Stdio::null()).status();
+    }
+}
+#[cfg(windows)]
+fn shell(c: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    let root = std::env::var("SystemRoot").unwrap_or("C:\\Windows".into());
+    let mut p = Command::new(format!("{root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
+    // The end code of the last program counts; without one, whether the last line worked.
+    let c = format!("$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false; $global:LASTEXITCODE=0\n{c}\n$RoninOk=$?; if($LASTEXITCODE){{exit $LASTEXITCODE}}; if(!$RoninOk){{exit 1}}");
+    p.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &c]).creation_flags(0x0800_0000);
+    p
+}
+#[cfg(not(windows))]
+fn shell(c: &str) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut p = Command::new("/bin/sh");
+    p.args(["-c", c]).process_group(0);
+    p
+}
+fn drain(mut r: impl Read + Send + 'static, into: Arc<Mutex<Vec<u8>>>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut b = [0u8; 8192];
+        while let Ok(n @ 1..) = r.read(&mut b) {
+            let mut v = into.lock().unwrap();
+            v.extend_from_slice(&b[..n]);
+            // The beginning of a huge output is let go; the end tells how it went.
+            if v.len() > 2_000_000 {
+                v.drain(..1_000_000);
+            }
+        }
+    })
+}
+pub fn run(c: &str, dir: &Path, seconds: u64, stop: &Stop, step: &dyn Fn(&str)) -> String {
+    if c.len() > 24_000 {
+        return "Nothing was done: that command is too long. Save it as a script with write_file and run that.".into();
+    }
+    if !dir.is_dir() {
+        return format!("Nothing was done: there is no folder {}.", dir.display());
+    }
+    let mut p = shell(c);
+    p.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    for (k, _) in std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("RONIN_")) {
+        p.env_remove(k);
+    }
+    let mut child = match p.spawn() {
+        Ok(c) => c,
+        Err(e) => return format!("Nothing was done: the command could not be started ({e})."),
+    };
+    let tree = Tree::of(&child);
+    let out = Arc::new(Mutex::new(vec![]));
+    let readers = [drain(child.stdout.take().unwrap(), out.clone()), drain(child.stderr.take().unwrap(), out.clone())];
+    let (start, mut pause, mut told) = (Instant::now(), 5, 0);
+    let mut end = |child: &mut Child| {
+        if let Some(t) = &tree {
+            t.end();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    let head = loop {
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => break String::new(),
+            Ok(Some(s)) => break s.code().map_or("Exit code 1".into(), |c| format!("Exit code {c}")),
+            Err(e) => break format!("Exit code 1 ({e})"),
+            Ok(None) => {}
+        }
+        if stop.load(SeqCst) {
+            end(&mut child);
+            break "Stopped after the user asked for it.".into();
+        }
+        let s = start.elapsed().as_secs();
+        if s >= seconds {
+            end(&mut child);
+            break format!("Stopped after {seconds} seconds: it was still running. Give it more seconds if it needs them.");
+        }
+        if s / 10 > told {
+            told = s / 10;
+            step(&format!("Still running, {s} seconds so far"));
+        }
+        std::thread::sleep(Duration::from_millis(pause));
+        pause = (pause * 2).min(100);
+    };
+    // A program left running in the background holds the line open; its words so far are enough.
+    let late = Instant::now();
+    while readers.iter().any(|r| !r.is_finished()) && late.elapsed() < Duration::from_millis(500) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let t = String::from_utf8_lossy(&out.lock().unwrap()).replace("\r\n", "\n");
+    let t = t.trim_end();
+    let t = if letters(t) > ROOM { format!("[The first part is left out.]\n{}", last(t, ROOM)) } else { t.to_string() };
+    match (head.is_empty(), t.is_empty()) {
+        (true, true) => "It worked and printed nothing.".into(),
+        (true, _) => t,
+        (_, true) => format!("{head}, and it printed nothing."),
+        _ => format!("{head}\n{t}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn go(c: &str, s: u64) -> String {
+        run(c, &std::env::temp_dir(), s, &Stop::default(), &|_| {})
+    }
+    #[test]
+    fn answers() {
+        assert_eq!(go("echo hello", 60), "hello");
+        assert!(go("exit 3", 60).starts_with("Exit code 3"));
+        let t = Instant::now();
+        assert!(go(if cfg!(windows) { "Start-Sleep 30" } else { "sleep 30 & sleep 30" }, 1).starts_with("Stopped after 1 "));
+        assert!(t.elapsed().as_secs() < 8);
+    }
+}
