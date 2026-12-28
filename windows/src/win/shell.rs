@@ -64,7 +64,7 @@ fn audio<T>(f: impl FnOnce(IAudioEndpointVolume) -> windows::core::Result<T>) ->
         f(device.Activate(CLSCTX_ALL, None).map_err(err)?).map_err(err)
     }
 }
-pub(super) static TRAY: AtomicU64 = AtomicU64::new(0);
+pub(crate) static TRAY: AtomicU64 = AtomicU64::new(0);
 pub struct WinShell;
 impl WinShell {
     pub fn new() -> Self {

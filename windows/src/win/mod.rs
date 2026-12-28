@@ -319,3 +319,4 @@ impl Desk for WinDesk {
         input::busy()
     }
 }
+pub(crate) use shell::TRAY;
