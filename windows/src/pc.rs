@@ -78,3 +78,16 @@ pub fn status() -> String {
     l.push(format!("Processor: {} cores", p.cores));
     l.join("\n")
 }
+/// Such as "Monday 28 December 2026, 3:05 PM".
+pub fn clock() -> String {
+    #[cfg(windows)]
+    {
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        const D: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+        const M: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+        let h = t.wHour;
+        format!("{} {} {} {}, {}:{:02} {}", D[t.wDayOfWeek as usize % 7], t.wDay, M[(t.wMonth as usize + 11) % 12], t.wYear, if h % 12 == 0 { 12 } else { h % 12 }, t.wMinute, if h < 12 { "AM" } else { "PM" })
+    }
+    #[cfg(not(windows))]
+    std::process::Command::new("date").arg("+%A %-d %B %Y, %-I:%M %p").output().map_or(String::new(), |o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}

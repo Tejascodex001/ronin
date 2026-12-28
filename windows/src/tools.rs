@@ -98,6 +98,10 @@ pub trait Front: Send + Sync {
     fn step(&self, t: &str);
     /// The answer so far, whole each time.
     fn words(&self, t: &str);
+    /// A step of the app's own, such as another brain stepping in.
+    fn quiet(&self, t: &str) {
+        self.step(t);
+    }
     /// True only for a clear Yes. False when it was stopped.
     fn confirm(&self, title: &str, detail: &str, serious: bool) -> bool;
     /// The standing question before a command. It shows the whole of it.

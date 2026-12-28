@@ -5,6 +5,9 @@ use crate::fake::{TestDesk, TestShell};
 use crate::text::{first, Args};
 use crate::tools::{self, Front, Hands, Maker};
 use crate::desk::Shell;
+use crate::brain::Brain;
+use crate::wire::Wire;
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 struct Lines {
@@ -15,6 +18,9 @@ impl Front for Lines {
         println!("  step: {t}");
     }
     fn words(&self, _: &str) {}
+    fn quiet(&self, t: &str) {
+        println!("  app: {t}");
+    }
     fn confirm(&self, title: &str, detail: &str, _: bool) -> bool {
         println!("  asks: {title} | {} -> {}", detail.replace('\n', " "), if self.yes { "yes" } else { "refused in test mode" });
         self.yes
@@ -50,7 +56,7 @@ pub fn run() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |n: &str| args.iter().any(|a| a == n);
     let value = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
-    if !["--said", "--tool", "--guard"].iter().any(|n| has(n)) {
+    if !["--said", "--tool", "--guard", "--ask", "--check", "--show-config"].iter().any(|n| has(n)) {
         return false;
     }
     config::test();
@@ -70,6 +76,58 @@ pub fn run() -> bool {
         };
         let r = tools::call(&mut h, &args[i + 1], &Args(v));
         println!("{} -> {}", args[i + 1], first(&r, cut));
+    }
+    if !["--ask", "--check", "--show-config"].iter().any(|n| has(n)) {
+        return true;
+    }
+    let read = |n: &str| value(n).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    // Without a list of brains in the test, the ones from the settings.
+    let mut c = read("--config").map_or_else(|| if has("--minds") { Config::default() } else { Config::load() }, |v| Config::from(&v));
+    // The keys of the test are named by its brains' ids, ours by their names.
+    let mut keys = std::collections::HashMap::new();
+    if let Some(l) = read("--minds") {
+        let k = read("--keys").unwrap_or_default();
+        for m in l.as_array().into_iter().flatten() {
+            if m["kind"] == "anthropic" && m["locked"] != true {
+                keys.insert(m["name"].as_str().unwrap_or("").to_string(), "none".to_string());
+            }
+            if let Some(v) = k[m["id"].as_str().unwrap_or("")].as_str() {
+                keys.insert(m["name"].as_str().unwrap_or("").to_string(), v.to_string());
+            }
+        }
+        c.minds.extend(Config::from(&json!({"minds": l})).minds);
+    }
+    if has("--show-config") {
+        println!("{}", serde_json::to_string_pretty(&c.json()).unwrap_or_default());
+    }
+    let keep = shell();
+    let test = has("--keys");
+    let mut wire = Wire::new(h.stop.clone(), Box::new(move |n| if test { keys.get(n).cloned() } else { keep.key(n) }), config::trial().is_some() || has("--minds"));
+    wire.note = Box::new(|t| {
+        println!("{t}");
+        if let Some((n, _)) = t.trim().split_once(" stumbled, trying again") {
+            println!("  app: The line to {n} is bad, trying again");
+        }
+    });
+    if let Some(d) = std::env::var_os("RONIN_DUMP") {
+        wire.dump = Some(Box::new(move |b| {
+            let n = serde_json::from_str::<Value>(b).ok().and_then(|v| v["messages"].as_array().map(Vec::len)).unwrap_or(0);
+            let _ = std::fs::write(std::path::Path::new(&d).join(format!("{n}.json")), b);
+        }));
+    }
+    let wire = Arc::new(wire);
+    if has("--check") {
+        for m in &c.minds {
+            println!("check {}: {}", m.name, wire.check(m).1);
+        }
+    }
+    h.config = c;
+    let mut b = Brain::new(h, wire, Default::default());
+    for i in (0..args.len()).filter(|&i| args[i] == "--ask" && i + 1 < args.len()) {
+        let t = std::time::Instant::now();
+        println!("YOU: {}", args[i + 1]);
+        let a = b.answer(&args[i + 1]);
+        println!("RONIN ({}): {}\n  ({:.2}s)", a.by, a.text, t.elapsed().as_secs_f64());
     }
     true
 }

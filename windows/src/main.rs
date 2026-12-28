@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 mod address;
+mod brain;
 mod check;
 mod cli;
 mod commands;
@@ -14,6 +15,7 @@ mod paths;
 mod pc;
 #[cfg(windows)]
 mod probe;
+mod quick;
 mod quirks;
 mod repair;
 mod screen;
