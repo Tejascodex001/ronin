@@ -139,7 +139,15 @@ impl Panel {
             if grows {
                 send(h, EM_SETSCROLLPOS, 0, &mut top as *mut _ as _);
             }
-            self.rich.insert(id, (new, at.y + line + 2));
+            // One that was never shown still has its lines as in its old width. So they are also counted for the width it gets.
+            let page = RECT { left: 0, top: 0, right: wide * 1440 / dpi as i32, bottom: 4000 * 1440 / dpi as i32 };
+            let dc = unsafe { GetDC(None) };
+            let mut all = FORMATRANGE { hdc: dc, hdcTarget: dc, rc: page, rcPage: page, chrg: CHARRANGE { cpMin: 0, cpMax: -1 } };
+            send(h, EM_FORMATRANGE, 0, &mut all as *mut _ as _);
+            send(h, EM_FORMATRANGE, 0, 0);
+            unsafe { ReleaseDC(None, dc) };
+            let high = (at.y + line).min(all.rc.bottom * dpi as i32 / 1440);
+            self.rich.insert(id, (new, high.max(line) + 2));
         }
         self.rich[&id].1
     }

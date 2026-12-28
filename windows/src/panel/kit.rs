@@ -442,7 +442,8 @@ pub(super) fn drawn(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
                     return None;
                 }
                 let d = &*(l.0 as *const NMCUSTOMDRAW);
-                if d.dwDrawStage == CDDS_PREPAINT {
+                // The first word about it comes before the ground is painted, and what is answered then counts for all of it.
+                if [CDDS_PREERASE, CDDS_PREPAINT].contains(&d.dwDrawStage) {
                     let s = d.uItemState.0;
                     let cues = send(n.hwndFrom, WM_QUERYUISTATE, 0, 0) & 1 == 0;
                     dress(n.hwndFrom, d.hdc, d.rc, Now { grey: s & CDIS_DISABLED.0 != 0, down: s & CDIS_SELECTED.0 != 0, ring: cues && s & CDIS_FOCUS.0 != 0 });

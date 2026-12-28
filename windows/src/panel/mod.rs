@@ -1435,7 +1435,8 @@ pub fn demo() -> Res<()> {
                         serious: true,
                     });
                 }
-                Order::Reply { yes, .. } => {
+                Order::Reply { id, yes } => {
+                    let _ = tx.send(Event::Over(id));
                     let _ = tx.send(Event::Answer {
                         text: if yes { "Yes" } else { "No" }.into(),
                         by: "Ronin".into(),

@@ -1363,8 +1363,16 @@ fn service(d: &mut WinDesk, id: u64) -> Res<()> {
     ask(d, id, "connect my Slack")?;
     let w = find(d, "Ronin Settings")?;
     pause(400);
+    let t = Instant::now();
+    let l = loop {
+        let l = d.look(w)?;
+        if l.items.iter().any(|i| i.password) || t.elapsed().as_secs() > 8 {
+            break l;
+        }
+        pause(200)
+    };
+    println!("the lines of the service were read after {:.1?}, cut: {}", t.elapsed(), l.cut);
     save(d, w, "service")?;
-    let l = d.look(w)?;
     let names = || l.items.iter().map(|i| format!("{} {}{}", i.kind, i.name, if i.focused { " (here)" } else { "" })).collect::<Vec<_>>().join(" | ");
     ensure(l.items.iter().any(|i| i.password && i.name == "Client secret"), &format!("The field for the secret is not there: {}", names()))?;
     ensure(l.items.iter().any(|i| i.focused && i.name == "Client ID"), &format!("The first field doesn't have the keyboard: {}", names()))?;

@@ -57,7 +57,8 @@ const ENGINE: fetch::File = fetch::File {
     sha256: "4e522946827dcbc517d3cd7ee8d6cfe760e8143076924ac8513622694aa3ccfd",
 };
 fn dir() -> PathBuf {
-    if let Some(t) = config::trial() {
+    // A test that talks to him uses the real ones.
+    if let Some(t) = config::trial().filter(|_| std::env::var_os("RONIN_MIC").is_none()) {
         return t.join("hearing");
     }
     match std::env::var_os("LOCALAPPDATA") {
