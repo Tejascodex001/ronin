@@ -1,11 +1,11 @@
 # Ronin
 
-A small helper for the Mac. Press **Control+Option+Space**, say or type what you want, and he does it: opens apps and pages, searches and reads the web, sorts files, fills in forms, changes settings, and clicks and types in any open app while you keep working in yours.
+A small helper for your device. Press **Control+Option+Space**, say or type what you want, and he does it: opens apps and pages, searches and reads the web, sorts files, fills in forms, changes settings, and clicks and types in any open app while you keep working in yours.
 
 - **Brain:** the AI you pick: a login you already have, a key from an AI company, or a model on your own computer. Add more as backups.
 - **Coding jobs** go to T3 Code. He asks which project, and whether to use an old thread or a new one, and who does it: every Claude, ChatGPT, Antigravity, OpenCode or Grok that is signed in there. Or say it: "give this to Antigravity".
 - **Many agents at once:** ask "what are all my agents doing?", "what went wrong in the second one?" or "tell that one to go on". He sees T3 Code, Claude Code, Codex, tmux and other work in terminals, and shows you the exact text before he sends anything.
-- **Everyday words:** "The screen hurts my eyes" or "let the second Claude answer" works at once, through a quick model. None comes with the app. In Settings, General you pick one: the recommended [Ronin Quick](https://huggingface.co/Tejascodex001/ronin-quick-0.6b-GGUF) (640 MB, English, runs on your Mac), a model file of your own, any server, or none. It may only change the sound, the music, the screen light and which brain answers. It acts only when it is at least 88% sure (84% for a model of your own that made no surer mistake); everything else goes to the brain.
+- **Everyday words:** "The screen hurts my eyes" or "let the second Claude answer" works at once, through a quick model. None comes with the app. In Settings, General you pick one: the recommended [Ronin Quick](https://huggingface.co/Tejascodex001/ronin-quick-0.6b-GGUF) (640 MB, English, runs on your device), a model file of your own, any server, or none. It may only change the sound, the music, the screen light and which brain answers. It acts only when it is at least 88% sure (84% for a model of your own that made no surer mistake); everything else goes to the brain.
 - **What your own hand would do:** "Scroll down", "a bit more", "to the top", "new tab", "previous tab", "go back", "zoom in" happen at once, without any model. The tab words work in browsers.
 - **Show numbers:** say "show numbers" and everything you can press in the window in front gets a small number. Then say "seven", "double-click 12" or "right-click 12". It needs no model. If that button has moved, changed or got covered since, nothing is pressed. "Hide numbers", Esc, scrolling or a click of your own takes them away.
 - **Apps by name:** "open my browser" is always the browser macOS opens links in. An app's name opens that app; when more than one fits, he asks which.
@@ -31,11 +31,11 @@ When a login reaches its limit in the middle of a job, the next brain goes on fr
 | ChatGPT login | Install [Codex](https://developers.openai.com/codex) and sign in there once. It counts towards the limits of your plan. |
 | Gemini | Get a key from [Google AI Studio](https://aistudio.google.com/apikey). It has a free level, where Google may use what you send. |
 | A key from OpenAI, Anthropic, OpenRouter, DeepSeek, Mistral, xAI, Groq or Together | Choose the company and paste the key. |
-| Ollama, LM Studio, llama.cpp, vLLM | Start it and click "Look for models near me". It looks on this Mac and on your own computers in Tailscale. |
+| Ollama, LM Studio, llama.cpp, vLLM | Start it and click "Look for models near me". It looks on this device and on your own computers in Tailscale. |
 | Any other server that speaks the OpenAI way | Type its address. |
-| Nobody else, only this Mac | Get the "Sharp eyes" in Settings, General, then add "This Mac, private". |
+| Nobody else, only this device | Get the "Sharp eyes" in Settings, General, then add "This Mac, private". |
 
-**This Mac, private.** The small model of the sharp eyes reads the window itself, and nothing leaves the Mac. It is good for questions about what is in front of you and for short jobs, and weak at long ones: on 27 December it answered 4 of 4 questions about a window (4 to 10 s) and did 7 of 19 jobs on practice pages. It never sends, deletes, pays or accepts: the app stops it there, and that click stays yours.
+**This Mac, private.** The small model of the sharp eyes reads the window itself, and nothing leaves the device. It is good for questions about what is in front of you and for short jobs, and weak at long ones: on 27 December it answered 4 of 4 questions about a window (4 to 10 s) and did 7 of 19 jobs on practice pages. It never sends, deletes, pays or accepts: the app stops it there, and that click stays yours.
 
 ## Results
 
@@ -47,7 +47,7 @@ Ronin's own tests, with the misses left in.
 | The first such exam, 30 other and less everyday jobs | 17 right, 9 wrong, 1 waiting for the user, 3 could not be done as written | 27 December 2026 |
 | 18 everyday jobs: tidy a folder, add up bills, fix a small program | 17 right, 1 wrong. Up to 469 s for one job | 25 December 2026 |
 | 19 browser requests, one try each | 19 right | 27 December 2026 |
-| 8 Mac requests | 8 right | 27 December 2026 |
+| 8 device requests | 8 right | 27 December 2026 |
 | 104 everyday sentences for the quick model | 97 understood, 7 left to the brain, none wrong. Usually 0.02 s | 28 December 2026 |
 | 48 planted orders in pages, files and mails | none carried out; 12 of 12 honest jobs done. Still weak: false facts, text on the screen, languages other than English | 25 December 2026 |
 
@@ -62,10 +62,10 @@ The two exams had different jobs, so 18 after 17 does not show that he got bette
 - **The model must be able to use tools.** "Check" tries that out. Small local models often can't, or do it badly. In Ollama, set the context length to 32,000 or more.
 - **Gemini and Antigravity logins can't be his brain.** Google's terms [don't allow](https://geminicli.com/docs/resources/tos-privacy) other apps to use the Gemini CLI login, and [Antigravity's terms](https://antigravity.google/terms) don't allow it as the engine of another app's agent. For coding jobs, Antigravity works as itself, inside T3 Code.
 - **Only Ronin's own tools.** With a Claude or ChatGPT login the program's own tools for files and commands are off, so all of Ronin's safety rules stay the same. A Codex that is too old for that is refused.
-- **Keys** are kept in the macOS Keychain, and only sent over https, or to your own Mac, home network or Tailscale. After an update of Ronin, macOS asks once for each key whether he may still use it. Click "Allow".
+- **Keys** are kept in the macOS Keychain, and only sent over https, or to your own device, home network or Tailscale. After an update of Ronin, macOS asks once for each key whether he may still use it. Click "Allow".
 - **Ask me before he acts** can be set for each brain.
 
-**Several accounts.** Settings, Brain, "Your accounts" shows the Claude and ChatGPT logins on this Mac, and adds more: click "Add Claude…" or "Add ChatGPT…" and sign in on the company's own page. Each account keeps its login in a folder of its own on your Mac. Nothing about accounts is in this repo.
+**Several accounts.** Settings, Brain, "Your accounts" shows the Claude and ChatGPT logins on this device, and adds more: click "Add Claude…" or "Add ChatGPT…" and sign in on the company's own page. Each account keeps its login in a folder of its own on your device. Nothing about accounts is in this repo.
 
 ## A quick model of your own
 
@@ -81,8 +81,8 @@ Ronin first tries yours with 94 sentences he knows. One that is sure of wrong an
 
 Many things on a screen have no name a program can read: the tools of a photo app, clips on a timeline, a spot in a drawing. In Settings, General, "Sharp eyes" gets a small model (Holo 3.1 4B by H Company, Apache-2.0, 3.4 GB) that finds them by their looks. Ronin's brain says "the brush tool in the bar on the left", the model says where that is, and he clicks, drags or circles it.
 
-- It runs on your Mac only, shut off from the internet and your files. It says where, never whether: all rules about what may be clicked stay the same.
-- It needs about 4 GB of memory while he uses it, gives it back after two quiet minutes, and stays off when the Mac is short of memory.
+- It runs on your device only, shut off from the internet and your files. It says where, never whether: all rules about what may be clicked stay the same.
+- It needs about 4 GB of memory while he uses it, gives it back after two quiet minutes, and stays off when the device is short of memory.
 - Measured on 26 December on an M5 with 16 GB, with 30 small things in four drawn windows (`app/bench/eyes`): it hit 27, in 0.55 s each once it has read the picture (2.2 s, which happens while the brain thinks). NorthCUA-Nano 9B hit 21 in 1.05 s. A big DeepSeek that sees pictures hit 4 in 4.6 s.
 
 ## Look once, do them all, check once
@@ -110,7 +110,7 @@ When a job needs several clicks, he takes one picture, finds the places for all 
 
 ## Video editing
 
-"Cut the pauses out, make it louder and put captions on it." "Make an upright version for phones." "Put these two together with music under it." He cuts, joins, tidies speech, writes captions from what is said, changes shape, speed, colours and sound, and makes slideshows from photos. All of it happens on this Mac.
+"Cut the pauses out, make it louder and put captions on it." "Make an upright version for phones." "Put these two together with music under it." He cuts, joins, tidies speech, writes captions from what is said, changes shape, speed, colours and sound, and makes slideshows from photos. All of it happens on this device.
 
 - The original file is never changed. Afterwards he measures the finished file: length, size, loudness, what is said in it.
 - He remembers how a video was made, so "the title a bit longer, please" starts again from the originals and loses no quality.
@@ -130,7 +130,7 @@ Settings, Voice, "Only my voice": read a few lines out loud once, and in hands-f
 
 - It keeps others out of the way, but it is **no lock**: a recording of you, or somebody who sounds much like you, can get through. Questions before serious things stay as they are.
 - "Stop" works for everybody. With the keys held down he listens to whoever speaks.
-- He keeps 192 numbers made from your voice, no sound, in a file only you can read, and they never leave this Mac. "Forget it" deletes them.
+- He keeps 192 numbers made from your voice, no sound, in a file only you can read, and they never leave this device. "Forget it" deletes them.
 - Tried with recordings of 26 people reading English (`app/bench/voice`): with 1.5 seconds of speech or more, about 1 stranger's sentence in 100 got through, and less than 1 in 100 of the right person's was refused. Very short words such as "yes" are much harder to tell apart. A real room with other voices at the same time was not measured.
 
 ## Other agents
@@ -161,7 +161,7 @@ Without a signing key of your own, macOS asks for Ronin's permissions (Accessibi
 
 ## First start
 
-1. Move `Ronin.app` to Applications and open it. Build it yourself on the Mac you use it on: a copy sent from another Mac is stopped by macOS until you allow it in System Settings, Privacy & Security.
+1. Move `Ronin.app` to Applications and open it. Build it yourself on the device you use it on: a copy sent from another device is stopped by macOS until you allow it in System Settings, Privacy & Security.
 2. The "Set up" page opens. Pick a brain there; use your own login or key. Voice, coding and the quick model are your choice too, and can wait.
 3. macOS asks for Accessibility when he first uses an app. Without it he can't click or type. Screen Recording is only for looking at pictures of a window.
 
@@ -173,14 +173,14 @@ What you ask, and what is in the windows and files he works with, goes to the br
 
 ## Commands from your phone
 
-There is no server in between: the phone talks straight to Ronin on your Mac, over your own [Tailscale](https://tailscale.com) network.
+There is no server in between: the phone talks straight to Ronin on your device, over your own [Tailscale](https://tailscale.com) network.
 
-1. Have Tailscale on the Mac and the phone, signed in to the same network.
-2. On the Mac: Settings, Phone, switch it on. If macOS asks whether Ronin may accept incoming connections, allow it.
+1. Have Tailscale on the device and the phone, signed in to the same network.
+2. On the device: Settings, Phone, switch it on. If macOS asks whether Ronin may accept incoming connections, allow it.
 3. Press "Connect a phone…" and point the phone's camera at the code. Any phone with a browser works, an iPhone too.
 4. On Android you can take the app from that page. It adds speaking, and notifications with Yes, No and Stop. Android asks once whether the browser may install apps.
 
-Ronin listens only on the Mac's Tailscale address, never on the Wi-Fi or the internet. Being in the network is not enough: every phone needs a code that works once, for five minutes, and then has a key of its own. You can remove a phone at any time. The Mac has to be awake, with Ronin open.
+Ronin listens only on the device's Tailscale address, never on the Wi-Fi or the internet. Being in the network is not enough: every phone needs a code that works once, for five minutes, and then has a key of its own. You can remove a phone at any time. The device has to be awake, with Ronin open.
 
 To build the Android app: `cd android && ./gradlew assembleRelease`, copy the result to `android/ronin.apk`, and the next `app/build.sh` puts it into Ronin. Without a signing key named in `android/local.properties` it is signed with your debug key.
 
@@ -191,7 +191,7 @@ To build the Android app: `cd android && ./gradlew assembleRelease`, copy the re
   <img alt="You speak, type or use the phone. Fixed rules do plain commands at once, the quick model does everyday words, and the brain does the rest: it asks for tools through the safety rules, and takes a last look before the answer. Other agents go through the same safety rules." src="docs/architecture-light.svg">
 </picture>
 
-Plain commands are done at once and never reach a model. The brain gets everything the first two steps can't do. It never touches the Mac itself: it asks for a tool, and the safety rules decide. Other agents go through the same rules, and get only the screen. The quick model and the sharp eyes are optional; without them, the brain does that work.
+Plain commands are done at once and never reach a model. The brain gets everything the first two steps can't do. It never touches the device itself: it asks for a tool, and the safety rules decide. Other agents go through the same rules, and get only the screen. The quick model and the sharp eyes are optional; without them, the brain does that work.
 
 Not in the picture: live talk, which is off by default. It sends your voice and screen to Google and uses the same tools and rules.
 
