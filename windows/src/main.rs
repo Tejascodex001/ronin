@@ -14,3 +14,6 @@ fn main() {
     }
     println!("Ronin for Windows {}", env!("CARGO_PKG_VERSION"));
 }
+#[cfg(windows)]
+mod win;
+mod desk;

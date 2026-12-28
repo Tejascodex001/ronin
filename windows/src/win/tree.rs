@@ -1,0 +1,403 @@
+use super::*;
+
+fn kind(t: i32) -> &'static str {
+    match t {
+        50000 | 50031 => "button",
+        50002 => "checkbox",
+        50003 => "combo",
+        50004 => "field",
+        50005 => "link",
+        50006 => "image",
+        50007 | 50034 => "item",
+        50009..=50011 => "menu",
+        50013 => "radio",
+        50014..=50016 => "slider",
+        50019 => "tab",
+        50020 => "text",
+        50024 => "item",
+        50029 => "row",
+        50030 => "document",
+        50035 => "cell",
+        _ => "group",
+    }
+}
+unsafe fn cache(ui: &IUIAutomation2) -> windows::core::Result<IUIAutomationCacheRequest> {
+    let c = ui.CreateCacheRequest()?;
+    c.SetTreeScope(TreeScope_Subtree)?;
+    c.SetTreeFilter(&ui.ControlViewCondition()?)?;
+    for p in [
+        UIA_ControlTypePropertyId,
+        UIA_NamePropertyId,
+        UIA_IsPasswordPropertyId,
+        UIA_IsEnabledPropertyId,
+        UIA_IsOffscreenPropertyId,
+        UIA_HasKeyboardFocusPropertyId,
+        UIA_BoundingRectanglePropertyId,
+        UIA_ValueValuePropertyId,
+        UIA_ValueIsReadOnlyPropertyId,
+        UIA_ToggleToggleStatePropertyId,
+        UIA_SelectionItemIsSelectedPropertyId,
+        UIA_ExpandCollapseExpandCollapseStatePropertyId,
+    ] {
+        c.AddProperty(p)?;
+    }
+    for p in [
+        UIA_ValuePatternId,
+        UIA_TogglePatternId,
+        UIA_SelectionItemPatternId,
+        UIA_ExpandCollapsePatternId,
+        UIA_InvokePatternId,
+        UIA_ScrollPatternId,
+    ] {
+        c.AddPattern(p)?;
+    }
+    Ok(c)
+}
+unsafe fn describe_item(el: &IUIAutomationElement, depth: u16) -> Item {
+    let kind = kind(el.CachedControlType().map_or(-1, |t| t.0));
+    let password = el.CachedIsPassword().map_or(true, |v| v.as_bool());
+    let name = if password {
+        String::new()
+    } else {
+        String::from_utf16_lossy(&el.CachedName().unwrap_or_default())
+    };
+    let v = el
+        .GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+        .ok();
+    let value = if password {
+        String::new()
+    } else {
+        String::from_utf16_lossy(
+            &v.as_ref()
+                .and_then(|v| v.CachedValue().ok())
+                .unwrap_or_default(),
+        )
+    };
+    let writes = v.as_ref().map_or(kind == "field", |v| {
+        v.CachedIsReadOnly().is_ok_and(|r| !r.as_bool())
+    });
+    let state = if let Ok(t) = el
+        .GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+        .and_then(|v| v.CachedToggleState())
+    {
+        match t.0 {
+            0 => "off",
+            1 => "on",
+            _ => "mixed",
+        }
+    } else if let Ok(t) = el
+        .GetCachedPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
+        .and_then(|v| v.CachedExpandCollapseState())
+    {
+        match t.0 {
+            0 => "closed",
+            1 | 2 => "open",
+            _ => "",
+        }
+    } else if el
+        .GetCachedPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+        .and_then(|v| v.CachedIsSelected())
+        .is_ok_and(|v| v.as_bool())
+    {
+        "selected"
+    } else {
+        ""
+    };
+    let r = el.CachedBoundingRectangle().unwrap_or_default();
+    let enabled = el.CachedIsEnabled().unwrap_or_default().as_bool();
+    let works = enabled
+        && (writes
+            || !matches!(kind, "text" | "image" | "group")
+            || el.GetCachedPattern(UIA_InvokePatternId).is_ok()
+            || el.GetCachedPattern(UIA_ScrollPatternId).is_ok());
+    Item {
+        kind: kind.into(),
+        name,
+        value,
+        state: state.into(),
+        password,
+        enabled,
+        works,
+        writes,
+        focused: el.CachedHasKeyboardFocus().unwrap_or_default().as_bool(),
+        at: (
+            r.left,
+            r.top,
+            r.right.saturating_sub(r.left),
+            r.bottom.saturating_sub(r.top),
+        ),
+        depth,
+        ..Default::default()
+    }
+}
+unsafe fn value(el: &IUIAutomationElement) -> Res<String> {
+    if el.CurrentIsPassword().map_err(err)?.as_bool() {
+        return Ok(String::new());
+    }
+    el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+        .and_then(|p| p.CurrentValue())
+        .or_else(|_| {
+            el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)?
+                .DocumentRange()?
+                .GetText(-1)
+        })
+        .or_else(|_| {
+            el.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
+                UIA_LegacyIAccessiblePatternId,
+            )?
+            .CurrentValue()
+        })
+        .map(|v| String::from_utf16_lossy(&v))
+        .map_err(|_| "Cannot read that field.".into())
+}
+impl WinDesk {
+    pub(super) fn read(&mut self, id: u64, save: bool) -> Res<Look> {
+        let h = check(id)?;
+        if save {
+            self.trees.remove(&id);
+        }
+        responsive(h)?;
+        let start = Instant::now();
+        self.trees.retain(|&w, _| pid(hwnd(w)) != 0);
+        let ui = self.automation()?;
+        let c = unsafe { cache(&ui).map_err(err)? };
+        let win = describe(h);
+        let chrome = class(h).starts_with("Chrome_WidgetWin");
+        for attempt in 0..3 {
+            let mut look = Look {
+                win: win.clone(),
+                ..Default::default()
+            };
+            let mut elements = HashMap::new();
+            let mut roots = vec![h];
+            roots.extend(handles(None).into_iter().filter(|&o| unsafe {
+                o != h && GetAncestor(o, GA_ROOTOWNER) == h && pid(o) == pid(h)
+            }));
+            for root in roots {
+                let top = unsafe { ui.ElementFromHandleBuildCache(root, &c) };
+                let top = match top {
+                    Ok(v) => v,
+                    Err(_) if root != h => {
+                        look.cut = true;
+                        continue;
+                    }
+                    Err(e) => return Err(err(e)),
+                };
+                let mut todo = vec![(top, 0u16)];
+                let mut visited = 0;
+                while let Some((el, depth)) = todo.pop() {
+                    visited += 1;
+                    if look.items.len() >= 400
+                        || start.elapsed() > Duration::from_millis(1800)
+                        || visited > 2000
+                        || depth > 100
+                    {
+                        look.cut = true;
+                        break;
+                    }
+                    unsafe {
+                        if depth > 0 && el.CachedIsOffscreen().is_ok_and(|v| v.as_bool()) {
+                            continue;
+                        }
+                        let mut item = describe_item(&el, depth);
+                        if item.password
+                            || item.works
+                            || !item.name.is_empty()
+                            || !item.value.is_empty()
+                        {
+                            self.next = self.next.wrapping_add(1);
+                            item.id = self.next;
+                            if matches!(
+                                win.exe.as_str(),
+                                "chrome.exe" | "msedge.exe" | "firefox.exe" | "brave.exe"
+                            ) && item.kind == "field"
+                                && item.name.to_lowercase().contains("address")
+                                && !item.value.is_empty()
+                            {
+                                look.url = Some(item.value.clone())
+                            }
+                            look.items.push(item);
+                            if save {
+                                elements.insert(self.next, el.clone());
+                            }
+                        }
+                        if let Ok(children) = el.GetCachedChildren() {
+                            let n = children.Length().map_err(err)?;
+                            if n > 2000 {
+                                look.cut = true
+                            }
+                            for i in (0..n.min(2000)).rev() {
+                                match children.GetElement(i) {
+                                    Ok(child) => todo.push((child, depth + 1)),
+                                    Err(_) => look.cut = true,
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if chrome && attempt < 2 && !look.items.iter().any(|i| i.kind == "document") {
+                wait(160);
+                continue;
+            }
+            if save {
+                self.trees.insert(id, elements);
+            }
+            return Ok(look);
+        }
+        Err("Cannot read that window.".into())
+    }
+    pub(super) fn activate(&self, id: u64, item: u32, how: Press) -> Res<bool> {
+        let el = self.element(id, item)?;
+        unsafe {
+            if how == Press::Once {
+                if let Ok(t) =
+                    el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                {
+                    return t.Toggle().map(|_| false).map_err(err);
+                }
+                if let Ok(t) =
+                    el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                {
+                    return t.Invoke().map(|_| false).map_err(err);
+                }
+                if let Ok(t) = el.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
+                    UIA_SelectionItemPatternId,
+                ) {
+                    return t.Select().map(|_| false).map_err(err);
+                }
+                if let Ok(t) = el.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
+                    UIA_ExpandCollapsePatternId,
+                ) {
+                    return if t.CurrentExpandCollapseState().map_err(err)?
+                        == ExpandCollapseState_Expanded
+                    {
+                        t.Collapse()
+                    } else {
+                        t.Expand()
+                    }
+                    .map(|_| false)
+                    .map_err(err);
+                }
+                if let Ok(t) = el.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
+                    UIA_LegacyIAccessiblePatternId,
+                ) {
+                    if t.CurrentDefaultAction().is_ok_and(|s| !s.is_empty()) {
+                        return t.DoDefaultAction().map(|_| false).map_err(err);
+                    }
+                }
+            }
+            let r = el.CurrentBoundingRectangle().map_err(err)?;
+            if r.right <= r.left || r.bottom <= r.top {
+                return Err("That control is not visible.".into());
+            }
+            input::click(id, r.left.midpoint(r.right), r.top.midpoint(r.bottom), how)
+        }
+    }
+    pub(super) fn fill(&self, id: u64, item: u32, text: &str, replace: bool) -> Res<String> {
+        let el = self.element(id, item)?;
+        unsafe {
+            let secret = el.CurrentIsPassword().map_err(err)?.as_bool();
+            if replace || !secret {
+                let mut content = if replace { String::new() } else { value(&el)? };
+                content.push_str(text);
+                if let Ok(v) =
+                    el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                {
+                    if v.CurrentIsReadOnly().map_err(err)?.as_bool() {
+                        return Err("That field is read only.".into());
+                    }
+                    v.SetValue(&BSTR::from(content.as_str()))
+                        .map_err(|_| "Cannot write to that field.")?;
+                    return if secret {
+                        Ok(String::new())
+                    } else {
+                        value(&el)
+                    };
+                }
+                if let Ok(v) = el.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
+                    UIA_LegacyIAccessiblePatternId,
+                ) {
+                    if v.SetValue(&HSTRING::from(content)).is_ok() {
+                        return if secret {
+                            Ok(String::new())
+                        } else {
+                            value(&el)
+                        };
+                    }
+                }
+            }
+            let h = check(id)?;
+            input::bring(h)?;
+            el.SetFocus().map_err(err)?;
+            if !el.CurrentHasKeyboardFocus().map_err(err)?.as_bool() {
+                return Err("That field did not get focus.".into());
+            }
+            input::keys(Some(h), if replace { "ctrl+a" } else { "ctrl+end" })?;
+            if text.is_empty() && replace {
+                input::keys(Some(h), "backspace")?
+            } else {
+                input::type_text(h, text)?
+            }
+            wait(60);
+            if secret {
+                Ok(String::new())
+            } else {
+                value(&el)
+            }
+        }
+    }
+    pub(super) fn move_page(&self, id: u64, item: Option<u32>, way: Way, pages: u32) -> Res<()> {
+        let h = check(id)?;
+        let el = match item {
+            Some(i) => Some(self.element(id, i)?),
+            None => self.trees.get(&id).and_then(|t| {
+                t.iter()
+                    .filter(|(_, e)| unsafe { e.GetCachedPattern(UIA_ScrollPatternId).is_ok() })
+                    .min_by_key(|(i, _)| *i)
+                    .map(|(_, e)| e.clone())
+            }),
+        };
+        unsafe {
+            if let Some(p) = el.as_ref().and_then(|e| {
+                e.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId)
+                    .ok()
+            }) {
+                let no = ScrollAmount_NoAmount;
+                let up = ScrollAmount_LargeDecrement;
+                let down = ScrollAmount_LargeIncrement;
+                let (x, y) = match way {
+                    Way::Top | Way::Bottom => {
+                        return p
+                            .SetScrollPercent(-1., if way == Way::Top { 0. } else { 100. })
+                            .map_err(err)
+                    }
+                    Way::Left => (up, no),
+                    Way::Right => (down, no),
+                    Way::Up => (no, up),
+                    Way::Down => (no, down),
+                };
+                for _ in 0..pages {
+                    p.Scroll(x, y).map_err(err)?
+                }
+                return Ok(());
+            }
+            input::bring(h)?;
+            if let Some(e) = el {
+                e.SetFocus().map_err(err)?
+            }
+            let key = match way {
+                Way::Top => "ctrl+home",
+                Way::Bottom => "ctrl+end",
+                Way::Up => "pageup",
+                Way::Down => "pagedown",
+                Way::Left => "left",
+                Way::Right => "right",
+            };
+            for _ in 0..pages {
+                input::keys(Some(h), key)?
+            }
+            Ok(())
+        }
+    }
+}

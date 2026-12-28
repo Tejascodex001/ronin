@@ -1,0 +1,337 @@
+use super::*;
+use std::{
+    ptr::null,
+    sync::atomic::{AtomicU64, Ordering},
+};
+use windows::Win32::{
+    Media::Audio::{Endpoints::IAudioEndpointVolume, *},
+    Security::Credentials::*,
+    System::Registry::*,
+    UI::Shell::*,
+};
+
+pub fn startup(on: bool) -> Res<()> {
+    let path = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    unsafe {
+        if on {
+            let exe = std::env::current_exe().map_err(|_| "Cannot find Ronin.")?;
+            let command = HSTRING::from(format!("\"{}\" --hidden", exe.display()));
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                path,
+                w!("Ronin"),
+                REG_SZ.0,
+                Some(command.as_ptr().cast()),
+                ((command.len() + 1) * 2) as _,
+            )
+            .ok()
+            .map_err(err)
+        } else {
+            match RegDeleteKeyValueW(HKEY_CURRENT_USER, path, w!("Ronin")) {
+                ERROR_FILE_NOT_FOUND => Ok(()),
+                v => v.ok().map_err(err),
+            }
+        }
+    }
+}
+pub(super) fn open(s: &str) -> Res<()> {
+    let _com = Apartment::enter(COINIT_APARTMENTTHREADED).ok();
+    unsafe {
+        if ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(s),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+        .0 as usize
+            <= 32
+        {
+            return Err("Windows could not open that.".into());
+        }
+    }
+    Ok(())
+}
+fn audio<T>(f: impl FnOnce(IAudioEndpointVolume) -> windows::core::Result<T>) -> Res<T> {
+    let _com = Apartment::enter(COINIT_MULTITHREADED).ok();
+    unsafe {
+        let devices: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(err)?;
+        let device = devices
+            .GetDefaultAudioEndpoint(eRender, eMultimedia)
+            .map_err(err)?;
+        f(device.Activate(CLSCTX_ALL, None).map_err(err)?).map_err(err)
+    }
+}
+pub(super) static TRAY: AtomicU64 = AtomicU64::new(0);
+pub struct WinShell;
+impl WinShell {
+    pub fn new() -> Self {
+        Self
+    }
+}
+impl Shell for WinShell {
+    fn open_url(&self, url: &str) -> Res<()> {
+        open(url)
+    }
+    fn open_file(&self, p: &Path) -> Res<()> {
+        open(p.to_str().ok_or("Cannot read that file name.")?)
+    }
+    fn trash(&self, p: &Path) -> Res<()> {
+        let p = std::path::absolute(p).map_err(|_| "Cannot find that file.")?;
+        thread::spawn(move || unsafe {
+            let _com = Apartment::enter(COINIT_APARTMENTTHREADED)?;
+            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
+            let item: IShellItem =
+                SHCreateItemFromParsingName(&HSTRING::from(p.as_os_str()), None)?;
+            op.SetOperationFlags(
+                FOF_ALLOWUNDO
+                    | FOFX_ADDUNDORECORD
+                    | FOFX_RECYCLEONDELETE
+                    | FOFX_EARLYFAILURE
+                    | FOF_SILENT
+                    | FOF_NOERRORUI
+                    | FOF_WANTNUKEWARNING,
+            )?;
+            let guard: IFileOperationProgressSink = Recycle.into();
+            op.DeleteItem(&item, &guard)?;
+            op.PerformOperations()?;
+            if op.GetAnyOperationsAborted()?.as_bool() || p.exists() {
+                return Err(windows::core::Error::from_hresult(E_ABORT));
+            }
+            windows::core::Result::Ok(())
+        })
+        .join()
+        .map_err(|_| "Cannot reach the Recycle Bin.")?
+        .map_err(|_| "Cannot move that to the Recycle Bin.".into())
+    }
+    fn clipboard(&self) -> Res<String> {
+        arboard::Clipboard::new()
+            .and_then(|mut c| c.get_text())
+            .map_err(|_| "Cannot read text from the clipboard.".into())
+    }
+    fn set_clipboard(&self, t: &str) -> Res<()> {
+        arboard::Clipboard::new()
+            .and_then(|mut c| c.set_text(t))
+            .map_err(|_| "Cannot put text on the clipboard.".into())
+    }
+    fn volume(&self) -> Res<(u32, bool)> {
+        audio(|v| unsafe {
+            Ok((
+                (100. * v.GetMasterVolumeLevelScalar()?).round() as _,
+                v.GetMute()?.as_bool(),
+            ))
+        })
+    }
+    fn set_volume(&self, percent: Option<u32>, mute: Option<bool>) -> Res<()> {
+        audio(|v| unsafe {
+            if let Some(p) = percent {
+                v.SetMasterVolumeLevelScalar(p.min(100) as f32 / 100., null())?
+            }
+            if let Some(m) = mute {
+                v.SetMute(m, null())?
+            }
+            Ok(())
+        })
+    }
+    fn media(&self, key: &str) -> Res<()> {
+        match key {
+            "playpause" | "next" | "previous" | "stop" => input::keys(None, key),
+            _ => Err("Unknown media key.".into()),
+        }
+    }
+    fn notify(&self, title: &str, text: &str) {
+        let mut icon = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as _,
+            hWnd: hwnd(TRAY.load(Ordering::Relaxed)),
+            uID: 1,
+            uFlags: NIF_INFO,
+            ..Default::default()
+        };
+        for (d, s) in icon
+            .szInfoTitle
+            .iter_mut()
+            .take(63)
+            .zip(title.encode_utf16())
+        {
+            *d = s
+        }
+        for (d, s) in icon.szInfo.iter_mut().take(255).zip(text.encode_utf16()) {
+            *d = s
+        }
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &icon);
+        }
+    }
+    fn key(&self, name: &str) -> Option<String> {
+        unsafe {
+            let mut c = std::ptr::null_mut();
+            CredReadW(
+                &HSTRING::from(format!("Ronin/{name}")),
+                CRED_TYPE_GENERIC,
+                None,
+                &mut c,
+            )
+            .ok()?;
+            let key = if (*c).CredentialBlobSize == 0 {
+                None
+            } else {
+                std::str::from_utf8(std::slice::from_raw_parts(
+                    (*c).CredentialBlob,
+                    (*c).CredentialBlobSize as usize,
+                ))
+                .ok()
+                .map(str::to_owned)
+            };
+            CredFree(c.cast());
+            key
+        }
+    }
+    fn set_key(&self, name: &str, key: Option<&str>) -> Res<()> {
+        let target = HSTRING::from(format!("Ronin/{name}"));
+        if name.contains('\0') || name.is_empty() {
+            return Err("Choose another name.".into());
+        }
+        unsafe {
+            if let Some(key) = key {
+                let c = CREDENTIALW {
+                    Type: CRED_TYPE_GENERIC,
+                    TargetName: PWSTR(target.as_ptr().cast_mut()),
+                    Persist: CRED_PERSIST_LOCAL_MACHINE,
+                    CredentialBlobSize: key.len().try_into().map_err(|_| "Key too long.")?,
+                    CredentialBlob: key.as_ptr().cast_mut(),
+                    ..Default::default()
+                };
+                CredWriteW(&c, 0)
+            } else {
+                match CredDeleteW(&target, CRED_TYPE_GENERIC, None) {
+                    Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => Ok(()),
+                    r => r,
+                }
+            }
+            .map_err(|_| "Could not change the key in Credential Manager.".into())
+        }
+    }
+}
+
+// The shell can propose a permanent delete when a volume has no bin. Veto it.
+#[windows_core::implement(IFileOperationProgressSink)]
+struct Recycle;
+impl IFileOperationProgressSink_Impl for Recycle_Impl {
+    fn StartOperations(&self) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn FinishOperations(&self, _hrresult: windows_core::HRESULT) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn PreRenameItem(
+        &self,
+        _dwflags: u32,
+        _psiitem: windows_core::Ref<IShellItem>,
+        _psznewname: &windows_core::PCWSTR,
+    ) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn PostRenameItem(
+        &self,
+        _dwflags: u32,
+        _psiitem: windows_core::Ref<IShellItem>,
+        _psznewname: &windows_core::PCWSTR,
+        _hrrename: windows_core::HRESULT,
+        _psinewlycreated: windows_core::Ref<IShellItem>,
+    ) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn PreMoveItem(
+        &self,
+        _dwflags: u32,
+        _psiitem: windows_core::Ref<IShellItem>,
+        _psidestinationfolder: windows_core::Ref<IShellItem>,
+        _psznewname: &windows_core::PCWSTR,
+    ) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn PostMoveItem(
+        &self,
+        _dwflags: u32,
+        _psiitem: windows_core::Ref<IShellItem>,
+        _psidestinationfolder: windows_core::Ref<IShellItem>,
+        _psznewname: &windows_core::PCWSTR,
+        _hrmove: windows_core::HRESULT,
+        _psinewlycreated: windows_core::Ref<IShellItem>,
+    ) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn PreCopyItem(
+        &self,
+        _dwflags: u32,
+        _psiitem: windows_core::Ref<IShellItem>,
+        _psidestinationfolder: windows_core::Ref<IShellItem>,
+        _psznewname: &windows_core::PCWSTR,
+    ) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn PostCopyItem(
+        &self,
+        _dwflags: u32,
+        _psiitem: windows_core::Ref<IShellItem>,
+        _psidestinationfolder: windows_core::Ref<IShellItem>,
+        _psznewname: &windows_core::PCWSTR,
+        _hrcopy: windows_core::HRESULT,
+        _psinewlycreated: windows_core::Ref<IShellItem>,
+    ) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn PreDeleteItem(
+        &self,
+        _dwflags: u32,
+        _psiitem: windows_core::Ref<IShellItem>,
+    ) -> windows_core::Result<()> {
+        if _dwflags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
+            return Err(windows_core::Error::from_hresult(E_ABORT));
+        }
+        Ok(())
+    }
+    fn PostDeleteItem(
+        &self,
+        _dwflags: u32,
+        _psiitem: windows_core::Ref<IShellItem>,
+        _hrdelete: windows_core::HRESULT,
+        _psinewlycreated: windows_core::Ref<IShellItem>,
+    ) -> windows_core::Result<()> {
+        _hrdelete.ok()
+    }
+    fn PreNewItem(
+        &self,
+        _dwflags: u32,
+        _psidestinationfolder: windows_core::Ref<IShellItem>,
+        _psznewname: &windows_core::PCWSTR,
+    ) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn PostNewItem(
+        &self,
+        _dwflags: u32,
+        _psidestinationfolder: windows_core::Ref<IShellItem>,
+        _psznewname: &windows_core::PCWSTR,
+        _psztemplatename: &windows_core::PCWSTR,
+        _dwfileattributes: u32,
+        _hrnew: windows_core::HRESULT,
+        _psinewitem: windows_core::Ref<IShellItem>,
+    ) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn UpdateProgress(&self, _iworktotal: u32, _iworksofar: u32) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn ResetTimer(&self) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn PauseTimer(&self) -> windows_core::Result<()> {
+        Ok(())
+    }
+    fn ResumeTimer(&self) -> windows_core::Result<()> {
+        Ok(())
+    }
+}

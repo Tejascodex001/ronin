@@ -1,0 +1,321 @@
+use crate::desk::*;
+use std::{
+    collections::HashMap,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
+use windows::{
+    core::{w, BOOL, BSTR, HSTRING, PWSTR},
+    Win32::{
+        Foundation::*,
+        Security::*,
+        System::{Com::*, Threading::*},
+        UI::{Accessibility::*, WindowsAndMessaging::*},
+    },
+};
+
+mod input;
+mod picture;
+mod shell;
+mod tree;
+pub use input::{hotkey, Escape, Hotkey};
+pub use shell::{startup, WinShell};
+
+fn err(e: windows::core::Error) -> String {
+    e.to_string()
+}
+fn wait(ms: u64) {
+    thread::sleep(Duration::from_millis(ms))
+}
+fn hwnd(id: u64) -> HWND {
+    HWND(id as *mut _)
+}
+fn pid(h: HWND) -> u32 {
+    unsafe {
+        let mut p = 0;
+        GetWindowThreadProcessId(h, Some(&mut p));
+        p
+    }
+}
+fn class(h: HWND) -> String {
+    unsafe {
+        let mut b = [0; 256];
+        let n = GetClassNameW(h, &mut b);
+        String::from_utf16_lossy(&b[..n as usize])
+    }
+}
+unsafe extern "system" fn collect(h: HWND, data: LPARAM) -> BOOL {
+    if IsWindowVisible(h).as_bool() {
+        (*(data.0 as *mut Vec<HWND>)).push(h)
+    }
+    true.into()
+}
+fn handles(parent: Option<HWND>) -> Vec<HWND> {
+    let mut all = vec![];
+    let data = LPARAM(&mut all as *mut _ as _);
+    unsafe {
+        if parent.is_some() {
+            let _ = EnumChildWindows(parent, Some(collect), data);
+        } else {
+            let _ = EnumWindows(Some(collect), data);
+        }
+    }
+    all
+}
+fn process(p: u32) -> (String, bool) {
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, p) else {
+            return (String::new(), true);
+        };
+        let mut buf = [0; 2048];
+        let mut n = buf.len() as u32;
+        let name =
+            if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n)
+                .is_ok()
+            {
+                String::from_utf16_lossy(&buf[..n as usize])
+                    .rsplit('\\')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned()
+            } else {
+                String::new()
+            };
+        let mut token = HANDLE::default();
+        let mut level = TOKEN_ELEVATION::default();
+        let locked = if OpenProcessToken(h, TOKEN_QUERY, &mut token).is_ok() {
+            let failed = GetTokenInformation(
+                token,
+                TokenElevation,
+                Some(&mut level as *mut _ as _),
+                size_of_val(&level) as _,
+                &mut n,
+            )
+            .is_err();
+            let _ = CloseHandle(token);
+            failed || level.TokenIsElevated != 0
+        } else {
+            true
+        };
+        let _ = CloseHandle(h);
+        (name, locked)
+    }
+}
+fn describe(h: HWND) -> Win {
+    unsafe {
+        let mut b = [0; 1024];
+        let n = GetWindowTextW(h, &mut b);
+        let title = String::from_utf16_lossy(&b[..n as usize]);
+        let p = pid(h);
+        let child = if class(h) == "ApplicationFrameWindow" {
+            handles(Some(h)).into_iter().map(pid).find(|&x| x != p)
+        } else {
+            None
+        };
+        let (file, elevated) = process(child.unwrap_or(p));
+        let locked =
+            (elevated || (child.is_some() && process(p).1)) && !process(GetCurrentProcessId()).1;
+        let exe = file.to_lowercase();
+        let app = match exe.as_str() {
+            "chrome.exe" => "Google Chrome",
+            "msedge.exe" => "Microsoft Edge",
+            "firefox.exe" => "Firefox",
+            "notepad.exe" => "Notepad",
+            "calculatorapp.exe" | "calc.exe" => "Calculator",
+            "explorer.exe" => "File Explorer",
+            _ => file.get(..file.len().saturating_sub(4)).unwrap_or(&file),
+        }
+        .to_string();
+        Win {
+            id: h.0 as _,
+            title,
+            exe,
+            app,
+            front: GetForegroundWindow() == h,
+            minimised: IsIconic(h).as_bool(),
+            locked,
+        }
+    }
+}
+fn check(id: u64) -> Res<HWND> {
+    let h = hwnd(id);
+    if pid(h) == 0 || pid(h) == std::process::id() {
+        return Err("That window is gone. Look again.".into());
+    }
+    if describe(h).locked {
+        return Err("That window runs as administrator. Ronin cannot use it.".into());
+    }
+    Ok(h)
+}
+fn responsive(h: HWND) -> Res<()> {
+    unsafe {
+        if SendMessageTimeoutW(
+            h,
+            WM_NULL,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            450,
+            None,
+        )
+        .0 == 0
+        {
+            return Err("That window is not responding.".into());
+        }
+    }
+    Ok(())
+}
+fn programs() -> Res<Vec<(String, String)>> {
+    use std::os::windows::process::CommandExt;
+    let output=std::process::Command::new("powershell.exe").creation_flags(0x08000000)
+        .args(["-NoProfile","-NonInteractive","-Command","[Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -Compress -InputObject @(Get-StartApps)"])
+        .output().map_err(|_|"Cannot read the Start menu.")?;
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_slice(&output.stdout).map_err(|_| "Cannot read the Start menu.")?;
+    Ok(rows
+        .iter()
+        .filter_map(|v| Some((v["Name"].as_str()?.into(), v["AppID"].as_str()?.into())))
+        .collect())
+}
+
+struct Apartment;
+impl Apartment {
+    fn enter(mode: COINIT) -> windows::core::Result<Self> {
+        unsafe { CoInitializeEx(None, mode).ok()? };
+        Ok(Self)
+    }
+}
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() }
+    }
+}
+
+pub struct WinDesk {
+    ui: Option<IUIAutomation2>,
+    trees: HashMap<u64, HashMap<u32, IUIAutomationElement>>,
+    next: u32,
+    _com: Option<Apartment>,
+}
+impl WinDesk {
+    pub fn new() -> Self {
+        Self {
+            ui: None,
+            trees: HashMap::new(),
+            next: 0,
+            _com: None,
+        }
+    }
+    fn automation(&mut self) -> Res<IUIAutomation2> {
+        if let Some(ui) = &self.ui {
+            return Ok(ui.clone());
+        }
+        self._com = Some(Apartment::enter(COINIT_MULTITHREADED).map_err(err)?);
+        let ui = unsafe {
+            CoCreateInstance::<_, IUIAutomation2>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+                .and_then(|ui| {
+                    ui.SetConnectionTimeout(800)?;
+                    ui.SetTransactionTimeout(1200)?;
+                    Ok(ui)
+                })
+                .map_err(err)?
+        };
+        self.ui = Some(ui.clone());
+        Ok(ui)
+    }
+    fn element(&self, id: u64, item: u32) -> Res<IUIAutomationElement> {
+        check(id)?;
+        self.trees
+            .get(&id)
+            .and_then(|t| t.get(&item))
+            .cloned()
+            .ok_or_else(|| "That control is gone. Look again.".into())
+    }
+}
+impl Desk for WinDesk {
+    fn windows(&mut self) -> Res<Vec<Win>> {
+        use windows::Win32::Graphics::Dwm::*;
+        Ok(handles(None)
+            .into_iter()
+            .filter(|&h| unsafe {
+                let mut cloak = 0u32;
+                let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloak as *mut _ as _, 4);
+                pid(h) != std::process::id()
+                    && cloak == 0
+                    && (GetWindowTextLengthW(h) > 0 || class(h) == "#32768")
+            })
+            .map(describe)
+            .collect())
+    }
+    fn look(&mut self, id: u64) -> Res<Look> {
+        self.read(id, true)
+    }
+    fn picture(&mut self, id: u64, side: u32) -> Res<Vec<u8>> {
+        self.capture(id, side)
+    }
+    fn press(&mut self, id: u64, item: u32, how: Press) -> Res<bool> {
+        self.activate(id, item, how)
+    }
+    fn press_at(&mut self, id: u64, x: i32, y: i32, how: Press) -> Res<bool> {
+        input::click(id, x, y, how)
+    }
+    fn write(&mut self, id: u64, item: u32, text: &str, replace: bool) -> Res<String> {
+        self.fill(id, item, text, replace)
+    }
+    fn type_text(&mut self, id: u64, text: &str) -> Res<()> {
+        input::type_text(check(id)?, text)
+    }
+    fn keys(&mut self, id: u64, keys: &str) -> Res<()> {
+        let h = check(id)?;
+        input::bring(h)?;
+        input::keys(Some(h), keys)
+    }
+    fn scroll(&mut self, id: u64, item: Option<u32>, way: Way, pages: u32) -> Res<()> {
+        self.move_page(id, item, way, pages)
+    }
+    fn drag(&mut self, id: u64, from: (i32, i32), to: (i32, i32)) -> Res<()> {
+        input::drag(check(id)?, from, to)
+    }
+    fn front(&mut self, id: u64) -> Res<()> {
+        input::bring(check(id)?)
+    }
+    fn close(&mut self, id: u64) -> Res<()> {
+        unsafe { PostMessageW(Some(check(id)?), WM_CLOSE, WPARAM(0), LPARAM(0)).map_err(err) }
+    }
+    fn apps(&mut self) -> Res<Vec<String>> {
+        Ok(programs()?.into_iter().map(|p| p.0).collect())
+    }
+    fn open_app(&mut self, name: &str) -> Res<Win> {
+        let matches = |w: &Win| {
+            w.app.eq_ignore_ascii_case(name)
+                || w.exe.eq_ignore_ascii_case(name)
+                || w.exe.trim_end_matches(".exe").eq_ignore_ascii_case(name)
+        };
+        let before = self.windows()?;
+        if let Some(w) = before.iter().find(|w| matches(w)) {
+            self.front(w.id)?;
+            return Ok(describe(hwnd(w.id)));
+        }
+        let (_, app) = programs()?
+            .into_iter()
+            .find(|p| p.0.eq_ignore_ascii_case(name))
+            .ok_or("No such app in Start.")?;
+        shell::open(&format!("shell:AppsFolder\\{app}"))?;
+        let start = Instant::now();
+        while start.elapsed().as_secs() < 10 {
+            wait(150);
+            if let Some(w) = self.windows()?.into_iter().find(|w| {
+                matches(w)
+                    || (!before.iter().any(|v| v.id == w.id)
+                        && w.title.to_lowercase().contains(&name.to_lowercase()))
+            }) {
+                return Ok(w);
+            }
+        }
+        Err("The app has not shown a window yet.".into())
+    }
+    fn user_busy(&mut self) -> bool {
+        input::busy()
+    }
+}
