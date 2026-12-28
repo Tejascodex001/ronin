@@ -192,13 +192,13 @@ impl Drop for Apartment {
     }
 }
 
-pub struct WinDesk {
+struct Automation {
     ui: Option<IUIAutomation2>,
     trees: HashMap<u64, HashMap<u32, IUIAutomationElement>>,
     next: u32,
     _com: Option<Apartment>,
 }
-impl WinDesk {
+impl Automation {
     pub fn new() -> Self {
         Self {
             ui: None,
@@ -233,6 +233,60 @@ impl WinDesk {
             .ok_or_else(|| "That control is gone. Look again.".into())
     }
 }
+type Job = Box<dyn FnOnce(&mut Automation) + Send>;
+
+pub struct WinDesk {
+    queue: Option<std::sync::mpsc::Sender<Job>>,
+    pending: Option<std::sync::mpsc::Receiver<()>>,
+}
+impl WinDesk {
+    pub fn new() -> Self {
+        Self {
+            queue: None,
+            pending: None,
+        }
+    }
+    // A provider may outlive the UIA timeout. Do not queue clicks behind a stalled read.
+    fn call<T: Send + 'static>(
+        &mut self,
+        limit: Option<Duration>,
+        work: impl FnOnce(&mut Automation) -> Res<T> + Send + 'static,
+    ) -> Res<T> {
+        use std::sync::mpsc::*;
+        if let Some(done) = &self.pending {
+            if matches!(done.try_recv(), Err(TryRecvError::Empty)) {
+                return Err("The last window is still busy. Try again shortly.".into());
+            }
+            self.pending = None;
+        }
+        let queue = self.queue.get_or_insert_with(|| {
+            let (tx, rx) = channel::<Job>();
+            thread::spawn(move || {
+                let mut desk = Automation::new();
+                for job in rx {
+                    job(&mut desk)
+                }
+            });
+            tx
+        });
+        let (tx, rx) = channel();
+        let (done, finished) = channel();
+        queue
+            .send(Box::new(move |desk| {
+                let result = work(desk);
+                let _ = done.send(());
+                let _ = tx.send(result);
+            }))
+            .map_err(|_| "Cannot reach Windows.")?;
+        match limit {
+            Some(timeout) => rx.recv_timeout(timeout).map_err(|_| {
+                self.pending = Some(finished);
+                "That window took too long to answer."
+            })?,
+            None => rx.recv().map_err(|_| "Cannot reach Windows.")?,
+        }
+    }
+}
 impl Desk for WinDesk {
     fn windows(&mut self) -> Res<Vec<Win>> {
         use windows::Win32::Graphics::Dwm::*;
@@ -249,22 +303,25 @@ impl Desk for WinDesk {
             .collect())
     }
     fn look(&mut self, id: u64) -> Res<Look> {
-        self.read(id, true)
+        self.call(Some(Duration::from_millis(2500)), move |a| a.read(id, true))
     }
     fn picture(&mut self, id: u64, side: u32) -> Res<Vec<u8>> {
-        self.capture(id, side)
+        self.call(Some(Duration::from_secs(8)), move |a| a.capture(id, side))
     }
     fn press(&mut self, id: u64, item: u32, how: Press) -> Res<bool> {
-        self.activate(id, item, how)
+        self.call(None, move |a| a.activate(id, item, how))
     }
     fn press_at(&mut self, id: u64, x: i32, y: i32, how: Press) -> Res<bool> {
         input::click(id, x, y, how)
     }
     fn write(&mut self, id: u64, item: u32, text: &str, replace: bool) -> Res<String> {
-        self.fill(id, item, text, replace)
+        let text = text.to_owned();
+        self.call(None, move |a| a.fill(id, item, &text, replace))
     }
     fn type_text(&mut self, id: u64, text: &str) -> Res<()> {
-        input::type_text(check(id)?, text)
+        let h = check(id)?;
+        input::bring(h)?;
+        input::type_text(h, text)
     }
     fn keys(&mut self, id: u64, keys: &str) -> Res<()> {
         let h = check(id)?;
@@ -272,7 +329,7 @@ impl Desk for WinDesk {
         input::keys(Some(h), keys)
     }
     fn scroll(&mut self, id: u64, item: Option<u32>, way: Way, pages: u32) -> Res<()> {
-        self.move_page(id, item, way, pages)
+        self.call(None, move |a| a.move_page(id, item, way, pages))
     }
     fn drag(&mut self, id: u64, from: (i32, i32), to: (i32, i32)) -> Res<()> {
         input::drag(check(id)?, from, to)

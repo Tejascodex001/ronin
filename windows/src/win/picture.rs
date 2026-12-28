@@ -64,7 +64,7 @@ fn pixels(id: u64, r: RECT) -> Res<RgbaImage> {
         result
     }
 }
-impl WinDesk {
+impl Automation {
     pub(super) fn capture(&mut self, id: u64, side: u32) -> Res<Vec<u8>> {
         let h = check(id)?;
         let before = self.read(id, false)?;

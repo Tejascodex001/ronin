@@ -150,7 +150,7 @@ unsafe fn value(el: &IUIAutomationElement) -> Res<String> {
         .map(|v| String::from_utf16_lossy(&v))
         .map_err(|_| "Cannot read that field.".into())
 }
-impl WinDesk {
+impl Automation {
     pub(super) fn read(&mut self, id: u64, save: bool) -> Res<Look> {
         let h = check(id)?;
         if save {
@@ -174,6 +174,10 @@ impl WinDesk {
                 o != h && GetAncestor(o, GA_ROOTOWNER) == h && pid(o) == pid(h)
             }));
             for root in roots {
+                if look.items.len() >= 400 || start.elapsed() > Duration::from_millis(1800) {
+                    look.cut = true;
+                    break;
+                }
                 let top = unsafe { ui.ElementFromHandleBuildCache(root, &c) };
                 let top = match top {
                     Ok(v) => v,
@@ -236,7 +240,11 @@ impl WinDesk {
                     }
                 }
             }
-            if chrome && attempt < 2 && !look.items.iter().any(|i| i.kind == "document") {
+            if !look.cut
+                && chrome
+                && attempt < 2
+                && !look.items.iter().any(|i| i.kind == "document")
+            {
                 wait(160);
                 continue;
             }

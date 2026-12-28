@@ -71,7 +71,7 @@ fn key(v: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 pub(super) fn type_text(h: HWND, text: &str) -> Res<()> {
-    bring(h)?;
+    foreground(h)?;
     let mut events = Vec::with_capacity(68);
     for c in text.chars() {
         for &mut u in c.encode_utf16(&mut [0; 2]) {
