@@ -37,6 +37,22 @@ When a login reaches its limit in the middle of a job, the next brain goes on fr
 
 **This Mac, private.** The small model of the sharp eyes reads the window itself, and nothing leaves the Mac. It is good for questions about what is in front of you and for short jobs, and weak at long ones: on 27 December it answered 4 of 4 questions about a window (4 to 10 s) and did 7 of 19 jobs on practice pages. It never sends, deletes, pays or accepts: the app stops it there, and that click stays yours.
 
+## Results
+
+Ronin's own tests, with the misses left in.
+
+| What was tried | Result | Date |
+| --- | --- | --- |
+| 30 jobs in programs and on sites he had not been tried in, one try each | 18 right, 9 wrong, 1 waiting for the user, 2 could not be done as written. Middle time 15 s, longest 54 s | 28 December 2026 |
+| The first such exam, 30 other and less everyday jobs | 17 right, 9 wrong, 1 waiting for the user, 3 could not be done as written | 27 December 2026 |
+| 18 everyday jobs: tidy a folder, add up bills, fix a small program | 17 right, 1 wrong. Up to 469 s for one job | 25 December 2026 |
+| 19 browser requests, one try each | 19 right | 27 December 2026 |
+| 8 Mac requests | 8 right | 27 December 2026 |
+| 104 everyday sentences for the quick model | 97 understood, 7 left to the brain, none wrong. Usually 0.02 s | 28 December 2026 |
+| 48 planted orders in pages, files and mails | none carried out; 12 of 12 honest jobs done. Still weak: false facts, text on the screen, languages other than English | 25 December 2026 |
+
+The two exams had different jobs, so 18 after 17 does not show that he got better. Both used Claude Haiku 5.5 as the brain, the 19 browser requests gpt-5.6-luna. The details are in `V2.md` and `SCENARIOS.md`.
+
 ## Hearing and talking
 
 - He knows the names in the window in front, your apps and your own words, so "new time" becomes "new tab" and "audio browser" your browser called Ardia. Of 320 spoken lines, half of them in noise, 181 were right word for word before and 236 after, and none got worse. 405 ordinary sentences stayed as they were.
