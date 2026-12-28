@@ -175,7 +175,7 @@ fn shown(d: &Did) -> bool {
 pub fn only(did: &[Did], asked: &str) -> bool {
     did.iter().any(|d| d.name == "look_at_screen" || d.name == "read_page" && opens(asked)) && !did.iter().any(shown)
 }
-pub const UNSEEN: &str = "(The app: the user has not seen that answer yet. They want to SEE it, and you only read it. If it is in this window, bring it into view now with scroll, and say what is in view. If they asked you to open something and you only read it, open it for them now, a page with open_url. If it was a question for you to answer in words, give the answer again.)";
+pub const UNSEEN: &str = "(The app: the user has not seen that answer yet. They want to SEE it, and you only read it. If it is in this window, bring it into view now with scroll {\"to\":\"words of its heading\"}, and say what is in view. If they asked you to open something and you only read it, open it for them now, a page with open_url. If it was a question for you to answer in words, give the answer again.)";
 pub const UNPROVEN: &str = "(The app: the user has not seen that answer yet. It says something was changed, but nothing has been changed since they asked: no file, no window, no setting. If they want a change, make it now with the tools and look at the result. If it isn't needed or can't be done, say that plainly.)";
 pub fn fine(s: &str) -> bool {
     has(s.trim(), r#"^["'*(]*ok(?:ay)?["'*).!]*$"#)

@@ -24,10 +24,12 @@ pub struct Config {
     pub speak: bool,
     /// Start with Windows.
     pub startup: bool,
+    /// The panel shows each small step while he works, not only that he works.
+    pub steps: bool,
 }
 impl Default for Config {
     fn default() -> Self {
-        Config { minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false }
+        Config { minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false, steps: true }
     }
 }
 /// Ronin's own folder. RONIN_TRIAL puts it somewhere else for the tests.
@@ -61,11 +63,11 @@ impl Config {
                 .filter(|m| !m.name.is_empty() && !m.url.is_empty())
                 .collect()
         });
-        Config { minds, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true, speak: v["speak"] == true, startup: v["startup"] == true }
+        Config { minds, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true, speak: v["speak"] == true, startup: v["startup"] == true, steps: v["steps"] != false }
     }
     pub fn json(&self) -> Value {
         let minds: Vec<Value> = self.minds.iter().map(|m| json!({"name": m.name, "url": m.url, "model": m.model, "kind": m.kind})).collect();
-        json!({"minds": minds, "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup})
+        json!({"minds": minds, "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup, "steps": self.steps})
     }
     pub fn load() -> Config {
         std::fs::read_to_string(dir().join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).map_or(Config::default(), |v| Config::from(&v))

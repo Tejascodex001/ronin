@@ -35,14 +35,19 @@ pub fn startup(on: bool) -> Res<()> {
     }
 }
 pub(super) fn open(s: &str) -> Res<()> {
+    run(s, "")
+}
+/// The same with something behind the program's name.
+pub fn run(s: &str, with: &str) -> Res<()> {
     let _com = Apartment::enter(COINIT_APARTMENTTHREADED).ok();
-    let what = HSTRING::from(s);
+    let (what, with) = (HSTRING::from(s), HSTRING::from(with));
     // Waits until Windows has really handed it over: these threads end soon and have no message loop, and a handover left half done is lost without a word.
     let mut i = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as _,
         fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
         lpVerb: w!("open"),
         lpFile: windows::core::PCWSTR(what.as_ptr()),
+        lpParameters: if with.is_empty() { windows::core::PCWSTR::null() } else { windows::core::PCWSTR(with.as_ptr()) },
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
@@ -69,6 +74,13 @@ impl WinShell {
 impl Shell for WinShell {
     fn open_url(&self, url: &str) -> Res<()> {
         open(url)
+    }
+    fn open_url_in(&self, url: &str, exe: &str) -> Res<()> {
+        // An address holds no space and no quote once it has been taken apart and put together again.
+        if !url.starts_with("http") || url.contains(['"', ' ']) {
+            return Err("That is no link to a web page.".into());
+        }
+        run(exe, &format!("\"{url}\""))
     }
     fn open_file(&self, p: &Path) -> Res<()> {
         open(p.to_str().ok_or("Cannot read that file name.")?)

@@ -1,5 +1,5 @@
 use super::*;
-use windows::Win32::System::Variant::{VT_BOOL, VT_I4};
+use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_I4};
 
 fn kind(t: i32) -> &'static str {
     match t {
@@ -452,5 +452,77 @@ impl Automation {
             }
             Ok(())
         }
+    }
+    /// Finds the words in the whole window, also far below what can be seen. The shortest text with all of them counts, and a heading before a sentence that only mentions them.
+    pub(super) fn reveal(&mut self, id: u64, words: &str) -> Res<String> {
+        let h = check(id)?;
+        responsive(h)?;
+        let want: Vec<String> = words.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        let longest = want.iter().max_by_key(|w| w.chars().count()).ok_or("Say which words.")?;
+        let ui = self.automation()?;
+        let flags = PropertyConditionFlags(PropertyConditionFlags_IgnoreCase.0 | PropertyConditionFlags_MatchSubstring.0);
+        unsafe {
+            let top = ui.ElementFromHandle(h).map_err(err)?;
+            let named = ui.CreatePropertyConditionEx(UIA_NamePropertyId, &VARIANT::from(BSTR::from(longest.as_str())), flags).map_err(err)?;
+            let c = ui.CreateCacheRequest().map_err(err)?;
+            for p in [UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_IsPasswordPropertyId, UIA_HeadingLevelPropertyId] {
+                c.AddProperty(p).map_err(err)?;
+            }
+            let l = top.FindAllBuildCache(TreeScope_Descendants, &named, &c).map_err(err)?;
+            let mut best: Vec<(usize, String, IUIAutomationElement)> = vec![];
+            for i in 0..l.Length().unwrap_or(0).min(3000) {
+                let Ok(e) = l.GetElement(i) else { continue };
+                let t = e.CachedControlType().map_or(-1, |t| t.0);
+                // The window, its title and the page as a whole are called like what they hold.
+                if [50030, 50032, 50033, 50037].contains(&t) || e.CachedIsPassword().map_or(true, |p| p.as_bool()) {
+                    continue;
+                }
+                let name = String::from_utf16_lossy(&e.CachedName().unwrap_or_default());
+                let low = name.to_lowercase();
+                let n = name.chars().count();
+                if n > 400 || !want.iter().all(|w| low.contains(w.as_str())) {
+                    continue;
+                }
+                let heading = e.GetCachedPropertyValueEx(UIA_HeadingLevelPropertyId, true).ok().filter(|v| v.vt() == VT_I4).and_then(|v| i32::try_from(&v).ok()).is_some_and(|v| v > 80050);
+                best.push((n + if heading { 0 } else if kind(t) == "tab" { 40 } else { 6 }, name, e));
+            }
+            best.sort_by_key(|b| b.0);
+            let walk = ui.RawViewWalker().map_err(err)?;
+            for (_, name, e) in best.into_iter().take(5) {
+                input::go()?;
+                // Often only the row or group around a text can be scrolled to.
+                let mut at = Some(e.clone());
+                for _ in 0..6 {
+                    let Some(x) = at else { break };
+                    if x.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId).and_then(|p| p.ScrollIntoView()).is_ok() {
+                        break;
+                    }
+                    at = walk.GetParentElement(&x).ok();
+                }
+                for _ in 0..8 {
+                    wait(40);
+                    if e.CurrentIsOffscreen().is_ok_and(|o| !o.as_bool()) {
+                        return Ok(name);
+                    }
+                }
+            }
+            // One long text, as in Word or Notepad, is a single thing with its own way to find words.
+            let texts = ui.CreatePropertyCondition(UIA_IsTextPatternAvailablePropertyId, &true.into()).map_err(err)?;
+            let l = top.FindAll(TreeScope_Subtree, &texts).map_err(err)?;
+            for i in 0..l.Length().unwrap_or(0).min(20) {
+                let Ok(e) = l.GetElement(i) else { continue };
+                if e.CurrentIsPassword().map_or(true, |p| p.as_bool()) {
+                    continue;
+                }
+                let Ok(all) = e.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).and_then(|p| p.DocumentRange()) else { continue };
+                if let Ok(r) = all.FindText(&BSTR::from(words), false, true) {
+                    r.ScrollIntoView(true).map_err(err)?;
+                    let _ = r.ExpandToEnclosingUnit(TextUnit_Paragraph);
+                    let t = String::from_utf16_lossy(&r.GetText(200).unwrap_or_default());
+                    return Ok(if t.trim().is_empty() { words.to_owned() } else { t.trim().to_owned() });
+                }
+            }
+        }
+        Err(format!("Nothing in this window says \"{words}\". Try other words, or scroll down and look."))
     }
 }

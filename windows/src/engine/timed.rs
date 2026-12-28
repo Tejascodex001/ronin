@@ -87,6 +87,7 @@ impl World for Room {
         }
         let id = self.crew.count.fetch_add(1, SeqCst) + 1;
         *self.at.lock().unwrap() = Some((id, p.title()));
+        crate::trail::add(&format!("SCHEDULED {}", p.title()));
         // A thread of its own: what it took of the computer is given back with it, and a mistake of ours ends only this job.
         let end = std::thread::scope(|s| std::thread::Builder::new().name("timed".into()).spawn_scoped(s, || self.work(p, news, id, stop)).ok().and_then(|j| j.join().ok()));
         *self.at.lock().unwrap() = None;

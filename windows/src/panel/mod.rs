@@ -25,7 +25,7 @@ use windows::{
                 CAccPropServices, IAccPropServices, NotifyWinEvent, HCF_HIGHCONTRASTON,
                 HIGHCONTRASTW, PROPID_ACC_DESCRIPTION, PROPID_ACC_NAME,
             },
-            Controls::{RichEdit::*, SetWindowTheme, EM_SETLIMITTEXT},
+            Controls::{RichEdit::*, SetWindowTheme, EM_CHARFROMPOS, EM_SETLIMITTEXT},
             HiDpi::*,
             Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
             Shell::*,
@@ -34,7 +34,7 @@ use windows::{
     },
 };
 mod geometry;
-mod planned;
+mod menus;
 mod settings;
 mod words;
 const CLASS: PCWSTR = w!("RoninPanel");
@@ -45,6 +45,7 @@ const TOGGLE: u32 = WM_APP + 4;
 const OPEN: u32 = WM_APP + 5;
 const LAYOUT: u32 = WM_APP + 6;
 const THEME: u32 = WM_APP + 7;
+const MENU: u32 = WM_APP + 8;
 const AGAIN: usize = 1;
 const ICON: usize = 2;
 const ASK: i32 = 10;
@@ -297,26 +298,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         }
         TRAY => match l.0 as u32 {
             WM_LBUTTONUP => post(h, OPEN, 0),
-            WM_RBUTTONUP | WM_CONTEXTMENU => {
-                if let Ok(menu) = CreatePopupMenu() {
-                    for (id, label) in [
-                        (SHOW, w!("Open")),
-                        (SETTINGS, w!("Settings")),
-                        (QUIT, w!("Quit")),
-                    ] {
-                        let _ = AppendMenuW(menu, MF_STRING, id as _, label);
-                    }
-                    let mut p = POINT::default();
-                    let _ = GetCursorPos(&mut p);
-                    let _ = SetForegroundWindow(h);
-                    let _ = TrackPopupMenu(menu, TPM_RIGHTBUTTON, p.x, p.y, None, h, None);
-                    let _ = DestroyMenu(menu);
-                }
-            }
+            WM_RBUTTONUP | WM_CONTEXTMENU => post(h, MENU, 0),
             _ => {}
         },
         // Only the loop in `run` can do these. One that has the queue for a while, such as a menu's, hands them here.
-        WAKE | ACTION | TOGGLE | OPEN | LAYOUT | THEME => {
+        WAKE | ACTION | TOGGLE | OPEN | LAYOUT | THEME | MENU => {
             LATE.with_borrow_mut(|l| {
                 if !l.contains(&(m, w.0)) {
                     l.push((m, w.0))
@@ -368,7 +354,7 @@ impl Beside {
     }
 }
 /// What he says, and under it the jobs that run beside it.
-fn whole(answer: &str, sides: &[Beside]) -> String {
+fn whole(answer: &str, sides: &[Beside], steps: bool) -> String {
     let mut s = answer.trim_end().to_string();
     for b in sides {
         let t = b.text.trim();
@@ -376,7 +362,7 @@ fn whole(answer: &str, sides: &[Beside]) -> String {
         s += &format!("**{}**", b.title.replace('*', ""));
         s += &match b.state {
             State::Waiting => "  waits for its turn".into(),
-            State::Working if t.is_empty() => "  Working".into(),
+            State::Working if t.is_empty() || !steps => "  Working".into(),
             State::Working => format!("  {t}"),
             State::Stopped => "  stopped".into(),
             State::Failed => format!("  did not work\n\n{t}"),
@@ -388,9 +374,10 @@ fn whole(answer: &str, sides: &[Beside]) -> String {
 #[test]
 fn side_jobs_stand_under_the_answer() {
     let b = |state, text: &str| Beside { id: 1, title: "A*b".into(), state, text: text.into() };
-    assert_eq!(whole("Hi.\n", &[]), "Hi.");
-    assert_eq!(whole("", &[b(State::Working, "")]), "**Ab**  Working");
-    assert_eq!(whole("Hi.", &[b(State::Done, "Found."), b(State::Stopped, "")]), "Hi.\n\n**Ab**\n\nFound.\n\n**Ab**  stopped");
+    assert_eq!(whole("Hi.\n", &[], true), "Hi.");
+    assert_eq!(whole("", &[b(State::Working, "")], true), "**Ab**  Working");
+    assert_eq!(whole("", &[b(State::Working, "Reading")], false), "**Ab**  Working");
+    assert_eq!(whole("Hi.", &[b(State::Done, "Found."), b(State::Stopped, "")], false), "Hi.\n\n**Ab**\n\nFound.\n\n**Ab**  stopped");
     assert!(b(State::Waiting, "").on() && !b(State::Failed, "").on());
 }
 struct Panel {
@@ -411,8 +398,60 @@ struct Panel {
     config: Config,
     step: String,
     plans: Option<std::sync::Arc<Keeper>>,
+    /// The files he had in hand, the newest first, by the names an answer calls them.
+    things: Vec<(String, std::path::PathBuf)>,
+    /// What can be clicked in the text that is shown now.
+    spots: RefCell<Vec<words::Spot>>,
+}
+/// A file or folder on a disk of this PC. Any other drive may be far away and keep the panel waiting.
+fn on_disk(s: &str) -> Option<std::path::PathBuf> {
+    let p = crate::paths::path(s);
+    let t = p.to_str()?;
+    let fixed = t.as_bytes().get(1) == Some(&b':') && unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&HSTRING::from(t.get(..2)?.to_owned() + "\\")) } == 3;
+    (fixed && p.exists()).then_some(p)
+}
+/// You clicked it, so it opens. What would run something is only shown in its folder.
+fn follow(goal: words::Goal) {
+    thread::spawn(move || {
+        let shell = WinShell::new();
+        let went = match &goal {
+            words::Goal::Page(u) => shell.open_url(u),
+            words::Goal::File(p) if !p.exists() => Err("That file is gone.".into()),
+            words::Goal::File(p) if crate::guard::runs(p) => win::run("explorer.exe", &format!("/select,\"{}\"", p.display())),
+            words::Goal::File(p) => shell.open_file(p),
+        };
+        if let Err(e) = went {
+            shell.notify("Ronin", &e)
+        }
+    });
 }
 impl Panel {
+    /// The link at this letter of the text.
+    fn spot(&self, at: usize) -> Option<words::Goal> {
+        self.spots.borrow().iter().find(|s| (s.from..s.to).contains(&at)).map(|s| s.goal.clone())
+    }
+    /// The mouse over the text: a hand over a link, and a click opens it.
+    fn mouse(&self, m: u32, at: LPARAM) {
+        if !matches!(m, WM_MOUSEMOVE | WM_LBUTTONUP) || self.spots.borrow().is_empty() {
+            return;
+        }
+        let h = ctrl(self.h, ANSWER);
+        let p = POINTL { x: at.0 as i16 as i32, y: (at.0 >> 16) as i16 as i32 };
+        let Some(goal) = self.spot(send(h, EM_CHARFROMPOS, 0, &p as *const _ as _) as usize) else { return };
+        if m == WM_MOUSEMOVE {
+            unsafe {
+                SetCursor(LoadCursorW(None, IDC_HAND).ok());
+            }
+        } else if self.marked().is_some_and(|(a, b)| a == b) {
+            follow(goal)
+        }
+    }
+    /// What is marked in the text; both the same is only the cursor.
+    fn marked(&self) -> Option<(usize, usize)> {
+        let mut r = CHARRANGE::default();
+        send(ctrl(self.h, ANSWER), EM_EXGETSEL, 0, &mut r as *mut _ as _);
+        Some((usize::try_from(r.cpMin).ok()?, usize::try_from(r.cpMax).ok()?))
+    }
     /// Something can be stopped: his job, or one beside it.
     fn busy(&self) -> bool {
         self.working || self.sides.iter().any(Beside::on)
@@ -571,7 +610,7 @@ impl Panel {
                 0,
                 w!("Segoe UI"),
             );
-            for id in ASK..=55 {
+            for id in ASK..=settings::LAST {
                 if let Ok(c) = GetDlgItem(Some(self.h), id) {
                     let _ = SetWindowTheme(
                         c,
@@ -654,15 +693,20 @@ impl Panel {
             ctrl(self.h, STEP),
             if self.question.is_some() {
                 "Ronin needs your answer"
+            } else if self.working && !self.config.steps {
+                "Working"
             } else {
                 &self.step
             },
         );
     }
     fn draw_body(&self) {
-        let body = &self.question.as_ref().map_or_else(|| whole(&self.answer, &self.sides), |q| q.body.clone());
+        let body = &self.question.as_ref().map_or_else(|| whole(&self.answer, &self.sides, self.config.steps), |q| q.body.clone());
         let (fg, _, _) = COLORS.get();
-        let bytes = words::render(body, fg.0, self.question.is_some());
+        let link = if CONTRAST.get() { unsafe { GetSysColor(COLOR_HOTLIGHT) } } else if self.dark { 0xffcf80 } else { 0xb65c00 };
+        let things = words::Things { names: &self.things, there: &on_disk };
+        let (bytes, spots) = words::render(body, fg.0, link, self.question.is_some(), &things);
+        self.spots.replace(spots);
         let params = SETTEXTEX {
             flags: 0,
             codepage: 0,
@@ -706,6 +750,17 @@ impl Panel {
             }
             Event::Side { id, title, state, text } => {
                 self.beside(id, title, state, text);
+                return;
+            }
+            Event::Thing(p) => {
+                let Some(n) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
+                self.things.retain(|t| !t.0.eq_ignore_ascii_case(&n));
+                self.things.insert(0, (n, p));
+                self.things.truncate(60);
+                return;
+            }
+            Event::Near(l) => {
+                self.offered(l);
                 return;
             }
             Event::Step(s) => {
@@ -834,6 +889,7 @@ impl Panel {
             NEW if !self.working => {
                 self.send(Order::New);
                 self.answer.clear();
+                self.things.clear();
                 self.sides.retain(Beside::on);
                 self.step = "Ronin".into();
                 self.draw();
@@ -974,6 +1030,8 @@ pub fn run(link: Link) -> Res<()> {
             fetch_note: String::new(),
             escape: None,
             plans,
+            things: vec![],
+            spots: Default::default(),
         };
         let mut ready = false;
         let mut init = |p: &mut Panel| -> Res<()> {
@@ -1059,6 +1117,11 @@ pub fn run(link: Link) -> Res<()> {
                         }
                         continue;
                     }
+                    MENU => {
+                        init(&mut panel)?;
+                        panel.icon_menu();
+                        continue;
+                    }
                     ACTION => {
                         init(&mut panel)?;
                         match panel.action(msg.wParam.0 as i32) {
@@ -1125,6 +1188,11 @@ pub fn run(link: Link) -> Res<()> {
                         }
                         continue;
                     }
+                } else if key == 13 && id == ANSWER {
+                    if let Some(goal) = panel.marked().and_then(|m| panel.spot(m.0)) {
+                        follow(goal)
+                    }
+                    continue;
                 } else if key == 13
                     && (id == ASK
                         || matches!(id, SEND | NEW | SETTINGS | STOP)
@@ -1137,6 +1205,9 @@ pub fn run(link: Link) -> Res<()> {
             if !IsDialogMessageW(h, &msg).as_bool() {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+            }
+            if !msg.hwnd.is_invalid() && msg.hwnd == ctrl(h, ANSWER) {
+                panel.mouse(m, msg.lParam)
             }
         }
         let _ = Shell_NotifyIconW(NIM_DELETE, &tray);
@@ -1172,6 +1243,17 @@ pub fn demo() -> Res<()> {
                 Order::Ask(s) if s == "one more thing" => {
                     let _ = tx.send(Event::Answer { text: "That came through.".into(), by: "Ronin".into(), ok: true });
                     let _ = tx.send(Event::Idle);
+                }
+                Order::Ask(s) if s == "something to click" => {
+                    let f = std::env::temp_dir().join("Ronin demo.txt");
+                    let _ = std::fs::write(&f, "It opened.");
+                    let _ = tx.send(Event::Begun(s));
+                    let _ = tx.send(Event::Thing(f));
+                    let _ = tx.send(Event::Answer { text: "Ronin demo.txt is **ready**. More is on [their page](https://example.com/a), and in ~\\ too.".into(), by: "Ronin".into(), ok: true });
+                    let _ = tx.send(Event::Idle);
+                }
+                Order::Near => {
+                    let _ = tx.send(Event::Near(vec![crate::near::Found { name: "Ollama".into(), url: "http://127.0.0.1:11434/v1".into(), place: "This PC".into(), models: vec!["demo:1b".into(), "demo:9b".into()] }]));
                 }
                 Order::Ask(s) if s == "in a moment" => {
                     let _ = tx.send(Event::Begun(s));

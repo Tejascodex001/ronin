@@ -19,6 +19,10 @@ impl Shell for TestShell {
         println!("  opened: {url}");
         Ok(())
     }
+    fn open_url_in(&self, url: &str, exe: &str) -> Res<()> {
+        println!("  opened in {exe}: {url}");
+        if exe == "opera.exe" { Err("Windows could not open that.".into()) } else { Ok(()) }
+    }
     fn open_file(&self, p: &Path) -> Res<()> {
         println!("  opened: {}", p.display());
         Ok(())
@@ -142,6 +146,9 @@ impl Desk for TestDesk {
     }
     fn scroll(&mut self, _: u64, _: Option<u32>, _: Way, _: u32) -> Res<()> {
         Ok(())
+    }
+    fn reveal(&mut self, _: u64, words: &str) -> Res<String> {
+        if words.eq_ignore_ascii_case("prices") { Ok("Our prices".into()) } else { Err(format!("Nothing here says \"{words}\".")) }
     }
     fn wheel(&mut self, _: u64, _: Way, _: Far) -> Res<()> {
         Ok(())

@@ -69,14 +69,14 @@ pub const ALL: &[Tool] = tools! {
     small "click" "Press a numbered control of the window you looked at last." ["item" "integer" "Its number" false, "how" "string" "once, double or right" false, "x" "integer" "Only when it has no number: the spot on the screen" false, "y" "integer" "" false]
     small "type_text" "Write into a field of that window, in place of what stands there." ["text" "string" "What to write" true, "item" "integer" "The field's number. Without it: where the cursor is" false, "add" "boolean" "Behind what stands there" false, "enter" "boolean" "Press Enter afterwards" false]
     small "press_key" "Press keys in that window, such as enter, ctrl+s, alt+left." ["keys" "string" "The keys" true]
-    big "scroll" "Scroll that window and read it again." ["way" "string" "down, up, left, right, top or bottom" true, "pages" "integer" "How far, 1 if left out" false, "item" "integer" "Only scroll the list with this number" false]
+    big "scroll" "Scroll that window and read it again." ["way" "string" "down, up, left, right, top or bottom" false, "to" "string" "Instead: words of a heading or text to bring into view, also when it is far out of sight" false, "pages" "integer" "How far, 1 if left out" false, "item" "integer" "Only scroll the list with this number" false]
     big "drag" "Drag one numbered thing onto another." ["from" "integer" "Its number" true, "to" "integer" "The other's number" true]
-    big "do_steps" "Do several things in that window at once. Much faster than one by one, so use it whenever the numbers are known." ["steps" "steps" "Each one of {do:click,item} {do:type,item,text,enter} {do:key,keys} {do:scroll,way} {do:wait,seconds}" true]
+    big "do_steps" "Do several things in that window at once. Much faster than one by one, so use it whenever the numbers are known." ["steps" "steps" "Each one of {do:click,item} {do:type,item,text,enter} {do:key,keys} {do:scroll,way or to} {do:wait,seconds}" true]
     big "wait_for_user" "Hand the window to the user for what only they may do: a password or sign-in, a code, a payment, an \"I'm not a robot\" check. Comes back when they are done." ["what" "string" "What they should do, one sentence" true]
-    small "open_url" "Open a page in the user's browser, for them to see." ["url" "string" "Full link" true]
+    small "open_url" "Open a page in the user's browser, for them to see." ["url" "string" "Full link" true, "browser" "string" "Only when they named one, such as firefox" false]
     small "open_search" "Open a search in the user's browser, when they want to see the results themselves." ["query" "string" "Search words, without the site's name" true, "site" "string" "The site to search on, if they named one" false]
     small "web_search" "Search the web yourself. Gives titles, links and short texts." ["query" "string" "Search words" true]
-    small "read_page" "Read a public web page yourself." ["url" "string" "Full link" true, "from" "integer" "Read on from this letter" false]
+    small "read_page" "Read a public web page yourself, or a PDF or Office file on the web." ["url" "string" "Full link" true, "from" "integer" "Read on from here" false]
     small "list_folder" "List what is in a folder." ["path" "string" "The folder" true, "kind" "string" "Only this ending, such as pdf" false]
     small "find_files" "Find files and folders by name." ["name" "string" "Words of the name" true, "folder" "string" "Where; the user's own folder if left out" false]
     big "search_files" "Find text inside files. Gives files, line numbers and lines." ["text" "string" "The text" true, "folder" "string" "Where" true, "kind" "string" "Only this ending, such as py" false]
@@ -133,6 +133,8 @@ pub trait Front: Send + Sync {
     /// The standing question before a command. It shows the whole of it.
     fn command(&self, detail: &str) -> bool;
     /// Starts a job beside this one, or tells why not.
+    /// A file he worked with, so that its name in the answer can be clicked.
+    fn thing(&self, _p: &std::path::Path) {}
     /// What is scheduled. Only the talk in the panel has it.
     fn plans(&self) -> Option<Arc<crate::engine::Keeper>> {
         None
@@ -281,15 +283,30 @@ fn changed(h: &mut Hands, p: &std::path::Path) {
     let n = p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
     h.talk.okayed.retain(|k| !k.starts_with("command ") || !k.to_lowercase().contains(&n));
 }
+/// The files a step was about.
+fn things(name: &str, a: &Args, r: &str) -> Vec<std::path::PathBuf> {
+    let l = match name {
+        "write_file" | "edit_file" | "write_sheet" | "write_document" | "write_slides" | "read_file" | "read_document" | "open_file" => vec![paths::path(&a.text("path"))],
+        "move_file" => vec![paths::path(&a.text("to"))],
+        "find_files" => r.lines().skip(1).take(20).filter_map(|l| l.rsplit_once(", ")).map(|l| paths::path(l.0)).collect(),
+        _ => vec![],
+    };
+    // A folder may be called like any word.
+    l.into_iter().filter(|p| p.extension().is_some() && p.is_file() && !paths::secret(p)).collect()
+}
 pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
+    let t0 = std::time::Instant::now();
     if let Some(t) = tool(name) {
         if let Some(n) = t.needs.iter().find(|n| n.3 && a.0.get(n.0).is_none_or(Value::is_null)) {
-            return format!("Nothing was done: {name} needs \"{}\" ({}).", n.0, n.2);
+            let r = format!("Nothing was done: {name} needs \"{}\" ({}).", n.0, n.2);
+            crate::trail::tool(name, a, &r, t0.elapsed());
+            return r;
         }
     }
     let mut asked = false;
     if let Fine::Ask { detail, keys } = outside::fine(name, a, &mut h.talk) {
         if !h.front.confirm("Did you want this too?", &detail, true) {
+            crate::trail::tool(name, a, outside::NO, t0.elapsed());
             return outside::NO.into();
         }
         h.talk.okayed.extend(keys);
@@ -304,6 +321,8 @@ pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
         _ => h.room,
     };
     let r = if HANDS.contains(&name) { h.step(|h| act(h, name, a, asked)).unwrap_or("Stopped before it was his turn. Nothing was done.".into()) } else { act(h, name, a, asked) };
+    crate::trail::tool(name, a, &r, t0.elapsed());
+    things(name, a, &r).iter().for_each(|p| h.front.thing(p));
     if YOURS.contains(&name) {
         h.talk.saw_private = true;
         h.talk.saw_outside |= WINDOWS.contains(&name);
@@ -414,8 +433,16 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             Err(e) => failed(e),
             Ok(u) if !h.may_open(&u) => NO.into(),
             Ok(u) => {
+                let want = a.text("browser");
+                let browser = web::browser(&want);
+                if !want.is_empty() && browser.is_none() {
+                    return format!("Nothing was opened: I don't know a browser called \"{}\". Leave it out to use the user's own.", first(&want, 40));
+                }
                 front.step(&format!("Opening {}", u.host_str().unwrap_or("a page")));
                 h.know(u.as_str());
+                if let Some((exe, name)) = browser {
+                    return done(shell.open_url_in(u.as_str(), exe).map_err(|e| format!("{e} Perhaps {name} is not on this PC.")), format!("The page is open in {name}."));
+                }
                 done(shell.open_url(u.as_str()), "The page is open in the browser.".into())
             }
         },
@@ -442,8 +469,8 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             Ok(u) if !h.may_open(&u) => NO.into(),
             Ok(u) => {
                 front.step(&format!("Reading {}", u.host_str().unwrap_or("a page")));
-                let room = h.room - 400;
-                h.web().page(&u, a.int("from").unwrap_or(0).max(0) as usize, room).unwrap_or_else(|e| e)
+                let (room, stop) = (h.room - 400, h.stop.clone());
+                h.web().page(&u, a.int("from").unwrap_or(0).max(0) as usize, room, &stop).unwrap_or_else(|e| e)
             }
         },
         "list_folder" => {
@@ -649,6 +676,23 @@ fn append(p: &std::path::Path, t: &str) -> String {
 pub fn memory() -> String {
     std::fs::read_to_string(config::dir().join("memory.md")).unwrap_or_default()
 }
+/// Each fact he remembers, the oldest first.
+pub fn memories() -> Vec<String> {
+    memory().lines().map(|l| l.trim().trim_start_matches("- ").to_string()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()
+}
+/// Takes one fact out again. The others stay as they stand there, also what you wrote in between by hand.
+pub fn unlearn(fact: &str) -> Res<()> {
+    without(&config::dir().join("memory.md"), fact)
+}
+fn without(p: &std::path::Path, fact: &str) -> Res<()> {
+    let t = std::fs::read_to_string(p).map_err(|_| "The list can't be read.")?;
+    let left: String = t.split_inclusive('\n').filter(|l| l.trim().trim_start_matches("- ") != fact).collect();
+    if left.len() == t.len() {
+        return Err("That was gone already.".into());
+    }
+    let new = p.with_extension("new");
+    std::fs::write(&new, left).and_then(|_| std::fs::rename(&new, p)).map_err(|_| "The list can't be changed.".into())
+}
 /// Minutes, 0 to a day.
 pub fn timer(shell: Arc<dyn Shell>, minutes: f64, label: &str) -> String {
     if !(minutes > 0.0 && minutes <= 1440.0) {
@@ -688,6 +732,48 @@ fn compact_schemas_preserve_parameters() {
     }
 }
 
+#[test]
+fn one_fact_is_forgotten() {
+    let p = std::env::temp_dir().join(format!("ronin-facts-{}.md", std::process::id()));
+    std::fs::write(&p, "# Mine\r\n- Likes tea\n- Likes tea with milk\nby hand").unwrap();
+    without(&p, "Likes tea").unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "# Mine\r\n- Likes tea with milk\nby hand");
+    assert!(without(&p, "Likes tea").is_err());
+    std::fs::remove_file(p).unwrap();
+}
+/// The new ways of tools that were there before: to words, in a named browser, and the files he had in hand.
+#[test]
+fn to_words_and_in_a_browser() {
+    #[derive(Default)]
+    struct Seen(Mutex<Vec<std::path::PathBuf>>);
+    impl Front for Seen {
+        fn step(&self, _: &str) {}
+        fn words(&self, _: &str) {}
+        fn confirm(&self, _: &str, _: &str, _: bool) -> bool { true }
+        fn command(&self, _: &str) -> bool { true }
+        fn thing(&self, p: &std::path::Path) { self.0.lock().unwrap().push(p.into()) }
+    }
+    let front = Arc::new(Seen::default());
+    let mut h = Hands::new(Stop::default(), Arc::new(crate::fake::TestShell::default()), front.clone(), Default::default(), Arc::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))));
+    h.hear("scroll to the prices and open example.com in firefox");
+    let mut go = |n: &str, a: Value| call(&mut h, n, &Args(a));
+    go("look_at_screen", json!({}));
+    assert!(go("scroll", json!({"to": "prices"})).contains("\"Our prices\" is in view now."));
+    assert!(go("scroll", json!({"to": "nothing"})).starts_with("Nothing here says") && go("scroll", json!({})).contains(FAILED));
+    assert!(go("do_steps", json!({"steps": [{"do": "scroll", "to": "prices"}, {"do": "wait"}]})).contains("1. \"Our prices\""));
+    assert_eq!(go("open_url", json!({"url": "https://example.com", "browser": "Mozilla Firefox"})), "The page is open in Firefox.");
+    assert!(go("open_url", json!({"url": "https://example.com", "browser": "opera"})).contains("Perhaps Opera is not on this PC."));
+    assert!(go("open_url", json!({"url": "https://example.com", "browser": "netscape"})).starts_with("Nothing was opened"));
+    let d = std::env::temp_dir().join(format!("ronin-things-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("one, two.txt"), "x").unwrap();
+    go("read_file", json!({"path": d.join("one, two.txt")}));
+    go("list_folder", json!({"path": d}));
+    go("find_files", json!({"name": "two", "folder": d}));
+    let l = front.0.lock().unwrap().clone();
+    assert!(l.len() == 2 && l.iter().all(|p| p.ends_with("one, two.txt") && p.is_file()), "{l:?}");
+    std::fs::remove_dir_all(d).unwrap();
+}
 /// The README promises: a Yes to a command counts for repeats within that request, and no longer.
 #[test]
 fn a_yes_ends_with_its_request() {

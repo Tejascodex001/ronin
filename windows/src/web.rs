@@ -33,6 +33,16 @@ pub(crate) fn private(ip: IpAddr) -> bool {
         }
     }
 }
+/// The program of a browser somebody named, and what it is called.
+pub fn browser(name: &str) -> Option<(&'static str, &'static str)> {
+    const ALL: [(&str, &str, &str); 8] = [("edge", "msedge.exe", "Edge"), ("chrome", "chrome.exe", "Chrome"), ("firefox", "firefox.exe", "Firefox"), ("brave", "brave.exe", "Brave"), ("opera", "opera.exe", "Opera"), ("vivaldi", "vivaldi.exe", "Vivaldi"), ("chromium", "chromium.exe", "Chromium"), ("librewolf", "librewolf.exe", "LibreWolf")];
+    let l = crate::text::words(name);
+    ALL.iter().find(|b| l.iter().any(|w| w == b.0)).map(|b| (b.1, b.2))
+}
+/// A document, told by how it begins.
+fn paper(b: &[u8]) -> bool {
+    [&b"%PDF-"[..], b"PK\x03\x04", b"{\\rtf", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"].iter().any(|m| b.starts_with(m))
+}
 /// Gives out only public addresses. The line goes to exactly these, also after every detour, so a name can't change its meaning in between.
 #[derive(Debug, Default)]
 struct Outer(DefaultResolver);
@@ -67,6 +77,7 @@ fn commons(t: &str) -> Vec<(Url, String)> {
         })
         .collect()
 }
+const PAPER: u64 = 25_000_000;
 pub struct Web {
     agent: ureq::Agent,
 }
@@ -85,8 +96,8 @@ impl Web {
     }
     fn get(&self, u: &Url, limit: u64, seconds: u64) -> Result<Got, String> {
         let (b, kind) = self.raw(u, limit, seconds)?;
-        if b.starts_with(b"%PDF-") {
-            return Err("This link is a PDF. Open it for the user with open_url.".into());
+        if paper(&b) {
+            return Err("This link is a document, not a page.".into());
         }
         Ok(Got { text: String::from_utf8_lossy(&b).into_owned(), kind })
     }
@@ -119,7 +130,10 @@ impl Web {
         let kind = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("text/html").to_lowercase();
         let mut b = vec![];
         // What came before the end of the time still counts.
-        let _ = r.into_body().into_reader().take(limit).read_to_end(&mut b);
+        let mut r = r.into_body().into_reader();
+        let _ = r.by_ref().take(8).read_to_end(&mut b);
+        // A document is no good without its end.
+        let _ = r.take(if paper(&b) { limit.max(PAPER) } else { limit }).read_to_end(&mut b);
         Ok((b, kind))
     }
     /// A free picture from Wikimedia Commons, and who made it. Only the search words go out.
@@ -159,8 +173,12 @@ impl Web {
         }
     }
     /// The readable text of a page, from the letter `from` on, and where its longer links lead.
-    pub fn page(&self, u: &Url, from: usize, room: usize) -> Result<String, String> {
-        let g = self.get(u, 3_000_000, 12)?;
+    pub fn page(&self, u: &Url, from: usize, room: usize, stop: &Stop) -> Result<String, String> {
+        let (b, kind) = self.raw(u, 3_000_000, 20)?;
+        if paper(&b) {
+            return document(&b, from, room, stop);
+        }
+        let g = Got { text: String::from_utf8_lossy(&b).into_owned(), kind };
         if !["html", "text", "json", "xml"].iter().any(|k| g.kind.contains(k)) {
             return Err(format!("This link is a {} file, not a page I can read.", g.kind));
         }
@@ -187,6 +205,18 @@ impl Web {
         };
         if letters(t.trim()) < 40 { Err(NONE.into()) } else { Ok(first(&t, room).to_string()) }
     }
+}
+/// The same reader as for your own files. It wants a file, so there is one for as long as it reads.
+fn document(b: &[u8], from: usize, room: usize, stop: &Stop) -> Result<String, String> {
+    if b.len() as u64 >= PAPER {
+        return Err("That document is too big to read from here. Open it for the user with open_url.".into());
+    }
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let p = std::env::temp_dir().join(format!("ronin-web-{}-{}", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+    std::fs::write(&p, b).map_err(|_| "The document could not be kept for reading.")?;
+    let r = if crate::papers::kind(&p).is_none() { Err("This link is a file I can't read.".into()) } else { crate::papers::read(&p, &crate::papers::Part { from: from.max(1), find: None, sheet: None, room: room.saturating_sub(500) }, stop) };
+    let _ = std::fs::remove_file(&p);
+    r.map(|t| t.replace(" Look in it with find.", ""))
 }
 fn part(t: &str, from: usize, room: usize) -> String {
     let rest: String = t.chars().skip(from).collect();

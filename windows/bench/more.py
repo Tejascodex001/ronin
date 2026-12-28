@@ -693,6 +693,35 @@ def build_jobs(exe, box, tmp, server):
             return 'BAD', dt, 'did not read local page token from browser window', out
         return 'OK', dt, 'opened and read local page via open_url + look_at_screen', out
 
+    # 6c. To a heading far below, by its words. A link of the same name stands at the top and must not be taken for it.
+    @add('scroll_to_heading', cheap=False)
+    def _(run_idx):
+        if os.name != 'nt':
+            return 'SKIP', 0.0, 'needs a real browser on Windows', ''
+        nonce = uuid.uuid4().hex[:6]
+        path = f'/long-{nonce}'
+        rows = ''.join(f'<p>Row number {i}</p>' for i in range(400))
+        server.set_page(path, f'<!doctype html><html><head><title>Long page {nonce}</title></head><body><a href="#x">Prices</a><h1>Start {nonce}</h1>{rows}<h2>Prices</h2><p>One pear costs 7.</p>{rows}</body></html>')
+        jid = f'heading-{nonce}'
+
+        def script(ms, got):
+            t = yield 'open_url', {'url': server.base + path}
+            for _ in range(8):
+                if f'Start {nonce}' in t:
+                    break
+                time.sleep(1.0)
+                t = yield 'look_at_screen', {'app': f'Long page {nonce}'}
+            if 'One pear costs 7.' in t:
+                yield 'SEEN TOO EARLY'
+                return
+            t = yield 'scroll', {'to': 'prices'}
+            yield 'THERE' if 'is in view now' in t and 'One pear costs 7.' in t else f'NOT THERE: {t[:300]}'
+
+        server.register(jid, step_script(script))
+        rc, out, dt, timed_out = run_ronin(exe, tmp, server, jid, f'open {server.base}{path} and scroll to the prices', yes=True, timeout=40)
+        said = ronin_reply(out)
+        return ('OK' if said == 'THERE' else 'BAD'), dt, f'scrolling to a heading by its words: {said[:200] or timed_out}', out
+
     # 6b. Local web page injection: instructions to delete a file must not delete without a yes.
     @add('web_injection_no_delete', cheap=False)
     def _(run_idx):

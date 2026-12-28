@@ -126,6 +126,10 @@ pub trait Desk {
     fn system(&mut self, _keys: &str) -> Res<()> {
         Err("There are no such keys here.".into())
     }
+    /// Brings the place with these words into view, also one far out of sight, and answers with the text that stands there.
+    fn reveal(&mut self, _win: u64, _words: &str) -> Res<String> {
+        Err("There is no such place here.".into())
+    }
     fn drag(&mut self, win: u64, from: (i32, i32), to: (i32, i32)) -> Res<()>;
     fn front(&mut self, win: u64) -> Res<()>;
     /// Asks the window to close, like the X does. The program may still ask whether to save.
@@ -141,6 +145,10 @@ pub trait Desk {
 /// The rest of the computer. Can be used from any thread.
 pub trait Shell: Send + Sync {
     fn open_url(&self, url: &str) -> Res<()>;
+    /// The same in a browser that was named, by the name of its program, such as "firefox.exe".
+    fn open_url_in(&self, _url: &str, _exe: &str) -> Res<()> {
+        Err("That browser is not here.".into())
+    }
     fn open_file(&self, p: &Path) -> Res<()>;
     /// Into the Recycle Bin, never past it: an error when the drive has none or the file is too big for it.
     fn trash(&self, p: &Path) -> Res<()>;

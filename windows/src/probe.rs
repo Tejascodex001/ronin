@@ -261,6 +261,11 @@ fn controls(d: &mut WinDesk, test: &str) -> Res<()> {
             pause(160);
             item(&d.look(h)?, |i| i.name == "Choice 59")?;
         }
+        "to words in a list" => {
+            ensure(d.reveal(h, "choice 41")? == "Choice 41", "Another line was taken.")?;
+            item(&d.look(h)?, |i| i.name == "Choice 41")?;
+            ensure(d.reveal(h, "no such words").is_err(), "It found what isn't there.")?;
+        }
         "wheel" => {
             // Another window in front of it: the wheel must reach this one all the same.
             let has = |d: &mut WinDesk, n: &str| Ok::<_, String>(d.look(h)?.items.iter().any(|i| i.name == n && i.at.3 > 0));
@@ -474,6 +479,19 @@ pub fn run() -> Res<()> {
         test(name, &mut || controls(&mut d, name))
     }
     test("wheel", &mut || controls(&mut d, "wheel"));
+    test("to words in a list", &mut || controls(&mut d, "to words in a list"));
+    test("to words in a long text", &mut || {
+        let f = std::env::temp_dir().join(format!("ronin-long-{}.txt", std::process::id()));
+        std::fs::write(&f, (0..900).map(|i| if i == 700 { "Here are the golden carrots.\r\n".into() } else { format!("line {i}\r\n") }).collect::<String>()).map_err(|_| "Cannot write the text.")?;
+        let _app = launch("notepad.exe", &[f.to_str().ok_or("Bad name.")?])?;
+        let id = find(&mut d, "ronin-long")?;
+        pause(600);
+        let r = d.reveal(id, "golden carrots");
+        let _ = d.close(id);
+        pause(200);
+        let _ = std::fs::remove_file(f);
+        ensure(r?.contains("golden carrots"), "Another place was shown.")
+    });
     test("windows put in place", &mut || places(&mut d));
     test("desktops", &mut || {
         // There and back: a new desktop is empty, on the old one the window is there again.
@@ -645,7 +663,11 @@ fn panel(d: &mut WinDesk) -> Res<()> {
     unsafe {
         let _ = PostMessageW(Some(HWND(id as _)), WM_APP + 2, WPARAM(0), LPARAM(WM_CONTEXTMENU as _));
     }
-    popup(d, id)?;
+    let m = popup(d, id)?;
+    let l = d.look(m)?;
+    for x in ["Show small steps", "What he did", "What he remembers", "Schedule"] {
+        item(&l, |i| i.name == x).map_err(|_| format!("The menu at the icon lacks: {x}"))?;
+    }
     pause(1300);
     d.system("esc")?;
     wait("It came.")?;
@@ -654,6 +676,19 @@ fn panel(d: &mut WinDesk) -> Res<()> {
     d.press(id, item(&l, |i| i.name == "Stop")?, Press::Once)?;
     wait("stopped")?;
     ensure(item(&d.look(id)?, |i| i.name == "Stop").is_err(), "Stop stayed with nothing to stop.")?;
+    // A file he had in hand is clicked by its name, and opens.
+    let l = d.look(id)?;
+    d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "something to click", true)?;
+    d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
+    wait("their page (example.com)")?;
+    pause(200);
+    std::fs::write("panel-links.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
+    let l = d.look(id)?;
+    let at = l.items.iter().find(|i| i.name == "Answer").ok_or("The answer has no name.")?.at;
+    d.press_at(id, at.0 + 24, at.1 + 14, Press::Once)?;
+    let pad = find(d, "Ronin demo")?;
+    d.close(pad)?;
+    pause(300);
     let l = d.look(id)?;
     d.press(id, item(&l, |i| i.name == "Settings")?, Press::Once)?;
     pause(220);
@@ -667,7 +702,16 @@ fn panel(d: &mut WinDesk) -> Res<()> {
     std::fs::write("panel-plans.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
     d.system("esc")?;
     pause(200);
+    // A model near by, picked from the list, is a brain to be saved.
+    let l = d.look(id)?;
+    d.press(id, item(&l, |i| i.name.starts_with("Look near"))?, Press::Once)?;
+    let m = popup(d, id)?;
+    let l = d.look(m)?;
+    d.press(m, item(&l, |i| i.name == "demo:9b")?, Press::Once)?;
+    pause(250);
     let settings = d.look(id)?;
+    ensure(settings.items.iter().any(|i| i.value == "demo:9b"), "The model near by was not taken.")?;
+    std::fs::write("panel-near.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
     d.press(id, item(&settings, |i| i.name == "Cancel")?, Press::Once)?;
     pause(100);
     d.keys(id, "esc")?;

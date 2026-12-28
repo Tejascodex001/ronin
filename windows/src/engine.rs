@@ -4,6 +4,7 @@ use crate::config::Config;
 use crate::desk::{Res, Shell};
 use crate::local;
 use crate::side;
+use crate::trail;
 use crate::tools::{Front, Hands, Maker, Seed};
 use crate::wire::{Stop, Wire};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -29,6 +30,8 @@ pub enum Order {
     Reload,
     /// Try out the brain with this name; `Event::Tried` comes back.
     Try(String),
+    /// Look for models on this PC and your own computers; `Event::Near` comes back.
+    Near,
     /// Get the brain that runs on this computer; `Event::Fetched` tells how far it is.
     Fetch,
     /// Leave off getting it. What is here so far stays for the next time.
@@ -51,6 +54,10 @@ pub enum Event {
     Question { id: u64, title: String, detail: String, serious: bool },
     /// The question is over without an answer (stopped).
     Over(u64),
+    /// A file he worked with. Its name in an answer can be clicked.
+    Thing(std::path::PathBuf),
+    /// Models found near you, after `Order::Near`.
+    Near(Vec<crate::near::Found>),
     /// The job at hand is over.
     Idle,
     /// A job beside it. Sent whole each time something about it changed.
@@ -139,7 +146,7 @@ impl Front for Stage {
         let (tx, rx) = channel();
         *self.asks.slot.lock().unwrap() = Some((id, tx));
         let title = self.side.as_ref().map_or(title.to_string(), |s| format!("{}: {title}", s.1));
-        self.send(Event::Question { id, title, detail: detail.into(), serious });
+        self.send(Event::Question { id, title: title.clone(), detail: detail.into(), serious });
         let yes = loop {
             if self.stop.load(SeqCst) {
                 break None;
@@ -154,7 +161,11 @@ impl Front for Stage {
         if yes.is_none() {
             self.send(Event::Over(id));
         }
+        trail::add(&format!("  asked: {title} -> {}", match yes { Some(true) => "yes", Some(false) => "no", None => "stopped" }));
         yes.unwrap_or(false)
+    }
+    fn thing(&self, p: &std::path::Path) {
+        self.send(Event::Thing(p.into()));
     }
     fn command(&self, detail: &str) -> bool {
         self.confirm("Run this command?", detail, true)
@@ -218,6 +229,7 @@ impl Crew {
         let id = self.count.fetch_add(1, SeqCst) + 1;
         l.push(Side { id, title: title.clone(), stop: Stop::default(), state: State::Waiting, seed: Some(seed), main });
         drop(l);
+        trail::add(&format!("BESIDE {title}"));
         self.send(Event::Side { id, title, state: State::Waiting, text: String::new() });
         self.launch();
         Ok(())
@@ -253,6 +265,7 @@ impl Crew {
         s.state = if stopped { State::Stopped } else if a.ok { State::Done } else { State::Failed };
         let text = if stopped { "Stopped.".into() } else if a.text.trim().is_empty() { "It ended without an answer, so I can't say that it worked.".into() } else { a.text };
         let e = Event::Side { id, title: s.title.clone(), state: s.state, text: text.clone() };
+        trail::add(&format!("SIDE {}: {:?}, SAID {text}", s.title, s.state));
         drop(l);
         if !stopped {
             self.told.lock().unwrap().push((job.split("\n(The app").next().unwrap_or_default().into(), format!("(in a side job) {text}"), foreign));
@@ -293,6 +306,9 @@ fn wire(shell: &Arc<dyn Shell>, stop: Stop, front: Option<Arc<Stage>>) -> Wire {
             f.step(s);
         } else if let (Some(f), Some((n, _))) = (&front, t.trim().split_once(" stumbled, trying again")) {
             f.step(&format!("The line to {n} is bad, trying again"));
+        }
+        if !t.starts_with("  step: ") {
+            trail::add(&format!("  {}", t.trim()));
         }
     });
     w
@@ -353,8 +369,11 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                     }
                     *nw.lock().unwrap() = (t.clone(), b.seed(""));
                     st.send(Event::Begun(t.clone()));
+                    trail::add(&format!("ASKED {t}"));
+                    let t0 = Instant::now();
                     let a = answer(b, &t, true, &cr.besides(), true);
                     *s.used.lock().unwrap() = Some(Instant::now());
+                    trail::add(&format!("SAID {} ({}, {}s)", crate::text::first(&a.text, 300), a.by, t0.elapsed().as_secs()));
                     st.send(Event::Answer { text: a.text, by: a.by, ok: a.ok });
                     // Something said in the last moment, too late for this job, is a request of its own.
                     let mut l = n.lock().unwrap();
@@ -399,6 +418,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                         // Under one lock with the worker's last look, so nothing falls between the two.
                         let mut l = nudges.lock().unwrap();
                         if shared.busy.swap(true, SeqCst) {
+                            trail::add(&format!("ALSO {t}"));
                             l.push(t);
                             stage.step("Heard you, taking it along");
                         } else {
@@ -416,6 +436,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                     }
                     Order::Stop | Order::New => {
                         if matches!(o, Order::Stop) {
+                            trail::add("STOP");
                             keeper.halt();
                             crew.halt(None);
                         }
@@ -443,6 +464,10 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                             };
                             stage.send(Event::Tried { brain: name, ok, text });
                         });
+                    }
+                    Order::Near => {
+                        let stage = stage.clone();
+                        let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(move || stage.send(Event::Near(crate::near::look(&Stop::default()))));
                     }
                     Order::Fetch => {
                         // One at a time; the order that comes while it runs is only a second click.

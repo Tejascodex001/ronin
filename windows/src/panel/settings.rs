@@ -42,7 +42,7 @@ const UP: i32 = 31;
 const DOWN: i32 = 32;
 const REMOVE: i32 = 33;
 pub(super) const PRESET: i32 = 34;
-const ADD: i32 = 35;
+pub(super) const ADD: i32 = 35;
 const NAME: i32 = 36;
 const URL: i32 = 37;
 const MODEL: i32 = 38;
@@ -57,6 +57,9 @@ const SAVE: i32 = 46;
 const BACK: i32 = 47;
 const FETCH: i32 = 49;
 const PLANS: i32 = 56;
+const KNOWN: i32 = 57;
+const NEAR: i32 = 58;
+pub(super) const LAST: i32 = NEAR;
 pub(super) const NOTE: i32 = 48;
 
 pub(super) struct Editor {
@@ -65,7 +68,7 @@ pub(super) struct Editor {
     index: usize,
 }
 pub(super) fn is_button(id: i32) -> bool {
-    matches!(id, UP | DOWN | REMOVE | FETCH | PLANS | ADD | BACK | TRY | SAVE)
+    matches!(id, UP | DOWN | REMOVE | FETCH | PLANS | KNOWN | NEAR | ADD | BACK | TRY | SAVE)
 }
 fn append(c: HWND, s: &str) {
     send(c, CB_ADDSTRING, 0, HSTRING::from(s).as_ptr() as _);
@@ -174,8 +177,9 @@ pub(super) fn layout(h: HWND, w: i32, b: i32, editor: &Editor) {
     place(h, UP, w - 234, top, 55, 30);
     place(h, DOWN, w - 175, top, 68, 30);
     place(h, REMOVE, w - 103, top, 86, 30);
-    place(h, PRESET, 18, second + 2, w - 150, 300);
-    place(h, ADD, w - 122, second, 104, 30);
+    place(h, PRESET, 18, second + 2, w - 234, 300);
+    place(h, ADD, w - 206, second, 68, 30);
+    place(h, NEAR, w - 132, second, 114, 30);
     let offline = editor.private();
     if !offline {
         show(ctrl(h, FETCH), false);
@@ -218,9 +222,10 @@ pub(super) fn layout(h: HWND, w: i32, b: i32, editor: &Editor) {
     place(h, START, 302, r.checks, w - 316, 28);
     place(h, NOTE, 18, r.note, w - 36, r.buttons - r.note - 4);
     for (i, id) in [BACK, TRY, SAVE].into_iter().enumerate() {
-        place(h, id, w - 346 + 110 * i as i32, r.buttons, 106, 34)
+        place(h, id, w - 318 + 102 * i as i32, r.buttons, 96, 34)
     }
-    place(h, PLANS, 18, r.buttons, 106, 34);
+    place(h, PLANS, 18, r.buttons, 86, 34);
+    place(h, KNOWN, 110, r.buttons, 80, 34);
 }
 impl Panel {
     pub(super) fn fetched(&mut self, text: String, done: bool) {
@@ -249,6 +254,7 @@ impl Panel {
         }
         select(h, PRESET, 0);
         button(h, ADD, "&Add")?;
+        button(h, NEAR, "Look nea&r me")?;
         for (i, (id, label)) in [
             (NAME, "&Name"),
             (URL, "Add&ress"),
@@ -315,6 +321,7 @@ impl Panel {
         )?;
         label(ctrl(h, NOTE), "Status");
         button(h, PLANS, "S&chedule")?;
+        button(h, KNOWN, "Memor&y")?;
         button(h, BACK, "Cancel")?;
         button(h, TRY, "Save + &try")?;
         button(h, SAVE, "&Save")?;
@@ -333,7 +340,7 @@ impl Panel {
         if self.settings.take().is_none() {
             return;
         }
-        for id in LIST..=PLANS {
+        for id in LIST..=LAST {
             unsafe {
                 if let Ok(c) = GetDlgItem(Some(self.h), id) {
                     let _ = DestroyWindow(c);
@@ -344,6 +351,18 @@ impl Panel {
         self.draw();
         focus(ctrl(self.h, if self.working { STOP } else { ASK }))
     }
+    /// A model found near you becomes one of your brains, once you save.
+    pub(super) fn take(&mut self, f: crate::near::Found, model: &str) {
+        let h = self.h;
+        let Some(e) = &mut self.settings else { return };
+        e.read(h);
+        e.index = e.minds.len();
+        e.minds.push(f.mind(model, &e.minds));
+        e.keys.push(String::new());
+        e.refresh(h);
+        e.status(h, self.fetching, &self.fetch_note);
+        self.layout();
+    }
     pub(super) fn change(&mut self, id: i32) -> Res<()> {
         let h = self.h;
         if id == BACK {
@@ -352,6 +371,15 @@ impl Panel {
         }
         if id == PLANS {
             self.planned(ctrl(h, PLANS));
+            return Ok(());
+        }
+        if id == KNOWN {
+            self.known(ctrl(h, KNOWN));
+            return Ok(());
+        }
+        if id == NEAR {
+            set(ctrl(h, NOTE), "Looking on this PC, and on your own computers if you use Tailscale…");
+            self.send(Order::Near);
             return Ok(());
         }
         let Some(e) = &mut self.settings else {
@@ -431,6 +459,7 @@ impl Panel {
                     startup: on(START),
                     careful: on(CAREFUL),
                     speak: on(SPEAK),
+                    steps: self.config.steps,
                 };
                 let shell = WinShell::new();
                 for (j, m) in config.minds.iter().enumerate() {

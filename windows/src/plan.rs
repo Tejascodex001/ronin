@@ -269,6 +269,7 @@ pub struct Plans {
     bell: Condvar,
 }
 /// One line of the list, for the brain and for you.
+#[derive(Clone, Debug)]
 pub struct Line {
     pub id: u64,
     pub title: String,

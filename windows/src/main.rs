@@ -17,6 +17,7 @@ mod guard;
 mod hidden;
 mod local;
 mod making;
+mod near;
 mod notes;
 mod office;
 mod outside;
@@ -36,6 +37,7 @@ mod side;
 mod talk;
 mod text;
 mod tools;
+mod trail;
 mod twice;
 mod web;
 #[cfg(windows)]
@@ -101,6 +103,9 @@ mod panel;
 #[cfg(not(windows))]
 #[path = "win/voice.rs"]
 mod voice;
+#[cfg(all(test, not(windows)))]
+#[path = "panel/words.rs"]
+mod words;
 
 #[cfg(any(test, kani))]
 mod proofs;

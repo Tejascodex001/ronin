@@ -50,7 +50,7 @@ Read from the code of both apps on 28 December 2026.
 | Work behind your window while you use another | Partly | Buttons and fields that offer it. Keys and clicks by place bring the window forward |
 | Use a minimised window without showing it | Partly | It is brought up first |
 | Hand over for a password, a code or a payment | Has | |
-| Scroll straight to a heading by name | Missing | Simple |
+| Scroll straight to a heading by name | Has | Also to any other words, in pages, lists, Word and Notepad |
 | Circle things on the screen and explain | Missing | A clear window on top |
 | His own pointer that shows where he goes | Missing | The same clear window |
 | Sharp eyes: finds things without a name by their looks | Missing | The same model runs on Windows; slow without a graphics card |
@@ -63,9 +63,9 @@ Read from the code of both apps on 28 December 2026.
 | On the Mac | Windows | What is missing, and how it could be done |
 | --- | --- | --- |
 | Search the web, read a page | Has | |
-| Read a PDF from the web | Missing | Comes with reading PDFs |
+| Read a PDF from the web | Has | Word, Excel and PowerPoint files too |
 | Open a page or a search for you | Has | |
-| Open it in a browser you name, or behind your window | Missing | Simple for the first |
+| Open it in a browser you name, or behind your window | Partly | A browser you name works. Behind your window is missing |
 | Read the whole page in your browser, signed in | Partly | Through the window, not the page itself |
 | List tabs, go to one, close one | Partly | By clicking. No tool of its own |
 | YouTube: go to a time, speed, subtitles | Missing | Other way: Windows browsers can't be asked by script, so by keys or an add-on |
@@ -94,7 +94,7 @@ Read from the code of both apps on 28 December 2026.
 | Look up a person in the contacts | Missing | Same as the calendar |
 | Fill in an email draft | Has | |
 | Take a note, remember a fact | Has | |
-| See and forget single remembered facts in Settings | Missing | Simple; today it is a text file |
+| See and forget single remembered facts in Settings | Has | Also in the menu of his icon |
 | To-dos in Obsidian notes | Has | Any folder of Markdown notes; the old version goes to the Recycle Bin |
 | Jobs at a set time, repeated jobs, watching a page | Has | |
 
@@ -122,7 +122,7 @@ Read from the code of both apps on 28 December 2026.
 | The next brain takes over when one can't be reached | Has | |
 | Claude login, ChatGPT login | Missing | Medium; both programs exist for Windows |
 | Several accounts, and going on with the next at a limit | Missing | Comes after the logins |
-| Look for models near me, also over Tailscale | Missing | Simple |
+| Look for models near me, also over Tailscale | Has | |
 | Try a brain before using it | Has | |
 | Switch brains by saying so, or for one job only | Missing | Medium |
 | Hand hard jobs to a stronger brain | Missing | Medium |
@@ -153,12 +153,12 @@ Read from the code of both apps on 28 December 2026.
 | --- | --- | --- |
 | Panel with answers and steps, dark and light | Has | |
 | His face with the straw hat, moods, to drag anywhere | Missing | Medium; today a small icon beside the clock |
-| Results you can click: links, files, apps | Missing | Simple |
-| Switch the small steps off | Missing | Simple |
+| Results you can click: links, files, apps | Has | Links, and files by their name or path, right in the answer. What would run something is only shown in its folder |
+| Switch the small steps off | Has | In the menu of his icon |
 | Change the shortcut, start when you sign in | Has | |
-| "What he did", a log to look into | Missing | Simple |
+| "What he did", a log to look into | Has | In the menu of his icon |
 | A first page that helps to set him up | Missing | Medium |
-| Quick switches in the icon's menu | Partly | Open, Settings and Quit only |
+| Quick switches in the icon's menu | Has | Asking, reading aloud, small steps; schedule, memory and the log |
 
 ## What Windows has of its own
 

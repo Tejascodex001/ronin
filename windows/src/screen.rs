@@ -544,6 +544,18 @@ fn keys(h: &mut Hands, k: &str, quiet: bool) -> Result<String, String> {
 }
 fn scroll(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     let (id, _) = window(h)?;
+    let to = a.text("to");
+    if !to.is_empty() {
+        let there = h.desk()?.reveal(id, &to)?;
+        rest(h, 250);
+        again(h, id)?;
+        let room = h.room;
+        let said = format!("\"{}\" is in view now.", first(&there, 120));
+        return Ok(if quiet { said } else { format!("{said}\n{}", h.screen.seen[&id].text(room)) });
+    }
+    if a.text("way").is_empty() {
+        return Err("Say which way, or to which words.".into());
+    }
     let way = match a.text("way").to_lowercase().as_str() {
         "up" => Way::Up,
         "left" => Way::Left,

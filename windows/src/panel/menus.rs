@@ -1,0 +1,247 @@
+//! The menus: what is scheduled, what he remembers, and the quick switches at his icon. They cost nothing until they are opened, and a screen reader knows menus.
+use super::*;
+use crate::plan::Line;
+use crate::{near::Found, tools, trail};
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Act {
+    Run,
+    Stop,
+    Pause,
+    Resume,
+    Delete,
+}
+/// What can be done with a job.
+fn acts(l: &Line) -> [(Act, &'static str); 3] {
+    [
+        if l.running { (Act::Stop, "Stop") } else { (Act::Run, "Run now") },
+        if l.paused { (Act::Resume, "Resume") } else { (Act::Pause, "Pause") },
+        (Act::Delete, "Delete…"),
+    ]
+}
+/// Text as a menu shows it: there an & underlines the next letter, and a tab begins the column of shortcuts.
+fn shown(s: &str) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short = if s.chars().count() > 90 { s.chars().take(89).chain(['…']).collect() } else { s };
+    short.replace('&', "&&")
+}
+#[derive(Clone, Debug)]
+pub(super) enum Do {
+    Panel(i32),
+    Careful,
+    Speak,
+    Steps,
+    Log,
+    Forget(String),
+    /// The text file with all he remembers.
+    Known,
+    Plan(Act, Line),
+    Take(Found, String),
+}
+/// A menu on the way to be shown. Each line that does something keeps what that is.
+struct Menu<'a>(HMENU, &'a RefCell<Vec<Do>>);
+impl Menu<'_> {
+    fn new(l: &RefCell<Vec<Do>>) -> Option<Menu<'_>> {
+        unsafe { CreatePopupMenu() }.ok().map(|m| Menu(m, l))
+    }
+    fn put(&self, flags: MENU_ITEM_FLAGS, id: usize, s: &str) {
+        unsafe {
+            let _ = AppendMenuW(self.0, flags, id, &HSTRING::from(s));
+        }
+    }
+    fn say(&self, s: &str) {
+        self.put(MF_STRING | MF_GRAYED, 0, &shown(s))
+    }
+    fn line(&self) {
+        self.put(MF_SEPARATOR, 0, "")
+    }
+    fn add(&self, s: &str, what: Do) {
+        self.1.borrow_mut().push(what);
+        self.put(MF_STRING, self.1.borrow().len(), s)
+    }
+    fn tick(&self, s: &str, on: bool, what: Do) {
+        self.1.borrow_mut().push(what);
+        self.put(MF_STRING | if on { MF_CHECKED } else { MF_UNCHECKED }, self.1.borrow().len(), s)
+    }
+    fn under(&self, s: &str, fill: impl FnOnce(&Menu)) {
+        if let Some(m) = Menu::new(self.1) {
+            fill(&m);
+            // It goes together with the one it hangs from.
+            self.put(MF_STRING | MF_POPUP, m.0 .0 as _, &shown(s));
+        }
+    }
+}
+fn plans(m: &Menu, k: Option<&std::sync::Arc<Keeper>>) {
+    let Some(k) = k else { return m.say("There is no schedule.") };
+    let list = k.list();
+    if list.is_empty() {
+        m.say("Nothing yet. Say \"every weekday at 9, check the weather and tell me\" and it shows up here.");
+    }
+    for l in &list {
+        m.under(&l.title, |sub| {
+            for s in [Some(&l.when), Some(&l.state), l.note.as_ref()].into_iter().flatten() {
+                sub.say(s);
+            }
+            sub.line();
+            for (act, name) in acts(l) {
+                sub.add(name, Do::Plan(act, l.clone()));
+            }
+        });
+    }
+    let trouble = k.trouble();
+    if !trouble.is_empty() {
+        m.line();
+        m.say(&trouble);
+    }
+}
+fn memories(m: &Menu) {
+    let all = tools::memories();
+    if all.is_empty() {
+        return m.say("Nothing yet. Say \"remember that I like short answers\" and it shows up here.");
+    }
+    m.say("Click one to forget it");
+    m.line();
+    for f in all.iter().rev().take(40) {
+        m.add(&shown(f), Do::Forget(f.clone()));
+    }
+    m.line();
+    m.add("Open the whole list", Do::Known);
+}
+impl Panel {
+    fn pop(&mut self, at: Option<HWND>, fill: impl FnOnce(&Panel, &Menu)) {
+        let l = RefCell::new(vec![]);
+        let Some(menu) = Menu::new(&l) else { return };
+        fill(self, &menu);
+        let n = unsafe {
+            let (mut p, mut how) = (POINT::default(), TPM_RETURNCMD | TPM_RIGHTBUTTON);
+            match at {
+                Some(c) => {
+                    let mut r = RECT::default();
+                    let _ = GetWindowRect(c, &mut r);
+                    p = POINT { x: r.left, y: r.top };
+                    how |= TPM_BOTTOMALIGN;
+                }
+                None => {
+                    let _ = GetCursorPos(&mut p);
+                    // Without this a menu at the icon stays when you click somewhere else.
+                    let _ = SetForegroundWindow(self.h);
+                }
+            }
+            let n = TrackPopupMenu(menu.0, how, p.x, p.y, None, self.h, None).0;
+            let _ = DestroyMenu(menu.0);
+            n as usize
+        };
+        let what = n.checked_sub(1).and_then(|n| l.borrow().get(n).cloned());
+        if let Some(w) = what {
+            self.carry(w)
+        }
+    }
+    pub(super) fn planned(&mut self, from: HWND) {
+        self.pop(Some(from), |p, m| plans(m, p.plans.as_ref()))
+    }
+    pub(super) fn known(&mut self, from: HWND) {
+        self.pop(Some(from), |_, m| memories(m))
+    }
+    pub(super) fn icon_menu(&mut self) {
+        self.pop(None, |p, m| {
+            m.add("Open", Do::Panel(SHOW));
+            m.add("Settings", Do::Panel(SETTINGS));
+            m.line();
+            // While the settings are open the same switches stand there, and only one of both can be right.
+            if p.settings.is_none() {
+                m.tick("Ask each time", p.config.careful, Do::Careful);
+                m.tick("Read aloud", p.config.speak, Do::Speak);
+                m.tick("Show small steps", p.config.steps, Do::Steps);
+                m.line();
+            }
+            m.under("Schedule", |s| plans(s, p.plans.as_ref()));
+            m.under("What he remembers", memories);
+            m.add("What he did", Do::Log);
+            m.line();
+            m.add("Quit", Do::Panel(QUIT));
+        })
+    }
+    /// The models found near you, to pick one from.
+    pub(super) fn offered(&mut self, l: Vec<Found>) {
+        if self.settings.is_none() {
+            return;
+        }
+        let n: usize = l.iter().map(|f| f.models.len()).sum();
+        set(ctrl(self.h, settings::NOTE), &if n == 0 { "No model answered on this PC or on your own computers in Tailscale. Start Ollama or LM Studio there first.".to_string() } else { format!("{n} {} found. Pick one, then save.", if n == 1 { "model" } else { "models" }) });
+        if n == 0 {
+            return;
+        }
+        self.pop(Some(ctrl(self.h, settings::ADD)), |_, m| {
+            for f in &l {
+                m.say(&format!("{}, {}", f.name, f.place));
+                for x in f.models.iter().take(25) {
+                    m.add(&shown(x), Do::Take(f.clone(), x.clone()));
+                }
+            }
+        })
+    }
+    fn ask(&self, s: &str) -> bool {
+        unsafe { MessageBoxW(Some(self.h), &HSTRING::from(s), w!("Ronin"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES }
+    }
+    /// The change is kept at once, so it is still so tomorrow.
+    fn switch(&mut self, f: impl FnOnce(&mut Config)) {
+        f(&mut self.config);
+        if self.config.save().is_err() {
+            self.step = "Cannot save settings.".into();
+        }
+        self.send(Order::Reload);
+        self.draw();
+    }
+    fn carry(&mut self, what: Do) {
+        match what {
+            Do::Panel(id) => post(self.h, ACTION, id as _),
+            Do::Careful => self.switch(|c| c.careful ^= true),
+            Do::Speak => {
+                if self.config.speak {
+                    win::voice::hush()
+                }
+                self.switch(|c| c.speak ^= true)
+            }
+            Do::Steps => self.switch(|c| c.steps ^= true),
+            Do::Log => {
+                if !trail::file().exists() {
+                    trail::add("The log begins here.");
+                }
+                self.look_into(trail::file())
+            }
+            Do::Known => self.look_into(crate::config::dir().join("memory.md")),
+            Do::Forget(f) => {
+                if self.ask(&format!("Forget this?\n\n{f}")) {
+                    if let Err(e) = tools::unlearn(&f) {
+                        let _ = unsafe { MessageBoxW(Some(self.h), &HSTRING::from(e), w!("Ronin"), MB_OK | MB_ICONWARNING) };
+                    }
+                }
+            }
+            Do::Take(f, model) => self.take(f, &model),
+            Do::Plan(act, l) => {
+                let Some(k) = self.plans.clone() else { return };
+                match act {
+                    Act::Run => k.run_now(l.id),
+                    Act::Stop => k.halt(),
+                    Act::Pause => k.pause(l.id, true),
+                    Act::Resume => k.pause(l.id, false),
+                    Act::Delete if self.ask(&format!("Delete this job?\n\n{}", l.title)) => k.delete(l.id),
+                    Act::Delete => {}
+                }
+            }
+        }
+    }
+    /// A text file of his own, in the editor every Windows has.
+    fn look_into(&self, p: std::path::PathBuf) {
+        thread::spawn(move || {
+            let _ = win::run("notepad.exe", &format!("\"{}\"", p.display()));
+        });
+    }
+}
+#[test]
+fn a_menu_shows_a_job_as_it_is() {
+    let l = |running, paused| Line { id: 1, title: String::new(), when: String::new(), state: String::new(), note: None, paused, running };
+    assert_eq!(acts(&l(true, false)).map(|a| a.0), [Act::Stop, Act::Pause, Act::Delete]);
+    assert_eq!(acts(&l(false, true)).map(|a| a.0), [Act::Run, Act::Resume, Act::Delete]);
+    assert_eq!(shown("salt & pepper\tnow"), "salt && pepper now");
+    assert_eq!(shown(&"é".repeat(200)).chars().count(), 90);
+}

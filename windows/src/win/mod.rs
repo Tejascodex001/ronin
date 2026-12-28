@@ -22,7 +22,7 @@ mod shell;
 mod tree;
 pub mod voice;
 pub use input::{hotkey, Escape, Hotkey};
-pub use shell::{startup, WinShell};
+pub use shell::{run, startup, WinShell};
 
 fn err(e: windows::core::Error) -> String {
     e.to_string()
@@ -391,6 +391,10 @@ impl Desk for WinDesk {
     }
     fn scroll(&mut self, id: u64, item: Option<u32>, way: Way, pages: u32) -> Res<()> {
         self.call(ACT, move |a| a.move_page(id, item, way, pages))
+    }
+    fn reveal(&mut self, id: u64, words: &str) -> Res<String> {
+        let words = words.to_owned();
+        self.call(ACT, move |a| a.reveal(id, &words))
     }
     fn wheel(&mut self, id: u64, way: Way, far: Far) -> Res<()> {
         self.call(ACT, move |a| {
