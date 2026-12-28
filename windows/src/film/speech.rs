@@ -61,7 +61,8 @@ impl Sound {
                     ((l as i32 + r as i32) / 2) as i16
                 }).collect();
                 let result = ear::timed(&mono, stop)?;
-                self.words.extend(timed(&result, at as f64 / 50., end as f64 / 50.)?);
+                let near = marked(&result, at as f64 / 50., &self.stretches(at, end));
+                self.words.extend(if near.is_empty() { timed(&result, at as f64 / 50., end as f64 / 50.)? } else { near });
             }
             at = end;
         }
@@ -93,6 +94,18 @@ impl Sound {
         }
         out.truncate(need);
         Sound { rate: self.rate, samples: out.into_iter().map(|s| s.map(|v| v as i16)).collect(), ..Default::default() }
+    }
+    /// Where there is sound, with a quiet spot before and after.
+    pub fn stretches(&self, from: usize, to: usize) -> Vec<(f64, f64)> {
+        let least = (self.level.iter().copied().fold(0., f64::max) * 0.06).max(0.004);
+        let mut out: Vec<(usize, usize)> = vec![];
+        for i in (from..to).filter(|&i| self.level[i] >= least) {
+            match out.last_mut() {
+                Some(l) if i - l.1 <= 3 => l.1 = i + 1,
+                _ => out.push((i, i + 1)),
+            }
+        }
+        out.into_iter().filter(|l| l.1 - l.0 > 2).map(|l| (l.0 as f64 / 50., l.1 as f64 / 50.)).collect()
     }
     fn gaps(&self, from: f64, to: f64) -> Vec<(f64, f64)> {
         let least = self.level.iter().copied().fold(0., f64::max) * 0.06;
@@ -160,6 +173,39 @@ impl Sound {
         if out.is_empty() { out.push(p.clone()) }
         out
     }
+}
+/// The times of this hearing run from word to word, with the pauses in them. But it also marks a spot near the end of each word, and that lies in the right stretch of sound, so the word gets what is loud there. Nothing if it gave no marks.
+pub fn marked(v: &Value, at: f64, loud: &[(f64, f64)]) -> Vec<Label> {
+    let mut l: Vec<(String, f64)> = vec![];
+    for t in v["segments"].as_array().into_iter().flatten().flat_map(|s| s["words"].as_array()).flatten() {
+        let (text, mark) = (t["word"].as_str().unwrap_or_default(), t["t_dtw"].as_f64().unwrap_or(-1.));
+        if mark < 0. { return vec![] }
+        // A new word has a space before it. The mark of a comma is already in the pause.
+        if l.is_empty() || text.starts_with(' ') { l.push((String::new(), at + mark / 100.)) }
+        let w = l.last_mut().unwrap();
+        w.0 += text.trim();
+        if text.chars().any(char::is_alphanumeric) { w.1 = at + mark / 100. }
+    }
+    l.retain(|w| w.0.chars().any(char::is_alphanumeric) && !w.0.starts_with(['[','(','*']));
+    if loud.is_empty() { return vec![] }
+    let far = |s: &(f64, f64), t: f64| (s.0 - t).max(t - s.1).max(0.);
+    let own: Vec<usize> = l.iter().map(|w| (0..loud.len()).min_by(|&a, &b| far(&loud[a], w.1).total_cmp(&far(&loud[b], w.1))).unwrap()).collect();
+    let mut out: Vec<Label> = vec![];
+    for (i, (text, mark)) in l.iter().enumerate() {
+        let (mut a, mut b) = loud[own[i]];
+        // Words said in one breath meet at the mark.
+        if i > 0 && own[i-1] >= own[i] { a = out[i-1].to }
+        if own.get(i+1).is_some_and(|&n| n <= own[i]) { b = mark.clamp(a, b) }
+        out.push(Label { text: text.clone(), from: a, to: b.max(a), ..Default::default() });
+    }
+    // A long word can have a short silence in it. What nobody claims beside it is its first half, or else the end of the one before; never of an "um".
+    for i in 0..out.len() {
+        for n in (if i == 0 { 0 } else { own[i-1] + 1 }..own[i]).rev() {
+            if !out[i].filler() && out[i].from - loud[n].1 < 0.3 { out[i].from = loud[n].0 }
+            else if i > 0 && !out[i-1].filler() && loud[n].0 - out[i-1].to < 0.3 { out[i-1].to = loud[n].1 }
+        }
+    }
+    out
 }
 /// Some hearing engines give whole phrases. Share their time among the words.
 fn timed(v: &Value, at: f64, end: f64) -> Res<Vec<Label>> {

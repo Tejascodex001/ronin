@@ -147,6 +147,8 @@ pub fn remove() -> Res<()> {
 struct Live {
     served: Served,
     url: String,
+    /// It looks closer at when each word was said, which takes half as long again: for videos, not for talking.
+    close: bool,
     used: Instant,
 }
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
@@ -156,12 +158,12 @@ pub fn end() {
 /// Gets ready while you still take a breath.
 pub fn warm() {
     let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(|| {
-        let _ = awake(&mut LIVE.lock().unwrap_or_else(|e| e.into_inner()), &Stop::default());
+        let _ = awake(&mut LIVE.lock().unwrap_or_else(|e| e.into_inner()), false, &Stop::default());
     });
 }
-fn awake(g: &mut Option<Live>, stop: &Stop) -> Res<()> {
+fn awake(g: &mut Option<Live>, close: bool, stop: &Stop) -> Res<()> {
     if let Some(l) = g.as_mut() {
-        if l.served.alive() {
+        if l.served.alive() && l.close == close {
             l.used = Instant::now();
             return Ok(());
         }
@@ -179,8 +181,11 @@ fn awake(g: &mut Option<Live>, stop: &Stop) -> Res<()> {
     let english = crate::win::english();
     #[cfg(not(windows))]
     let english = true;
-    let args: Vec<String> = ["-m", &model, "-vm", &gate, "--host", "127.0.0.1", "--port", &port_text, "--request-path", &way, "-t", &cores, "-ng", "-l", if english { "en" } else { "auto" }].map(String::from).into();
-    let mut l = Live { served: Served::start(&server(), &args, &[("RONIN_WAY", &way)])?, url: format!("http://127.0.0.1:{port}{way}"), used: Instant::now() };
+    let mut args: Vec<String> = ["-m", &model, "-vm", &gate, "--host", "127.0.0.1", "--port", &port_text, "--request-path", &way, "-t", &cores, "-ng", "-l", if english { "en" } else { "auto" }].map(String::from).into();
+    if close {
+        args.extend(["-nfa", "--dtw", kind().name].map(String::from));
+    }
+    let mut l = Live { served: Served::start(&server(), &args, &[("RONIN_WAY", &way)])?, url: format!("http://127.0.0.1:{port}{way}"), close, used: Instant::now() };
     let (a, t) = (wire::agent(stop, 0), Instant::now());
     loop {
         if stop.load(SeqCst) {
@@ -294,7 +299,7 @@ pub fn hear(sound: &[i16], names: &[String], stop: &Stop) -> Res<String> {
         ("response_format", "json".into()), ("temperature", "0".into()), ("temperature_inc", "0.2".into()), ("no_timestamps", "true".into()), ("suppress_nst", "true".into()),
         ("vad", "true".into()), ("audio_ctx", room.to_string()), ("prompt", hint(names)),
     ]);
-    let v = transcribe(kind, body, stop)?;
+    let v = transcribe(kind, body, false, stop)?;
     v["text"].as_str().map(once).ok_or("Hearing gave no answer.".into())
 }
 /// The same hearing, with the times left in. Never fetch anything for a video.
@@ -303,11 +308,11 @@ pub fn timed(sound: &[i16], stop: &Stop) -> Res<serde_json::Value> {
         ("response_format", "verbose_json".into()), ("temperature", "0".into()), ("suppress_nst", "true".into()),
         ("no_timestamps", "false".into()), ("token_timestamps", "true".into()), ("split_on_word", "true".into()), ("max_len", "1".into()),
     ]);
-    transcribe(kind, body, stop)
+    transcribe(kind, body, true, stop)
 }
-fn transcribe(kind: String, body: Vec<u8>, stop: &Stop) -> Res<serde_json::Value> {
+fn transcribe(kind: String, body: Vec<u8>, close: bool, stop: &Stop) -> Res<serde_json::Value> {
     let mut g = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-    awake(&mut g, stop)?;
+    awake(&mut g, close, stop)?;
     let l = g.as_mut().expect("just started");
     let r = wire::agent(stop, 0).post(format!("{}/inference", l.url)).config().timeout_global(Some(Duration::from_secs(120))).build().header("content-type", kind).send(&body[..]);
     let r = r.map_err(|e| format!("Hearing broke off: {e}"))?;

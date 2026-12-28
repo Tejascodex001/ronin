@@ -136,3 +136,26 @@ fn colours_there_and_back() {
     assert!(g.dimensions() == (6, 4) && g.as_raw()[..4] == [200, 200, 200, 255]);
     assert!(unpacked(&b[..100], 16, 8, (6, 4), new).is_none());
 }
+
+/// What the hearing on Windows made of bench/film/um.mp4, and where there is sound in it.
+#[test]
+fn an_um_goes_as_a_whole() {
+    let said = [(" So", 26), (",", 62), (" um", 92), (",", 106), (" I", 128), (" think", 158), (" we", 168), (" should", 196), (",", 222), (" ah", 252), (",", 270), (" start", 310), (" the", 324), (" project", 370), (" on", 394), (" Monday", 434), (",", 452), (" um", 492), (",", 512), (" and", 528), (" then", 550), (",", 584), (" ah", 604), (",", 636), (" we", 646), (" can", 664), (" show", 692), (" it", 708), (" to", 718), (" the", 732), (" team", 758), (" on", 770), (" Friday", 812), (".", 826)];
+    let loud = [(0.12, 0.44), (0.64, 0.94), (1.16, 2.0), (2.26, 2.58), (2.8, 4.4), (4.62, 4.92), (5.14, 5.6), (5.82, 6.16), (6.36, 7.76), (7.84, 8.3)];
+    let mut samples = vec![[0_i16; 2]; 8000 * 83 / 10];
+    for (a, b) in loud { samples[(a * 8000.) as usize..(b * 8000.) as usize].fill([9000; 2]) }
+    let mut s = Sound::new(8000, samples);
+    let words: Vec<_> = said.iter().map(|w| json!({"word": w.0, "t_dtw": w.1})).collect();
+    s.words = speech::marked(&json!({"segments": [{"text": ""}, {"words": words}]}), 0., &s.stretches(0, 415));
+    let near = |a: f64, b: f64| (a - b).abs() < 0.03;
+    for (n, (a, b)) in s.words.iter().filter(|w| ["um,", "ah,"].contains(&w.text.as_str())).zip([loud[1], loud[3], loud[5], loud[7]]) {
+        assert!(near(n.from, a) && near(n.to, b), "{} {} {}", n.text, n.from, n.to);
+    }
+    let p = Piece { file: 0, from: 0., to: 8.3, speed: 1., ..Default::default() };
+    let l: Vec<_> = s.keep(&p, true).iter().map(|p| (p.from, p.to)).collect();
+    assert_eq!(l.len(), 5, "{l:?}");
+    for (i, (a, b)) in loud.iter().enumerate() {
+        let um = [1, 3, 5, 7].contains(&i);
+        assert!(if um { l.iter().all(|p| p.1 < *a || p.0 > *b) } else { l.iter().any(|p| p.0 < a + 0.03 && p.1 > b - 0.03) }, "{a} {b} {l:?}");
+    }
+}

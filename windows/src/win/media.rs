@@ -276,7 +276,10 @@ impl Film {
         out.SetUINT32(&MF_MT_AVG_BITRATE,(size.0 as f64*size.1 as f64*rate*0.15).clamp(1_000_000.,60_000_000.) as _)?;
         out.SetUINT32(&MF_MT_MPEG2_PROFILE,100)?;
         let v = to.AddStream(&out)?;
-        to.SetInputMediaType(v,&picture(MFVideoFormat_NV12)?,None)?;
+        // Without pictures that wait for later ones: with them, all would come one picture too late.
+        let plain = options(CODECAPI_AVEncMPVDefaultBPictureCount)?;
+        plain.SetUINT32(&CODECAPI_AVEncMPVDefaultBPictureCount,0)?;
+        to.SetInputMediaType(v,&picture(MFVideoFormat_NV12)?,&plain)?;
         let sound = if sound {
             let tone = |sub: GUID, bytes: u32| -> WinResult<IMFMediaType> {
                 let m = kind(MFMediaType_Audio,sub)?;

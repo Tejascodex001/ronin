@@ -1120,6 +1120,10 @@ fn films() -> Res<()> {
     if let Err(e) = seen {
         bad.push(e)
     }
+    // Kept with the pictures, to be measured by others too.
+    for n in ["order", "speech"] {
+        let _ = std::fs::copy(at(&format!("{n}.mp4")), format!("panel-film-{n}.mp4.png"));
+    }
     let _ = std::fs::remove_dir_all(dir);
     ensure(bad.is_empty(), &bad.join("; "))
 }
