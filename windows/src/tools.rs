@@ -119,6 +119,9 @@ pub const ALL: &[Tool] = tools! {
     big "teach_word" "Teach how a name or term is spelled, when the user says you keep mishearing or misspelling it." ["write" "string" "The right spelling" true, "heard" "string" "How it was misheard, separated by commas" false]
     big "programs" "Find, install, update or remove programs on this PC with winget. Always use this for them, not a website and no command. find first, then install with the Id it gives; take the maker's own one, not a look-alike. It asks the user itself." ["action" "string" "find, install, updates (list what is out of date), update or remove" true, "name" "string" "Words for find, else the exact Id such as VideoLAN.VLC; all for every update" false]
     big "ask_user" "Let the user pick from a list, when several things fit and only they can say which one they mean, such as two people with the same name. Not to ask whether you may, and not when you can find out yourself." ["question" "string" "One short question" true, "options" "steps" "Each one {title, note}: its name, and what tells it from the others" true]
+    big "start_research" "Begin deep research on a topic or question. Returns the steps to follow." ["question" "string" "What to find out" true, "parts" "string" "The 3 to 7 smaller questions that together answer it fully, separated by |. Think of what the user would ask next: how it works, numbers, costs, dates, choices, problems, what experts disagree on" true]
+    big "gather" "Run several web searches at once and read the best pages and PDFs at the same time. Returns what they say. Much faster than web_search and read_page one by one." ["searches" "string" "3 to 6 different, specific searches, separated by |" true]
+    big "save_report" "Save a research report and open it for the user." ["title" "string" "Short title" true, "markdown" "string" "The report in Markdown, or its next piece" true, "more" "boolean" "true when more pieces of this report follow. Leave out on the last one" false]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -209,6 +212,7 @@ pub struct Hands {
     pub todos: crate::notes::Seen,
     /// What he does in this job, for learning the way.
     pub way: crate::learn::Job,
+    pub research: crate::research::Research,
     /// The page he tries out.
     pub tester: crate::hidden::Tester,
     /// The mouse and the keyboard. Jobs have them for one step, then it is the next one's turn.
@@ -219,7 +223,7 @@ pub struct Hands {
 }
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
-        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), way: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
+        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), way: Default::default(), research: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// You want to be asked before every change.
     pub fn careful(&self) -> bool {
@@ -348,6 +352,7 @@ pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
         "read_file" | "read_document" => h.room * 2,
         "search_files" => h.room * 11 / 6,
         "run_command" => h.room * 7 / 6,
+        "gather" => h.room * 5 / 2,
         "test_site" => h.room * 5 / 3,
         "notes_todo" => h.room * 3 + 2000,
         _ => h.room,
@@ -362,7 +367,7 @@ pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
         h.talk.saw_private = true;
         h.talk.saw_outside |= WINDOWS.contains(&name);
     }
-    if ["web_search", "read_page"].contains(&name) {
+    if ["web_search", "read_page", "gather"].contains(&name) {
         for l in web::found(&r) {
             h.know(&l);
         }
@@ -545,7 +550,11 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             Ok(u) => {
                 front.step(&format!("Reading {}", u.host_str().unwrap_or("a page")));
                 let (room, stop) = (h.room - 400, h.stop.clone());
-                h.web().page(&u, a.int("from").unwrap_or(0).max(0) as usize, room, &stop).unwrap_or_else(|e| e)
+                let r = h.web().page(&u, a.int("from").unwrap_or(0).max(0) as usize, room, &stop);
+                if r.as_ref().is_ok_and(|t| letters(t) > 200) {
+                    h.research.read.insert(u.to_string());
+                }
+                r.unwrap_or_else(|e| e)
             }
         },
         "list_folder" => {
@@ -673,6 +682,9 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         }
         "local_server" => crate::servers::server(h, a),
         "programs" => crate::programs::act(h, a),
+        "start_research" => crate::research::start(h, a),
+        "gather" => crate::research::gather(h, a),
+        "save_report" => crate::research::save(h, a),
         "ask_user" => {
             let l: Vec<(String, String)> = a.0["options"].as_array().into_iter().flatten().map(|o| match o.as_str() {
                 Some(s) => (s.trim().to_string(), String::new()),

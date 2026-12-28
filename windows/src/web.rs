@@ -78,6 +78,7 @@ fn commons(t: &str) -> Vec<(Url, String)> {
         .collect()
 }
 const PAPER: u64 = 25_000_000;
+#[derive(Clone)]
 pub struct Web {
     agent: ureq::Agent,
 }
@@ -191,6 +192,11 @@ impl Web {
             return Err("There is no text on this page for a reader like me. Open it with open_url and look at it with look_at_screen.".into());
         }
         Ok(format!("{title}\n\n{}{l}", part(&t, from, room.saturating_sub(letters(&l) + letters(&title) + 80))))
+    }
+    /// The same without its links.
+    pub fn read(&self, u: &Url, room: usize, stop: &Stop) -> Result<String, String> {
+        let t = self.page(u, 0, room, stop)?;
+        Ok(t.rfind("\n\nLinks on this page:\n").map_or(t.clone(), |i| t[..i].to_string()))
     }
     /// Only its words, to compare with those of another day. Links often carry a number that is new each time.
     pub fn words(&self, u: &Url, room: usize) -> Result<String, String> {

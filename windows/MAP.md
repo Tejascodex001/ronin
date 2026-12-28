@@ -69,7 +69,7 @@ Read from the code of both apps on 28 December 2026.
 | Read the whole page in your browser, signed in | Partly | Through the window, not the page itself |
 | List tabs, go to one, close one | Partly | By clicking. No tool of its own |
 | YouTube: go to a time, speed, subtitles | Missing | Other way: Windows browsers can't be asked by script, so by keys or an add-on |
-| Deep research, several searches at once, a report with links | Missing | Medium; searching and reading are there |
+| Deep research, several searches at once, a report with links | Has | Up to twelve pages read side by side; links only to pages he really read |
 
 ## Files and documents
 

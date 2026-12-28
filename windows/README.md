@@ -54,6 +54,13 @@ He can install, update and remove programs through winget, the store for
 programs that Windows brings along. He shows you who made a program and
 where it comes from, and asks first.
 
+## Research
+
+Say **research what a heat pump costs, properly**. He runs several searches at
+once, reads the best pages, looks again where something is thin or disputed, and
+saves a report in Documents, *Ronin Research*. It links only to pages he really
+read, and says what he could not find out.
+
 ## He learns
 
 After a job that worked he writes down which way it went, without your names

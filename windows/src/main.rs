@@ -39,6 +39,7 @@ mod programs;
 mod quick;
 mod quirks;
 mod repair;
+mod research;
 mod said;
 mod screen;
 mod served;

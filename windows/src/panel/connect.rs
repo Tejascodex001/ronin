@@ -36,7 +36,7 @@ pub(super) fn show(phone: Arc<Phone>) -> Res<()> {
         RegisterClassW(&WNDCLASSW { hInstance: instance, lpszClassName: CONNECT, lpfnWndProc: Some(proc), hIcon: LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default(), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), hbrBackground: HBRUSH(6 as _), ..Default::default() });
         let d = GetDpiForSystem() as i32;
         let px = |n: i32| n * d / 96;
-        let mut r = RECT { left: 0, top: 0, right: px(520), bottom: px(232) };
+        let mut r = RECT { left: 0, top: 0, right: px(520), bottom: px(252) };
         let style = WS_CAPTION | WS_SYSMENU;
         let _ = AdjustWindowRect(&mut r, style, false);
         let (w, hgt) = (r.right - r.left, r.bottom - r.top);
@@ -45,7 +45,7 @@ pub(super) fn show(phone: Arc<Phone>) -> Res<()> {
         let t = child(h, 1, w!("EDIT"), "", (WS_TABSTOP | WS_VISIBLE).0 | (ES_MULTILINE | ES_READONLY) as u32)?;
         label(t, "How to connect");
         send(t, WM_SETFONT, font.0 as _, 1);
-        let _ = MoveWindow(t, px(232), px(20), px(272), px(196), true);
+        let _ = MoveWindow(t, px(232), px(20), px(272), px(216), true);
         set(t, &format!("Point the phone's camera at this and open the link.\r\n\r\nOr open {at} in the phone's browser and type\r\n{}\r\n\r\nIt works once, for five minutes. Whoever has this code can give commands to this PC, so don't send it to anybody.", spaced(&code)));
         OPEN.set(Some(Open { h, had: phone.devices().len(), phone, qr, until: Instant::now() + Duration::from_secs(300), over: false, font }));
         SetTimer(Some(h), 1, 500, None);

@@ -582,10 +582,15 @@ fn fits(t: &str, l: &[Way], near: &str) -> Vec<Way> {
     out.into_iter().map(|x| x.1.clone()).collect()
 }
 
-fn today() -> String {
+/// The day and the time on the clock here.
+pub fn now() -> (String, String) {
     let t = crate::pc::unix();
-    let (y, m, d) = crate::plan::date((t + crate::pc::zone(t)).div_euclid(86_400));
-    format!("{y}-{m:02}-{d:02}")
+    let t = t + crate::pc::zone(t);
+    let ((y, m, d), s) = (crate::plan::date(t.div_euclid(86_400)), t.rem_euclid(86_400));
+    (format!("{y}-{m:02}-{d:02}"), format!("{:02}:{:02}", s / 3600, s / 60 % 60))
+}
+fn today() -> String {
+    now().0
 }
 // The files, in plain words, one for each place.
 fn file(home: &Path, place: &str) -> PathBuf {
