@@ -63,6 +63,38 @@ fn handles(parent: Option<HWND>) -> Vec<HWND> {
     }
     all
 }
+/// What the maker calls a program ("Microsoft Word" for winword.exe). Looked up once for each.
+fn made(path: &str) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::*;
+    static SEEN: std::sync::Mutex<Vec<(String, Option<String>)>> = std::sync::Mutex::new(vec![]);
+    let mut seen = SEEN.lock().ok()?;
+    if let Some(s) = seen.iter().find(|s| s.0 == path) {
+        return s.1.clone();
+    }
+    let read = || unsafe {
+        let p = HSTRING::from(path);
+        let n = GetFileVersionInfoSizeW(&p, None);
+        if n == 0 {
+            return None;
+        }
+        // In words of 32 bits, as Windows wants them lined up.
+        let mut b = vec![0u32; (n as usize).div_ceil(4)];
+        GetFileVersionInfoW(&p, None, n, b.as_mut_ptr().cast()).ok()?;
+        let ask = |k: &str| {
+            let (mut at, mut len) = (std::ptr::null_mut(), 0);
+            (VerQueryValueW(b.as_ptr().cast(), &HSTRING::from(k), &mut at, &mut len).as_bool() && len > 0).then(|| std::slice::from_raw_parts(at as *const u16, len as usize))
+        };
+        let t = ask("\\VarFileInfo\\Translation").filter(|t| t.len() >= 2)?;
+        let d = ask(&format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", t[0], t[1]))?;
+        let d = String::from_utf16_lossy(d);
+        let d = d.split(['\0', '\n', '\r']).next().unwrap_or("").trim().to_string();
+        (!d.is_empty() && d.chars().count() <= 40).then_some(d)
+    };
+    let d = read();
+    seen.push((path.into(), d.clone()));
+    d
+}
+/// The whole path of its file, and whether it runs as administrator.
 fn process(p: u32) -> (String, bool) {
     unsafe {
         let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, p) else {
@@ -75,10 +107,6 @@ fn process(p: u32) -> (String, bool) {
                 .is_ok()
             {
                 String::from_utf16_lossy(&buf[..n as usize])
-                    .rsplit('\\')
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned()
             } else {
                 String::new()
             };
@@ -113,7 +141,8 @@ fn describe(h: HWND) -> Win {
         } else {
             None
         };
-        let (file, elevated) = process(child.unwrap_or(p));
+        let (path, elevated) = process(child.unwrap_or(p));
+        let file = path.rsplit('\\').next().unwrap_or_default();
         let locked =
             (elevated || (child.is_some() && process(p).1)) && !process(GetCurrentProcessId()).1;
         let exe = file.to_lowercase();
@@ -122,11 +151,12 @@ fn describe(h: HWND) -> Win {
             "msedge.exe" => "Microsoft Edge",
             "firefox.exe" => "Firefox",
             "notepad.exe" => "Notepad",
-            "calculatorapp.exe" | "calc.exe" => "Calculator",
+            "calculatorapp.exe" | "calc.exe" | "win32calc.exe" => "Calculator",
             "explorer.exe" => "File Explorer",
-            _ => file.get(..file.len().saturating_sub(4)).unwrap_or(&file),
+            _ => "",
         }
         .to_string();
+        let app = if app.is_empty() { made(&path).unwrap_or_else(|| file.get(..file.len().saturating_sub(4)).unwrap_or(file).into()) } else { app };
         Win {
             id: h.0 as _,
             title,

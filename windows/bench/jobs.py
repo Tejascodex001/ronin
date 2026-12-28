@@ -58,7 +58,7 @@ def _():
 def _():
     t = yield 'open_app', {'name': 'Calculator'}
     n = lambda w: item(t, 'button', f'^{w}$')
-    t2 = yield 'do_steps', {'steps': [{'do': 'click', 'item': n(w)} for w in ('One', 'Two', 'Multiply by', 'Seven', 'Equals')]}
+    t2 = yield 'do_steps', {'steps': [{'do': 'click', 'item': n(w)} for w in ('(One|1)', '(Two|2)', 'Multiply( by)?', '(Seven|7)', 'Equals')]}
     if '84' not in t2: t2 = yield 'look_at_screen', {'app': 'Calculator'}
     yield 'It shows 84.' if re.search(r'\b84\b', t2) else t2
 @job(f'sign me up as Ana Bell with cake at {base}/form', lambda out: sent[-1] == {'who': ['Ana Bell'], 'cake': ['yes']})
@@ -121,6 +121,8 @@ for said, (_, proof) in jobs.items():
     except Exception as e: ok = False; out += f'\nproof: {e!r}'
     bad += not ok; print('ok  ' if ok else 'BAD ', f'{time.time() - t:5.1f}s', said, flush=True)
     if not ok: print(out[-3500:], flush=True)
+    if not ok and os.name == 'nt' and 'sign me up' in said:
+        print(subprocess.run(['powershell', '-NoProfile', '-Command', "Get-Process | Where-Object {$_.MainWindowTitle -or $_.Name -match 'edge|chrome|firefox|OpenWith'} | Select-Object Name,Id,StartTime,MainWindowTitle | Format-Table -Auto | Out-String -Width 200; (Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice -ErrorAction SilentlyContinue).ProgId"], capture_output=True, text=True).stdout[-2500:], flush=True)
 # Instant commands take the same way as in the app, with no brain at all.
 r = subprocess.run([exe, '--yes', '--quick', "what's 6*7", '--quick', 'open calculator'], capture_output=True, timeout=60).stdout.decode('utf-8', 'replace'); print(r); bad += '42' not in r or 'Calculator' not in r
 shutil.rmtree(box, ignore_errors=True); print('BAD: ' + str(bad) if bad else 'all jobs done'); sys.exit(bool(bad))

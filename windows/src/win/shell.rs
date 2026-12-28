@@ -36,22 +36,17 @@ pub fn startup(on: bool) -> Res<()> {
 }
 pub(super) fn open(s: &str) -> Res<()> {
     let _com = Apartment::enter(COINIT_APARTMENTTHREADED).ok();
-    unsafe {
-        if ShellExecuteW(
-            None,
-            w!("open"),
-            &HSTRING::from(s),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        )
-        .0 as usize
-            <= 32
-        {
-            return Err("Windows could not open that.".into());
-        }
-    }
-    Ok(())
+    let what = HSTRING::from(s);
+    // Waits until Windows has really handed it over: these threads end soon and have no message loop, and a handover left half done is lost without a word.
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as _,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: w!("open"),
+        lpFile: windows::core::PCWSTR(what.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut i) }.map_err(|_| "Windows could not open that.".into())
 }
 fn audio<T>(f: impl FnOnce(IAudioEndpointVolume) -> windows::core::Result<T>) -> Res<T> {
     let _com = Apartment::enter(COINIT_MULTITHREADED).ok();
