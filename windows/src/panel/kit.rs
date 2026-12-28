@@ -596,6 +596,7 @@ impl Board {
             *s = Sheet { look: s.look, ..sheet };
             !same
         });
+        let mut stirred = moved;
         for b in new {
             let fits = |o: &Option<(Bit, HWND)>| o.as_ref().is_some_and(|(o, _)| o.key == b.key && o.kind == b.kind);
             // One that already says the same is taken first, so what comes in between does not shift them all.
@@ -631,9 +632,11 @@ impl Board {
                     let _ = EnableWindow(h, !b.grey);
                 }
                 let r = b.at;
-                let how = SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+                // Its old picture is not carried along: it would show for a moment in the new place.
+                let how = SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOREDRAW;
                 if before.is_none_or(|o| o.at != r) || moved || !IsWindowVisible(h).as_bool() {
                     let _ = SetWindowPos(h, None, r.0, r.1 - top, r.2, r.3, how);
+                    stirred = true;
                 }
                 if again {
                     let _ = InvalidateRect(Some(h), None, true);
@@ -659,9 +662,9 @@ impl Board {
                 }
             }
         }
-        if moved {
+        if stirred {
             unsafe {
-                let _ = InvalidateRect(Some(self.h), None, false);
+                let _ = RedrawWindow(Some(self.h), None, None, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
             }
         }
         self.told(top);

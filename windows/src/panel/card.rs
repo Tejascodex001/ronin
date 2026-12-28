@@ -112,7 +112,7 @@ impl Panel {
             unsafe {
                 // A hidden one doesn't take its new width, so it is shown where nobody sees it.
                 let _ = if IsWindowVisible(h).as_bool() {
-                    SetWindowPos(h, None, 0, 0, wide, 4000, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+                    SetWindowPos(h, None, 0, 0, wide, 4000, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW)
                 } else {
                     SetWindowPos(h, None, -2 * wide, 0, wide, 4000, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW)
                 };

@@ -1414,6 +1414,8 @@ fn beside(d: &mut WinDesk, id: u64) -> Res<()> {
     d.system("esc")?;
     wait(id, ANSWER, "It came.")?;
     snap("panel-side.png")?;
+    pause(200);
+    snap("panel-side-after.png")?;
     tap(d, id, "Stop Slow one")?;
     wait(id, 62, "Stopped")?;
     ensure(!d.look(id)?.items.iter().any(|i| i.name.starts_with("Stop") && i.kind == "button"), "Stop stayed with nothing to stop.")
