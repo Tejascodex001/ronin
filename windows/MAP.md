@@ -78,7 +78,7 @@ Read from the code of both apps on 28 December 2026.
 | List, read, write, change, move files; Recycle Bin | Has | |
 | Find files by name | Has | |
 | Find files by words inside | Partly | Text files only; Windows' own search index could do the rest |
-| Find the same file twice in a folder | Missing | Simple |
+| Find the same file twice in a folder | Has | Compared byte by byte |
 | Read PDF, Word, Excel, PowerPoint, and pictures | Missing | Text files only today |
 | Make and change Excel files | Missing | Medium |
 | Make letters and invoices as Word or PDF, change words in a Word file | Missing | Medium |
@@ -95,7 +95,7 @@ Read from the code of both apps on 28 December 2026.
 | Fill in an email draft | Has | |
 | Take a note, remember a fact | Has | |
 | See and forget single remembered facts in Settings | Missing | Simple; today it is a text file |
-| To-dos in Obsidian notes | Missing | Simple, it only reads and writes text files |
+| To-dos in Obsidian notes | Has | Any folder of Markdown notes; the old version goes to the Recycle Bin |
 | Jobs at a set time, repeated jobs, watching a page | Has | |
 
 ## Code and other agents

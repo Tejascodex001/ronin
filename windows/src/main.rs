@@ -15,6 +15,7 @@ mod fetch;
 mod files;
 mod guard;
 mod local;
+mod notes;
 mod outside;
 mod paths;
 mod pc;
@@ -30,6 +31,7 @@ mod side;
 mod talk;
 mod text;
 mod tools;
+mod twice;
 mod web;
 #[cfg(windows)]
 mod win;
@@ -48,7 +50,13 @@ fn main() {
     }
     #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("--panel-demo") {
-        std::process::exit(if panel::demo().is_ok() { 0 } else { 1 });
+        std::process::exit(match panel::demo() {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("panel demo: {e}");
+                1
+            }
+        });
     }
     #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("--fixture") {

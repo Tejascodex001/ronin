@@ -46,6 +46,7 @@ const OPEN: u32 = WM_APP + 5;
 const LAYOUT: u32 = WM_APP + 6;
 const THEME: u32 = WM_APP + 7;
 const AGAIN: usize = 1;
+const ICON: usize = 2;
 const ASK: i32 = 10;
 const SEND: i32 = 11;
 const STOP: i32 = 12;
@@ -944,7 +945,8 @@ pub fn run(link: Link) -> Res<()> {
         };
         tray.szTip[..5].copy_from_slice(w!("Ronin").as_wide());
         if !Shell_NotifyIconW(NIM_ADD, &tray).as_bool() {
-            return Err("Cannot add Ronin to the tray.".into());
+            // Right after signing in the taskbar may be too busy to answer. That is no reason to be gone.
+            SetTimer(Some(h), ICON, 2000, None);
         }
         win::TRAY.store(h.0 as _, Ordering::Relaxed);
         if key.is_ok() {
@@ -1030,6 +1032,13 @@ pub fn run(link: Link) -> Res<()> {
                         while let Ok(e) = events.try_recv() {
                             init(&mut panel)?;
                             panel.event(e)
+                        }
+                        continue;
+                    }
+                    WM_TIMER if msg.wParam.0 == ICON => {
+                        // It may be there although the answer came too late.
+                        if Shell_NotifyIconW(NIM_MODIFY, &tray).as_bool() || Shell_NotifyIconW(NIM_ADD, &tray).as_bool() {
+                            let _ = KillTimer(Some(h), ICON);
                         }
                         continue;
                     }
@@ -1218,7 +1227,7 @@ pub fn demo() -> Res<()> {
     let file = std::env::temp_dir().join(format!("ronin-demo-{}.json", std::process::id()));
     let _ = std::fs::remove_file(&file);
     let plans = crate::engine::keeper(std::sync::Arc::new(WinShell::new()), file.clone())?;
-    plans.add("water the plants", plans.rule("09:00", "", None, false)?, None, None)?;
+    plans.add("water the plants", plans.rule("09:00", "every day", None, false)?, None, None)?;
     let r = run(Link { orders, events, plans: Some(plans) });
     let _ = std::fs::remove_file(file);
     r

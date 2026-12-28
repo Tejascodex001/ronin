@@ -293,8 +293,7 @@ fn outside_text() {
     ];
     let sources = [
         "read_file", "search_files", "list_folder", "find_files",
-        "run_command", "read_page", "web_search", "read_clipboard", "test_page",
-    ];
+        "run_command", "read_page", "web_search", "read_clipboard", "test_page", "notes_todo", "find_duplicates"];
     let n = 1500;
     let mut talk = Talk::default();
     for i in 0..n {

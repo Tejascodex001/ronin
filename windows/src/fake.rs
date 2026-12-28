@@ -7,6 +7,8 @@ use std::sync::Mutex;
 
 #[derive(Default)]
 pub struct TestShell {
+    /// Where the tests put what is thrown away.
+    pub bin: Option<std::path::PathBuf>,
     clip: Mutex<String>,
     sound: Mutex<(u32, bool)>,
     light: Mutex<u32>,
@@ -22,7 +24,7 @@ impl Shell for TestShell {
         Ok(())
     }
     fn trash(&self, p: &Path) -> Res<()> {
-        let bin = config::trial().ok_or("There is no Recycle Bin here.")?.join("Bin");
+        let bin = self.bin.clone().or_else(|| Some(config::trial()?.join("Bin"))).ok_or("There is no Recycle Bin here.")?;
         std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let to = (0..).map(|n| bin.join(if n == 0 { name.clone() } else { format!("{n} {name}") })).find(|t| !t.exists()).unwrap();

@@ -13,7 +13,7 @@ const PAGE: usize = 22_500;
 const BIGGEST: u64 = 20_000_000;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Kind {
+pub(crate) enum Kind {
     Utf8,
     Marked,
     Wide,
@@ -40,7 +40,7 @@ fn decode(b: &[u8]) -> Option<(String, Kind)> {
     }
 }
 /// Back into the letters the file had, so other programs still read it. Old letters can't hold everything; then it becomes UTF-8 with its mark.
-fn encode(s: &str, k: Kind) -> Vec<u8> {
+pub(crate) fn encode(s: &str, k: Kind) -> Vec<u8> {
     let marked = |s: &str| [&[0xEF, 0xBB, 0xBF], s.as_bytes()].concat();
     match k {
         Kind::Utf8 => s.as_bytes().to_vec(),
@@ -59,20 +59,20 @@ fn encode(s: &str, k: Kind) -> Vec<u8> {
     }
 }
 /// Why he may not even look there.
-fn closed(p: &Path) -> bool {
+pub(crate) fn closed(p: &Path) -> bool {
     elsewhere(p) || secret(p) || {
         let r = real(p);
         elsewhere(&r) || secret(&r)
     }
 }
-fn missing(p: &Path) -> String {
+pub(crate) fn missing(p: &Path) -> String {
     let near = p.parent().and_then(|d| std::fs::read_dir(d).ok()).map_or(vec![], |d| {
         let want = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
         d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| want.len() > 2 && n.to_lowercase().contains(first(&want, 5))).take(5).collect::<Vec<_>>()
     });
     format!("There is no {}.{}", short(p), if near.is_empty() { String::new() } else { format!(" In that folder are: {}", near.join(", ")) })
 }
-fn load(p: &Path) -> Result<(String, Kind), String> {
+pub(crate) fn load(p: &Path) -> Result<(String, Kind), String> {
     if closed(p) {
         return Err(LOCKED.into());
     }
@@ -139,7 +139,7 @@ fn beside(p: &Path, name: &dyn Fn(u32) -> String) -> std::io::Result<(std::path:
     Err(std::io::ErrorKind::AlreadyExists.into())
 }
 /// The old version goes to the bin, once per answer. `new` holds the files he made himself in this answer: they need no copy.
-fn keep(p: &Path, kept: &mut HashSet<String>, shell: &dyn Shell) -> Result<bool, String> {
+pub(crate) fn keep(p: &Path, kept: &mut HashSet<String>, shell: &dyn Shell) -> Result<bool, String> {
     if !kept.insert(paths::key(p)) || !p.exists() {
         return Ok(false);
     }
@@ -158,7 +158,7 @@ fn keep(p: &Path, kept: &mut HashSet<String>, shell: &dyn Shell) -> Result<bool,
     Ok(true)
 }
 /// Written beside it first, so a crash or a full disk can't leave half a file.
-fn save(p: &Path, b: &[u8]) -> Result<(), String> {
+pub(crate) fn save(p: &Path, b: &[u8]) -> Result<(), String> {
     let at = real(p);
     let name = at.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let no = |e| format!("Nothing was saved in {}: {e}", short(p));
@@ -343,11 +343,25 @@ pub fn folder(p: &Path) -> String {
     std::fs::create_dir_all(p).map_or_else(|e| format!("Nothing was made: {e}"), |_| format!("Made {}.", short(p)))
 }
 
-struct Entry {
-    path: PathBuf,
-    dir: bool,
-    len: u64,
-    when: SystemTime,
+pub(crate) struct Entry {
+    pub path: PathBuf,
+    pub dir: bool,
+    /// A file, and no link to one.
+    pub plain: bool,
+    /// Its bytes are only in the cloud: reading it would download it.
+    pub cloud: bool,
+    pub len: u64,
+    pub when: SystemTime,
+}
+#[cfg(windows)]
+fn cloud(m: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // Offline, recall on open, recall on data access.
+    m.file_attributes() & 0x44_1000 != 0
+}
+#[cfg(not(windows))]
+fn cloud(_: &std::fs::Metadata) -> bool {
+    false
 }
 #[cfg(windows)]
 fn hidden(m: &std::fs::Metadata, n: &str) -> bool {
@@ -364,7 +378,7 @@ fn entries(d: &Path) -> Vec<Entry> {
         .filter_map(|e| {
             // On Windows this comes with the list itself, so no file is touched again.
             let m = e.metadata().ok()?;
-            (!hidden(&m, &e.file_name().to_string_lossy())).then(|| Entry { path: e.path(), dir: m.is_dir(), len: m.len(), when: m.modified().unwrap_or(SystemTime::UNIX_EPOCH) })
+            (!hidden(&m, &e.file_name().to_string_lossy())).then(|| Entry { path: e.path(), dir: m.is_dir(), plain: m.is_file(), cloud: cloud(&m), len: m.len(), when: m.modified().unwrap_or(SystemTime::UNIX_EPOCH) })
         })
         .collect()
 }
@@ -411,14 +425,18 @@ pub fn list(p: &Path, kind: &str) -> String {
     let more = if l.len() > 80 { format!("\n[{} older ones are left out. Ask for one kind to see them.]", l.len() - 80) } else { String::new() };
     format!("{}: {} in all: {head}. Newest first:\n{}{more}", short(p), l.len(), rows.join("\n"))
 }
-const SKIP: [&str; 9] = ["node_modules", "target", "__pycache__", "venv", "appdata", "library", "dist", "build", "$recycle.bin"];
+pub(crate) const SKIP: [&str; 9] = ["node_modules", "target", "__pycache__", "venv", "appdata", "library", "dist", "build", "$recycle.bin"];
 /// Goes through a folder, wide first, and ends by itself on huge ones. `see` answers false to stop.
 fn walk(root: &Path, see: &mut dyn FnMut(&Entry) -> bool) -> bool {
+    walk_but(root, &SKIP, 15, see)
+}
+/// False when it did not get to the end, for want of time or because `see` had enough.
+pub(crate) fn walk_but(root: &Path, skip: &[&str], seconds: u64, see: &mut dyn FnMut(&Entry) -> bool) -> bool {
     let start = std::time::Instant::now();
     let mut next = std::collections::VecDeque::from([root.to_path_buf()]);
     while let Some(d) = next.pop_front() {
         for e in entries(&d) {
-            if start.elapsed().as_secs() >= 15 {
+            if start.elapsed().as_secs() >= seconds {
                 return false;
             }
             if secret(&e.path) {
@@ -428,7 +446,7 @@ fn walk(root: &Path, see: &mut dyn FnMut(&Entry) -> bool) -> bool {
                 return false;
             }
             // Links to other folders are not followed: they can lead round in a circle.
-            if e.dir && !e.path.is_symlink() && !SKIP.contains(&e.path.file_name().unwrap_or_default().to_string_lossy().to_lowercase().as_str()) {
+            if e.dir && !e.path.is_symlink() && !skip.contains(&e.path.file_name().unwrap_or_default().to_string_lossy().to_lowercase().as_str()) {
                 next.push_back(e.path);
             }
         }

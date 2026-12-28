@@ -103,6 +103,9 @@ pub const ALL: &[Tool] = tools! {
     big "side_job" "Start another job that runs at the same time as this one, with a brain of its own. For a request that holds jobs which don't need each other. Returns at once. The user hears its result by itself, so don't wait for it." ["title" "string" "Two to five words, such as: New models on Hugging Face" true, "job" "string" "The whole job in the user's words, with everything it needs from this talk: names, links, what they want to get" true]
     big "schedule" "Do a job later, repeat it, or watch a web page for changes. Not for a plain reminder or timer." ["task" "string" "The whole job, clear without this talk" true, "at" "string" "Once: YYYY-MM-DD HH:MM. Repeating: HH:MM, with days" false, "days" "string" "every day, weekdays, or such as mon,thu" false, "every" "integer" "Or minutes between runs, 15 or more" false, "url" "string" "Page to watch: the job runs only when it changed" false]
     big "schedules" "List the scheduled jobs, or pause, resume or delete one." ["action" "string" "list, pause, resume or delete" true, "number" "integer" "Its number in the list" false]
+    big "find_duplicates" "Find files that are in a folder more than once, compared by what is in them." ["path" "string" "The folder" true]
+    big "notes_todo" "List the open to-dos in the user's Markdown or Obsidian notes, with numbers for notes_done, and the notes' own rules. One call is enough for what they have to do." ["folder" "string" "Full path of the notes. Leave out for the open Obsidian vault" false, "words" "string" "Only to-dos with all these words, such as a person or a project" false]
+    big "notes_done" "Tick off to-dos and add lines in those notes, all in one call. It asks the user itself." ["done" "steps" "Each one {number, text, note}: its number from notes_todo, its first words copied from there, and how it was solved if somebody said so" false, "add" "steps" "Each one {file, under, text}: the note as notes_todo writes it, the heading or line it goes under or nothing for the end, and the line as it should stand there" false, "folder" "string" "Full path of the notes, if notes_todo was given one" false]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -167,6 +170,8 @@ pub struct Hands {
     /// How many letters an answer of a tool may have.
     pub room: usize,
     pub past: Past,
+    /// The to-dos he was shown, by number.
+    pub todos: crate::notes::Seen,
     /// The mouse and the keyboard. Jobs have them for one step, then it is the next one's turn.
     pub turn: Arc<Mutex<()>>,
     make: Maker,
@@ -175,7 +180,7 @@ pub struct Hands {
 }
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
-        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), turn: Default::default(), make, desk: None, web: None }
+        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), todos: Default::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// Made only when a window is needed for the first time.
     pub fn desk(&mut self) -> Res<&mut dyn Desk> {
@@ -229,6 +234,7 @@ impl Hands {
         self.screen.forget();
         self.known.clear();
         self.kept.clear();
+        self.todos = Default::default();
         self.picture = None;
     }
     /// An address can carry your words to a stranger. So one that he made up is shown to you, once he has read something of yours.
@@ -254,7 +260,7 @@ fn link(a: &Args) -> Result<Url, String> {
     Url::parse(&t).ok().filter(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| h.contains('.') || h == "localhost" || h.starts_with('['))).ok_or("That is no link to a web page.".into())
 }
 /// These read something of yours, or a stranger's words on your screen.
-const YOURS: &[&str] = &["read_file", "search_files", "list_folder", "find_files", "run_command", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
+const YOURS: &[&str] = &["read_file", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
 const WINDOWS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
 /// These need the mouse, the keyboard or the window in front, so only one job at a time does them.
 const HANDS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "quit_app", "arrange_window"];
@@ -282,6 +288,7 @@ pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
         "read_file" => h.room * 2,
         "search_files" => h.room * 11 / 6,
         "run_command" => h.room * 7 / 6,
+        "notes_todo" => h.room * 3 + 2000,
         _ => h.room,
     };
     let r = if HANDS.contains(&name) { h.step(|h| act(h, name, a, asked)).unwrap_or("Stopped before it was his turn. Nothing was done.".into()) } else { act(h, name, a, asked) };
@@ -431,6 +438,12 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             front.step(&format!("Looking in {}", short(&at("path"))));
             files::list(&at("path"), &a.text("kind"))
         }
+        "find_duplicates" => {
+            front.step(&format!("Looking for files that are there twice in {}", short(&at("path"))));
+            crate::twice::find(&at("path"), &h.stop)
+        }
+        "notes_todo" => crate::notes::list(h, a),
+        "notes_done" => crate::notes::done(h, a),
         "find_files" => {
             front.step(&format!("Looking for {}", a.text("name")));
             files::find(&a.text("name"), &home("folder"))

@@ -33,6 +33,21 @@ pub fn now() -> Pc {
 pub fn now() -> Pc {
     Pc { cores: cores(), ..Default::default() }
 }
+/// Your name as the PC shows it, or the one you sign in with.
+pub fn me() -> String {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Security::Authentication::Identity::{GetUserNameExW, NameDisplay};
+        let (mut b, mut n) = ([0u16; 256], 256u32);
+        if unsafe { GetUserNameExW(NameDisplay, Some(windows::core::PWSTR(b.as_mut_ptr())), &mut n) } != 0 {
+            let s = String::from_utf16_lossy(&b[..(n as usize).min(256)]).trim_end_matches('\0').trim().to_string();
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default()
+}
 /// Seconds since 1970.
 pub fn unix() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
