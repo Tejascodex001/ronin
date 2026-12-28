@@ -3,17 +3,13 @@ import SQLite3
 
 /// Hands coding jobs to the T3 Code app through its own `t3` command. Reading its lists changes nothing there.
 enum T3 {
-    struct Account: Identifiable, Hashable, Sendable { var id: String, name: String, home: String? }
     struct Project: Sendable { var id: String, title: String, path: String }
     struct Thread: Sendable { var id: String, title: String, status: String, account: String, model: String, waiting: Bool, settled: Bool, when: Date }
     struct Trouble: LocalizedError { let text: String; var errorDescription: String? { text } }
     nonisolated(unsafe) static var cli = NSHomeDirectory() + "/.local/bin/t3"   // the test mode puts a stand-in here
     static let data = Agents.home + "/.t3/userdata/"
 
-    /// The Claudes set up in T3 Code. The first one has no name of its own there.
-    @MainActor static func accounts() -> [Account] { pretend ?? Logins.more(.claude, accounts("claudeAgent", "Claude 1")) }
-    nonisolated(unsafe) static var pretend: [Account]?   // the test mode puts made-up ones here
-    /// The same for another program, such as "codex". Without T3 Code there is one account: the normal login of that program.
+    /// The logins of one program, such as "codex", that are set up there. Without T3 Code there is one: the normal login of that program.
     static func accounts(_ driver: String, _ plain: String) -> [Account] {
         guard let d = FileManager.default.contents(atPath: data + "settings.json"), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let all = j["providerInstances"] as? [String: [String: Any]] else { return [Account(id: driver, name: plain, home: nil)] }
         let l = all.filter { $0.value["driver"] as? String == driver && $0.value["enabled"] as? Bool != false }.map { k, v in
@@ -39,7 +35,6 @@ enum T3 {
     }
     /// A Claude gets the model picked in Settings; the others the one picked for them, or else their usual one.
     @MainActor static func model(_ w: Worker, _ cfg: Config) -> Worker.Model { w.claude ? .init(id: cfg.coderModel, name: Claude.modelName(cfg.coderModel)) : w.models.first { $0.id == cfg.coderModel } ?? w.models[0] }
-    @MainActor static func account(_ id: String) -> Account? { accounts().first { $0.id == id } }
 
     /// Projects, the one used last first. T3's command has no list of them, so this reads its database without writing.
     static func projects() -> [Project] {
@@ -99,7 +94,7 @@ enum T3 {
         // "Give it to Antigravity": a name the user said decides, and one that isn't there is said and not replaced.
         let w = Mac.key(who), same = all.filter { Mac.key($0.name) == w || Mac.key($0.id) == w }, fit = w.isEmpty ? [] : !same.isEmpty ? same : all.filter { Mac.key($0.name).contains(w) || w.contains(Mac.key($0.name)) }, named = fit.count == 1 ? fit[0] : nil
         if !w.isEmpty, fit.isEmpty { return "\(who) is not signed in in T3 Code. There are: \(all.map(\.name).joined(separator: ", ")). Ask the user." }
-        var coder = named ?? all.first { $0.id == b.coder?.account } ?? all.first { $0.id == r.cfg.coder } ?? all[0]
+        var coder = named ?? all.first { $0.id == b.coder?.account } ?? all.first { "claude:" + $0.id == r.cfg.coding } ?? all.first { $0.id == r.cfg.coder } ?? all[0]
         guard let tid = await r.choose("Which thread in \(p.title)?", [.init(id: "new", title: "New thread", note: "\(coder.name) · \(model(coder, r.cfg).name)")] + ts.map { .init(id: $0.id, title: $0.title, note: note($0)) }, detail: "The task: " + task.prefix(400) + (task.count > 400 ? "…" : "")) else { return Tools.no }
         if tid == "new", named == nil, !all.contains(where: { $0.id == b.coder?.account }), r.cfg.coding == "ask" || fit.count > 1, all.count > 1 {
             guard let id = await r.choose("Who does it?", (fit.isEmpty ? all : fit).map { .init(id: $0.id, title: $0.name, note: model($0, r.cfg).name) }), let a = all.first(where: { $0.id == id }) else { return Tools.no }; coder = a

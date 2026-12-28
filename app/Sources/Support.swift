@@ -6,6 +6,7 @@ struct Config: Codable {
     var minds = Mind.first()
     var coder = "claudeAgent", coderModel = "claude-opus-5-6"   // for new T3 Code threads, and for coding here
     var coding = "ask"       // who does the programming: "ask" me which Claude, "same" brain as everything else, or the id of one
+    var long = "ask"         // the same for long jobs, and when he is stuck
     var listen = true        // opening him also switches the microphone on, hands-free
     var spot: [Double]? = nil   // where you dragged the icon to
     var speak = false        // most people would rather read
@@ -51,6 +52,7 @@ struct Config: Codable {
         metallic = try c.decodeIfPresent(Bool.self, forKey: .metallic) ?? z.metallic
         coder = try c.decodeIfPresent(String.self, forKey: .coder) ?? z.coder
         coderModel = try c.decodeIfPresent(String.self, forKey: .coderModel) ?? z.coderModel
+        long = try c.decodeIfPresent(String.self, forKey: .long) ?? z.long
         coding = try c.decodeIfPresent(String.self, forKey: .coding) ?? z.coding
         listen = try c.decodeIfPresent(Bool.self, forKey: .listen) ?? z.listen
         spot = try c.decodeIfPresent([Double].self, forKey: .spot)
@@ -221,3 +223,6 @@ enum Trail {
         let first = result.components(separatedBy: "\n")[0].components(separatedBy: "now reads:")[0]; add("  \(name) \(args) -> \(quiet && first.count > 60 ? "\(result.count) characters" : String(first.prefix(160))) (\(String(format: "%.1f", took))s)")
     }
 }
+
+/// A login of a program such as Claude Code: its name for you, and the folder it lives in, or nil for the normal one.
+struct Account: Identifiable, Hashable, Sendable { var id: String, name: String, home: String? }

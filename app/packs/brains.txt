@@ -1,0 +1,8 @@
+How much an AI model can take on: 1 single questions, 3 everyday work, 4 long jobs and programming, 5 the hardest ones.
+A line is a number and words that are in the model's name. The first line that fits counts. A model that isn't here is a 3 on a server and a 1 on this Mac.
+How well a model really did on this Mac counts more than this list, see Brains.swift.
+1 (?:^|[^\d.])[0-4](?:\.\d+)?b\b
+2 (?:^|[^\d.])(?:[5-9]|1\d)b\b
+3 \b(?:haiku|flash|mini|nano|luna|lite|small|air)\b
+5 \b(?:opus|fable)\b|gpt-?5|\bpro\b
+4 \b(?:sonnet|codex|chatgpt|deepseek|kimi|glm|coder|large|max|plus)\b

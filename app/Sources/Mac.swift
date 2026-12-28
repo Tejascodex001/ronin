@@ -59,6 +59,39 @@ enum Mac {
         for i in 0..<a.count { var last = r[0]; r[0] = i + 1; for j in 0..<b.count { let t = r[j + 1]; r[j + 1] = min(t + 1, r[j] + 1, last + (a[i] == b[j] ? 0 : 1)); last = t } }
         return r[b.count]
     }
+    /// The pages of System Settings with the words people use for them. macOS opens each by its own address, which is sure and takes no clicking.
+    private static let pages: [(words: String, id: String)] = [
+        ("wi-? ?fi|wireless|wlan", "com.apple.wifi-settings-extension"), ("bluetooth", "com.apple.BluetoothSettings"), ("network|ethernet|internet", "com.apple.Network-Settings.extension"), ("vpn", "com.apple.NetworkExtensionSettingsUI.NESettingsUIExtension"),
+        ("battery|power|energy|low power", "com.apple.Battery-Settings.extension"), ("storage|disk space", "com.apple.settings.Storage"), ("(?:software )?updates?", "com.apple.Software-Update-Settings.extension"), ("about(?: this mac)?", "com.apple.SystemProfiler.AboutExtension"),
+        ("airdrop(?: and handoff)?|handoff", "com.apple.AirDrop-Handoff-Settings.extension"), ("login items|startup items", "com.apple.LoginItems-Settings.extension"), ("languages?(?: and region)?|region", "com.apple.Localization-Settings.extension"), ("date(?: and time)?|time|time ?zone|clock", "com.apple.Date-Time-Settings.extension"),
+        ("sharing", "com.apple.Sharing-Settings.extension"), ("time machine|backups?", "com.apple.Time-Machine-Settings.extension"), ("accessibility", "com.apple.Accessibility-Settings.extension"), ("appearance|dark mode", "com.apple.Appearance-Settings.extension"),
+        ("control cent(?:er|re)|menu bar", "com.apple.ControlCenter-Settings.extension"), ("(?:desktop(?: and)? )?dock|desktop|stage manager|hot corners", "com.apple.Desktop-Settings.extension"), ("displays?|screen|monitor|resolution|brightness", "com.apple.Displays-Settings.extension"), ("wallpaper|background|screen ?saver", "com.apple.Wallpaper-Settings.extension"),
+        ("siri(?: and apple intelligence)?|apple intelligence", "com.apple.Siri-Settings.extension"), ("spotlight", "com.apple.Spotlight-Settings.extension"), ("notifications?", "com.apple.Notifications-Settings.extension"), ("sounds?|audio|volume", "com.apple.Sound-Settings.extension"),
+        ("focus|do not disturb", "com.apple.Focus-Settings.extension"), ("screen time", "com.apple.Screen-Time-Settings.extension"), ("lock screen", "com.apple.Lock-Screen-Settings.extension"), ("privacy(?: and security)?|security", "com.apple.settings.PrivacySecurity.extension"),
+        ("touch id(?: and password)?|fingerprint", "com.apple.Touch-ID-Settings.extension"), ("users?(?: and groups)?|accounts?", "com.apple.Users-Groups-Settings.extension"), ("internet accounts", "com.apple.Internet-Accounts-Settings.extension"), ("keyboard|dictation|shortcuts?", "com.apple.Keyboard-Settings.extension"),
+        ("mouse", "com.apple.Mouse-Settings.extension"), ("track ?pad", "com.apple.Trackpad-Settings.extension"), ("printers?(?: and scanners?)?|scanners?", "com.apple.Print-Scan-Settings.extension"), ("apple (?:id|account)|icloud", "com.apple.systempreferences.AppleIDSettings")]
+    static func page(_ said: String) -> URL? {
+        let t = said.lowercased().replacingOccurrences(of: "&", with: "and").replacing(regex: "^(?:the|my) | (?:settings?|preferences|page|pane|options)$", with: "").trimmed
+        return pages.first { t.groups("^(?:\($0.words))$") != nil }.flatMap { URL(string: "x-apple.systempreferences:" + $0.id) }
+    }
+    /// The title of its window is read back: a page this Mac doesn't have, such as the mouse's with no mouse there, leaves the old one standing.
+    static func openPage(_ u: URL, _ name: String) async -> String {
+        if Config.trial != nil { return "Opening \(name)." }
+        func title() -> String? {
+            guard let a = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first else { return nil }
+            var w: AnyObject?, t: AnyObject?; let e = AXUIElementCreateApplication(a.processIdentifier); AXUIElementSetMessagingTimeout(e, 0.5)
+            guard AXUIElementCopyAttributeValue(e, "AXFocusedWindow" as CFString, &w) == .success || AXUIElementCopyAttributeValue(e, "AXMainWindow" as CFString, &w) == .success, let w else { return nil }
+            AXUIElementCopyAttributeValue(w as! AXUIElement, "AXTitle" as CFString, &t); return (t as? String).flatMap { $0.isEmpty ? nil : $0.components(separatedBy: " – ")[0] }
+        }
+        let id = String(u.absoluteString.dropFirst("x-apple.systempreferences:".count)), words = pages.first { $0.id == id }?.words ?? "", was = title()
+        guard NSWorkspace.shared.open(u) else { return "System Settings didn't open." }; var now: String?
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .milliseconds(120)); now = title(); guard let n = now else { continue }
+            if n.lowercased().replacingOccurrences(of: "\u{2011}", with: "-").replacingOccurrences(of: "&", with: "and").groups("(?:\(words))") != nil { return "The \(n) settings are open." }
+        }
+        guard let now else { return AXIsProcessTrusted() ? "System Settings is opening." : "System Settings is open at \(name)." }
+        return now == was ? "This Mac shows no \(name) page right now, maybe because there is no such device. System Settings still shows \(now)." : "System Settings is open at \(now)."
+    }
     static func openApp(_ name: String, show: Bool = true) async -> String {
         let a: (name: String, url: URL)
         switch named(name) { case .one(let n, let u): a = (n, u); case .several(let l): return "Several apps fit \"\(name)\": \(l.map(\.name).joined(separator: ", ")). Nothing was opened. Use the full name, and ask the user if it isn't clear which one."; case .none: return "I can't find an app called \(name)." }
@@ -86,7 +119,7 @@ enum Mac {
     }
 
     // MARK: web and files
-    static let sites = ["youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "github": "https://github.com", "google": "https://www.google.com", "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai", "instagram": "https://www.instagram.com", "reddit": "https://www.reddit.com", "linkedin": "https://www.linkedin.com", "netflix": "https://www.netflix.com", "twitter": "https://x.com", "x": "https://x.com", "whatsapp": "https://web.whatsapp.com", "spotify": "https://open.spotify.com", "googlecalendar": "https://calendar.google.com", "googledrive": "https://drive.google.com", "amazon": "https://www.amazon.in", "wikipedia": "https://en.wikipedia.org", "hackernews": "https://news.ycombinator.com"]
+    static let sites = ["youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "github": "https://github.com", "google": "https://www.google.com", "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai", "instagram": "https://www.instagram.com", "reddit": "https://www.reddit.com", "linkedin": "https://www.linkedin.com", "netflix": "https://www.netflix.com", "twitter": "https://x.com", "x": "https://x.com", "whatsapp": "https://web.whatsapp.com", "spotify": "https://open.spotify.com", "googlecalendar": "https://calendar.google.com", "googledrive": "https://drive.google.com", "amazon": Web.amazon, "wikipedia": "https://en.wikipedia.org", "hackernews": "https://news.ycombinator.com"]
     static func site(_ s: String) -> URL? {
         if let u = sites[key(s)] ?? sites[key(s.lowercased().replacing(regex: "^(?:the|my) | (?:web ?site|web ?page|site|page)$", with: ""))] { return URL(string: u) }
         let t = s.lowercased().replacing(regex: "^(?:the |a )?(?:web ?site|web ?page|site|page) ", with: "").replacingOccurrences(of: " dot ", with: ".").trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
@@ -98,6 +131,12 @@ enum Mac {
         guard Web.allowed(u) else { return "I only open http and https links." }
         if Config.trial != nil { print("  opened: \(u.absoluteString)"); return "Opening \(u.host() ?? "the page")." }
         return NSWorkspace.shared.open(u) ? "Opening \(u.host() ?? "the page")." : "The browser didn't open it."
+    }
+    /// In the browser the user named, when it isn't the usual one.
+    @MainActor static func openURL(_ u: URL, in name: String) async -> String? {
+        guard Web.allowed(u), let a = app(name), let id = Bundle(url: a.url)?.bundleIdentifier, Screen.isBrowser(id), a.url != NSWorkspace.shared.urlForApplication(toOpen: u) else { return nil }
+        if Config.trial != nil { return openURL(u) }
+        do { _ = try await NSWorkspace.shared.open([u], withApplicationAt: a.url, configuration: NSWorkspace.OpenConfiguration()); return "Opened \(u.host() ?? "the page") in \(a.name). The browser_ tools and do_steps on pages work in the usual browser only: here use look_at_screen with app \"\(a.name)\", or read_page for its words." } catch { return "\(a.name) didn't open it: \(error.localizedDescription)" }
     }
     /// Opens a page without bringing the browser forward, for a job he does himself.
     static func openBehind(_ u: URL) async -> String {
@@ -200,7 +239,7 @@ enum Mac {
     static let browserNames: [String] = NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!).filter { (Bundle(url: $0)?.object(forInfoDictionaryKey: "NSUserActivityTypes") as? [String])?.contains("NSUserActivityTypeBrowsingWeb") == true }.map { $0.deletingPathExtension().lastPathComponent.lowercased() }
     static func currentPage(_ b: Brain) async -> (url: String, text: String)? {
         guard let id = browser() else { return nil }
-        let r = await run("/usr/bin/osascript", ["-e", browserScript(id)], timeout: 45); guard r.code == 0 else { return nil }
+        let r = await Tabs.tell(id, browserScript(id), 45); guard r.code == 0 else { return nil }
         let parts = r.out.split(separator: "\n", maxSplits: 2, omittingEmptySubsequences: false).map(String.init); guard let u = parts.first, u.hasPrefix("http") else { return nil }
         let title = parts.count > 1 ? parts[1] : "", body = parts.count > 2 ? parts[2].trimmed : ""
         if body.count > 40, body != "missing value" { return (u, title + "\n\n" + body) }

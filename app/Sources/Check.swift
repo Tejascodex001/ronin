@@ -67,6 +67,15 @@ enum Check {
         guard let d = did.last(where: { $0.name == "blender" }) else { return nil }
         let l = d.result.components(separatedBy: "\n").filter { ["- In the air", "- These touched", "- Hidden inside", "- Sinks into", "- Cut off at the edge", "- Leaves the camera", "- The camera does not see"].contains(where: $0.hasPrefix) }; return l.isEmpty ? nil : l.joined(separator: "\n")
     }
+    /// They want something in front of their eyes: "show me the comments", "scroll down to the reviews". "Show me how" wants words.
+    static func sees(_ asked: String) -> Bool { asked.groups("\\b(?:show me|let me see|scroll|take me|bring me|bring up|jump to|go to)\\b(?! (?:how|what|why|a (?:way|summary|list|plan|draft)|your)\\b)") != nil || opens(asked) }
+    static func opens(_ asked: String) -> Bool { asked.groups("(?:^|[,.] ?|\\b(?:and|then|please|you|to|ronin) )open (?:up )?(?:the|a|an|my|this|that|its) ") != nil }
+    /// Anything that puts something into view, or is no mere look.
+    static func shown(_ d: Did) -> Bool { (!looks.contains(d.name) || ["scroll", "point_out"].contains(d.name)) && !["Nothing ", "Not scrolled", "The arguments were not", Tools.no, Outside.no, Tools.settings, Tools.locked].contains(where: d.result.hasPrefix) }
+    /// He looked at the window or page, and only told what is there.
+    static func only(_ did: [Did], _ asked: String) -> Bool { did.contains { ["browser_page", "look_at_screen"].contains($0.name) || $0.name == "read_page" && opens(asked) } && !did.contains(where: shown) }
+    static let unseen = "(The app: the user has not seen that answer yet. They want to SEE it, and you only read the page: browser_page also gives what is far below, out of sight, so \"it is there already\" is no proof. If it is on this page or in this window, bring it into view now, with scroll {\"to\":\"words of its heading\"}, and say what is in view. If they asked you to open something and you only read it, open it for them now, a page with open_url. If it was a question for you to answer in words, give the answer again.)"
+    static let silent = "(The app: you stopped without a word, and the user is waiting. If you can't tell whether it worked, look once with a tool. Then say in one short sentence what is done, or what is missing.)"
     static let unproven = "(The app: the user has not seen that answer yet. It says something was changed, but nothing has been changed since they asked: no file, no window, no setting. If they want a change, make it now with the tools and look at the result. If it isn't needed or can't be done, say that plainly.)"
     static func fine(_ s: String) -> Bool { s.trimmed.groups("^[\"'*(]*ok(?:ay)?[\"'*).!]*$") != nil }
 

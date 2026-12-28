@@ -29,7 +29,7 @@ import SwiftUI
         Hand.busy = { [weak ronin] in ronin?.working == true || Lend.shared.busy }
         Marks.busy = { [weak ronin] in ronin?.busy == true || ronin?.voice.busy == true }
         #if RONIN_TEST
-        if args.contains(where: { ["--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--hears", "--mends", "--tool", "--guard", "--terminal-rule", "--apart", "--compose", "--heard", "--plain", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--pretend", "--connections", "--rights", "--day-test", "--letter"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--learn", "--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--hears", "--mends", "--tool", "--guard", "--link", "--terminal-rule", "--apart", "--compose", "--heard", "--plain", "--instant", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--clicks", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--pretend", "--connections", "--rights", "--day-test", "--letter"].contains($0) }) { Task { await headless() }; return }
         #endif
         #if RONIN_TEST
         let shown = args.contains("--demo") || args.contains("--film")
@@ -159,7 +159,7 @@ import SwiftUI
         Knowhow.folder = ProcessInfo.processInfo.environment["RONIN_KNOWHOW"].map { URL(filePath: $0) }
         if let t = value("--t3") { T3.cli = t }
         ronin.picks = value("--pick")?.components(separatedBy: "|") ?? []
-        if args.contains("--lists") { for a in T3.accounts() { print("account", a.id, "|", a.name) }; for p in T3.projects().prefix(5) { print("project", p.title, "|", p.path) } }
+        if args.contains("--lists") { for a in Logins.claudes() { print("account", a.id, "|", a.name) }; for p in T3.projects().prefix(5) { print("project", p.title, "|", p.path) } }
         if let f = value("--words") { Words.file = URL(filePath: f) }
         if let u = value("--voice-url") { ronin.cfg.voiceFrom = "server"; ronin.cfg.voiceURL = u; ronin.cfg.voiceName = value("--voice") ?? ""; let k = ProcessInfo.processInfo.environment["RONIN_TEST_KEY"]; if let k, let b = Speech.base(u) { print("key kept:", VoiceKey.set(k, b) ?? "true", VoiceKey.get(b) == k) }; defer { if k != nil, let b = Speech.base(u) { VoiceKey.set("", b); print("key gone:", VoiceKey.get(b) == nil) } }; print("address", Speech.base(u)?.absoluteString ?? "not valid"); do { print("voices", try await Speech.voices(ronin.cfg).prefix(5)) } catch { print("voices:", error.localizedDescription) } }
         if args.contains("--mac-voice") { ronin.cfg.voiceFrom = "mac" }
@@ -214,15 +214,19 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
             let l = ["DeepSeek", "Claude 1", "Claude 2 (a.b)", "Claude 3 (c.d)"].enumerated().map { i, n -> Switch.Door in var m = i == 0 ? Mind.deepseek("http://127.0.0.1:1/v1") : .claude("\(i)"); m.id = n; m.name = n; return .init(title: n, note: "", mind: m) }
             guard let w = Switch.hear(args[i + 1], names: l.map(\.title)) else { print("NOTHING"); continue }
             func f(_ n: String) -> String { let r = Switch.find(n, l); return r.doors.map { $0.title.components(separatedBy: " (")[0] }.joined(separator: "/") + (r.model.map { " " + $0 } ?? "") }
-            print({ switch w.kind { case .to(let n): "TO " + f(n); case .any: "ANY"; case .back: "BACK"; case .coding(let n): "CODING " + f(n) } }() + (w.once ? " ONCE" : "") + (w.job.isEmpty ? "" : " | " + w.job))
+            print({ switch w.kind { case .to(let n): "TO " + f(n); case .any: "ANY"; case .back: "BACK"; case .coding(let n): "CODING " + f(n); case .long(let n): "LONG " + f(n) } }() + (w.once ? " ONCE" : "") + (w.job.isEmpty ? "" : " | " + w.job))
         }
         if args.contains("--day-test") { print(await Day.test(ronin.brain)) }
         for (i, x) in args.enumerated() where x == "--letter" && i + 3 < args.count { let l = Tools.letter(to: args[i + 1], args[i + 2], args[i + 3], handler: value("--as")); print(l.0?.absoluteString ?? "no link", l.web, l.cut) }
         if args.contains("--rights") { print("calendar \(EKEventStore.authorizationStatus(for: .event).rawValue), reminders \(EKEventStore.authorizationStatus(for: .reminder).rawValue), contacts \(CNContactStore.authorizationStatus(for: .contacts).rawValue) (0 not asked yet, 2 no, 3 yes), test calendars left: \((Mac.store.calendars(for: .event) + Mac.store.calendars(for: .reminder)).filter { $0.title == "Ronin Test" }.count)") }   // asks nobody
+        for (i, x) in args.enumerated() where x == "--instant" && i + 1 < args.count { let t = args[i + 1].lowercased().replacing(regex: "[.!?]+$", with: ""); print(Web.onSite(t).map { "SITE \($0.absoluteString)" } ?? Screen.moment(t).map { "TIME \($0)" } ?? "-", "|", args[i + 1]) }
         for (i, x) in args.enumerated() where x == "--plain" && i + 1 < args.count { print(Tools.plain(args[i + 1]) ? "PLAIN" : "SERIOUS") }
         for (i, x) in args.enumerated() where x == "--apart" && i + 1 < args.count { print(Side.apart(args[i + 1], beside: value("--beside") ?? "") ? "BESIDE" : "SAME  ", args[i + 1], "|", Side.name(args[i + 1])) }
         for (i, x) in args.enumerated() where x == "--terminal-rule" && i + 1 < args.count { let c = args[i + 1]; print({ if case .block = Guard.shown(c) { return "BLOCK" }; return Screen.simple(c) ? "RUNS " : "ASKS " }(), Guard.knocks(c) ? "KNOCK" : "     ", c) }
         for (i, x) in args.enumerated() where x == "--compose" && i + 2 < args.count { print(Compose.project(args[i + 2], Mac.path(args[i + 1])) == nil ? "ALONE" : "COVERED") }
+        for (i, x) in args.enumerated() where x == "--link" && i + 3 < args.count {   // what you asked | a page he had open | the new address
+            let b = Brain(ronin); b.hear(args[i + 1]); b.trust([args[i + 2]]); print(Outside.hisWords(URL(string: args[i + 3])!, b) ? "FREE" : "ASKS", args[i + 3])
+        }
         for (i, x) in args.enumerated() where x == "--guard" && i + 1 < args.count { print({ switch Guard.verdict($0) { case .run: "RUNS "; case .ask: "ASKS "; case .block: "BLOCK" } }(args[i + 1]), args[i + 1]) }
         if args.contains("--tools"), let d = try? JSONSerialization.data(withJSONObject: Tools.all.map(\.schema), options: [.prettyPrinted, .sortedKeys]) { print(String(decoding: d, as: UTF8.self)) }
         if let s = value("--said") { ronin.brain.hear(s) }
@@ -231,6 +235,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         for (i, x) in args.enumerated() where x == "--pretend" && i + 1 < args.count { print("pretend ->", Knowhow.pretend(args[i + 1])) }
         for (i, x) in args.enumerated() where x == "--tool" && i + 2 < args.count { print("\(args[i + 1]) ->", (await Tools.call(args[i + 1], args[i + 2], ronin.brain)).prefix(Int(value("--cut") ?? "") ?? 400)) }
         if args.contains("--job") { Knowhow.end() }
+        if let f = value("--learn"), let t = try? String(contentsOfFile: f, encoding: .utf8) { Learn.rehearse(t); exit(0) }
         // The remote control for the phone, on this Mac alone: "--remote PORT --remote-folder DIR". Lines on stdin steer it, see Remote.say.
         if let p = value("--remote").flatMap({ UInt16($0) }), let d = value("--remote-folder") {
             ronin.waits = true; Remote.shared.trial(ronin, p, URL(filePath: d)); try? await Task.sleep(for: .milliseconds(300)); print("REMOTE", Remote.shared.place ?? "-", Remote.shared.trouble); print("READY")
@@ -247,6 +252,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         }
         // "--talk A|2|B" says A, waits two seconds and cuts in with B, like a person would.
         if args.contains("--waits") { ronin.waits = true }
+        if args.contains("--hand") { ronin.cfg.small = SmallModel(from: "ours"); Sense.shared.wake(ronin.cfg.small); await Sense.shared.ahead(ronin.brain, ronin.cfg.small); try? await Task.sleep(for: .seconds(4)) }
         if let t = value("--talk") {
             let t0 = Date(); func at() -> String { String(format: "%.1fs", Date().timeIntervalSince(t0)) }
             for x in t.components(separatedBy: "|") {
@@ -266,7 +272,7 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         func json<T: Decodable>(_ f: String, _ t: T.Type) -> T? { value(f).flatMap { try? JSONDecoder().decode(t, from: Data(contentsOf: URL(filePath: $0))) } }
         if let k = json("--keys", [String: String].self) { Keys.fake = k }; if let c = value("--config") { ronin.cfg = Config.load(URL(filePath: c)) }
         if args.contains("--show-config"), let d = { let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]; return try? e.encode(ronin.cfg) }() { print(String(decoding: d, as: UTF8.self)) }
-        Claude.fake = value("--claude-exe"); if let l = value("--accounts") { T3.pretend = l.components(separatedBy: ",").map { T3.Account(id: $0, name: $0, home: nil) } }; if let c = value("--coding") { ronin.cfg.coding = c }; Codex.fake = value("--codex-exe"); if let t = value("--tailscale") { Near.tailscale = [t] }
+        Claude.fake = value("--claude-exe"); if let l = value("--accounts") { Logins.pretend = l.components(separatedBy: ",").map { Account(id: $0, name: $0, home: nil) } }; if let c = value("--coding") { ronin.cfg.coding = c }; if let c = value("--long") { ronin.cfg.long = c }; Codex.fake = value("--codex-exe"); if let t = value("--tailscale") { Near.tailscale = [t] }
         if let b = value("--brain") { var m = mine.first { $0.id == "deepseek" } ?? .deepseek(b); m.url = b; m.on = true; if let x = value("--model"), value("--claude") == nil { m.model = x }; ronin.cfg.minds.append(m) }
         if let l = json("--minds", [Mind].self) { ronin.cfg.minds += l }
         if let c = value("--claude") { var m = Mind.claude(c, value("--model") ?? "claude-haiku-5-5"); m.ask = mine.first { $0.kind == .claude }?.ask ?? "never"; ronin.cfg.minds.append(m) }
@@ -302,6 +308,15 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
             // Made-up brains, so the test is the same on every Mac.
             let doors = [Switch.Door(title: "DeepSeek", note: "", mind: Mind.deepseek("http://localhost:1/v1"))] + (1...3).map { Switch.Door(title: "Claude \($0)", note: "", mind: Mind.claude("c\($0)", "")) }
             for l in ((try? String(contentsOfFile: f, encoding: .utf8)) ?? "").split(separator: "\n") { let t = Date(), r = await Sense.shared.read(String(l), doors, ronin.cfg.small, wait: 20); print("sense\t\(l)\t\(r.map { "\($0.act)" } ?? "other")\t\(Int(Date().timeIntervalSince(t) * 1000))") }; Sense.shared.quit()
+        }
+        // "--clicks LIST": each line "window file|what was said", in the folder of LIST. Only says what the hand would do there; nothing is done.
+        if let f = value("--clicks") {
+            let p = SmallModel(from: "ours"), d = URL(filePath: f).deletingLastPathComponent(); _ = await Sense.shared.hand("hello", "", p); try? await Task.sleep(for: .seconds(4))
+            for l in ((try? String(contentsOfFile: f, encoding: .utf8)) ?? "").split(separator: "\n") {
+                let x = l.split(separator: "|", maxSplits: 2).map(String.init); guard x.count > 1, let w = try? String(contentsOf: d.appending(path: x[0] + ".txt"), encoding: .utf8) else { continue }
+                let t = Date(), r = await Sense.shared.hand(x[1], w, p), ms = Int(Date().timeIntervalSince(t) * 1000); var risky = false; if case .click(_, let n)? = r?.hand { risky = Private.final(n) || Screen.serious(n) }
+                print("click\t\(l)\t\(r.map { $0.sure < 0.8 ? "unsure" : risky ? "risky: \($0.hand)" : "\($0.hand)" } ?? "none")\t\(ms)")
+            }; Sense.shared.quit()
         }
         if args.contains("--near") { if let p = value("--ports") { Near.ports = p.components(separatedBy: ",").compactMap { Int($0).map { ($0, "Model server") } } }; for f in await Near.look() { print("found", f.name, "|", f.place, "|", f.url, "|", f.models.joined(separator: ", ")) } }
         // Whether a key survives an update: "make" with one build, "read" with the next. macOS may not put up a question while this runs.

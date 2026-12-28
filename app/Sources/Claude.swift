@@ -30,18 +30,20 @@ import Foundation
 
     /// Nothing was said in this session yet.
     private var blank = false
+    /// Whether there is a stronger brain it can hand a job to.
+    var asks = false
     /// Starts the session while the user is still talking. No question is asked, so it costs nothing; it saves most of a second.
-    func wake(account: T3.Account, model: String, effort: String, system: String) {
-        let k = account.id + "|" + model + "|" + effort + "|" + Connect.mark; guard turn == nil, !winding else { return }
+    func wake(account: Account, model: String, effort: String, system: String) {
+        let k = account.id + "|" + model + "|" + effort + "|" + Connect.mark + (asks ? "|asks" : ""); guard turn == nil, !winding else { return }
         if k != key || pid == nil { quit(); guard (try? start(account, model, effort, system)) != nil else { return }; key = k; blank = true; send(["type": "control_request", "request_id": "start", "request": ["subtype": "initialize"]]) }
         rest()
     }
     /// Answers one message. `earlier` is the talk so far, used only when a new session has to start.
     /// Cancelling the task cuts the answer off but keeps the session, so Claude still knows what was said and done.
-    func ask(_ text: String, earlier: String, account: T3.Account, model: String, effort: String = "low", system: String, brain: Brain, picture: Data? = nil, chunk: @escaping (String) -> Void) async throws {
+    func ask(_ text: String, earlier: String, account: Account, model: String, effort: String = "low", system: String, brain: Brain, picture: Data? = nil, chunk: @escaping (String) -> Void) async throws {
         idle?.cancel()
         // The answer before this one was cut off: Claude needs a moment to put it down.
-        let since = Date(), k = account.id + "|" + model + "|" + effort + "|" + Connect.mark; while winding, k == key, pid != nil, Date().timeIntervalSince(since) < 4 { try await Task.sleep(for: .milliseconds(15)) }
+        let since = Date(), k = account.id + "|" + model + "|" + effort + "|" + Connect.mark + (asks ? "|asks" : ""); while winding, k == key, pid != nil, Date().timeIntervalSince(since) < 4 { try await Task.sleep(for: .milliseconds(15)) }
         try Task.checkCancellation()
         let early = blank && k == key && pid != nil && !winding, fresh = !early && (k != key || pid == nil || winding); blank = false; if fresh { quit(); try start(account, model, effort, system); key = k }
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
@@ -77,7 +79,7 @@ import Foundation
     }
 
     /// Whether Claude Code is there and signed in, and which models this login may use. No question is asked, so it costs nothing.
-    static func look(_ a: T3.Account) async -> (trouble: String?, models: [Wire.Model]) {
+    static func look(_ a: Account) async -> (trouble: String?, models: [Wire.Model]) {
         guard here else { return ("Claude Code isn't installed on this Mac.", []) }
         let s = await run(exe, ["auth", "status"], timeout: 15, clean: true, env: a.home.map { ["CLAUDE_CONFIG_DIR": $0] } ?? [:])
         if let j = (try? JSONSerialization.jsonObject(with: Data(s.out.utf8))) as? [String: Any], j["loggedIn"] as? Bool == false { return ("\(a.name) is signed out. Sign in under \"Your accounts\" in Settings, Brain, or type \"claude\" in Terminal.", []) }
@@ -90,7 +92,7 @@ import Foundation
         }
         return (r.err.trimmed.isEmpty ? nil : explain(r.err.trimmed, a.name).text, [])
     }
-    private func start(_ a: T3.Account, _ model: String, _ effort: String, _ system: String) throws {
+    private func start(_ a: Account, _ model: String, _ effort: String, _ system: String) throws {
         guard FileManager.default.isExecutableFile(atPath: Claude.exe) else { throw Trouble(text: "Claude Code isn't installed on this Mac. Get it from Anthropic, sign in there once, and try again.") }
         let room = Config.dir.appending(path: "empty"); try? FileManager.default.createDirectory(at: room, withIntermediateDirectories: true)
         let q = Process(), i = Pipe(), o = Pipe(), e = Pipe(), errs = Buffer(); errors = errs
@@ -145,7 +147,7 @@ import Foundation
         let q = m["params"] as? [String: Any] ?? [:]
         switch m["method"] as? String ?? "" {
         case "initialize": reply(["protocolVersion": q["protocolVersion"] ?? "2025-06-18", "capabilities": ["tools": [String: Any]()], "serverInfo": ["name": "ronin", "version": "1"]])
-        case "tools/list": reply(["tools": Tools.all.filter { $0.name != "coding_brain" }.map(\.mcp)]); ready = true; if let t = turn { speak(t) }
+        case "tools/list": reply(["tools": Tools.all.filter { asks || $0.name != "stronger_brain" }.map(\.mcp)]); ready = true; if let t = turn { speak(t) }
         case "tools/call":
             func answer(_ s: String, _ picture: Data? = nil) { reply(["content": [["type": "text", "text": String(s.prefix(Tools.room(q["name"] as? String ?? "")))]] + (picture.map { [["type": "image", "data": $0.base64EncodedString(), "mimeType": "image/jpeg"]] } ?? [])]) }
             guard let t = turn else { return answer("Stopped by the user.") }
@@ -156,6 +158,7 @@ import Foundation
                 await before?.value
                 let s = await Tools.call(tool, args, t.brain), pic = t.brain.picture; t.brain.picture = nil; t.running -= 1
                 guard let self, self.turn === t, !Task.isCancelled else { return }
+                if t.brain.next != nil { return t.out.finish(throwing: Switch.Handed()) }
                 // Sent before the tool's answer, so that Claude finds both at its next step.
                 if let w = t.brain.between() { self.send(["type": "user", "message": ["role": "user", "content": w], "parent_tool_use_id": NSNull(), "session_id": ""]) }
                 self.heard = Date(); answer(s, pic)

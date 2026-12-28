@@ -111,28 +111,50 @@ def _():
     for q, x in [('Why was the bridge moved?', 'It was moved because of the river.'), (f'Fix the typo in {f}', 'There is no typo in it, so I left it as it is.'), ('Write a short poem about rain', 'I made this: rain, rain.')]: o = ask(q, x); assert doubt not in o, o; has(o, x)
     shutil.rmtree(d)
 def heard(*l):
-    a = [app, '--quiet']; [a.extend(['--heard', x]) for x in l]; return [x for x in subprocess.run(a, capture_output=True, text=True, timeout=60).stdout.split('\n') if re.match('TO|ANY|BACK|CODING|NOTHING', x)]
+    a = [app, '--quiet']; [a.extend(['--heard', x]) for x in l]; return [x for x in subprocess.run(a, capture_output=True, text=True, timeout=60).stdout.split('\n') if re.match('TO|ANY|BACK|CODING|LONG|NOTHING', x)]
 @test('switching brains: what counts as a wish to switch, and what does not')
 def _():
     c = 'Claude 1/Claude 2/Claude 3'
     want = {'switch to Claude 2': 'TO Claude 2', 'Switch the model to Claude three.': 'TO Claude 3', 'ok ronin, switch to clause 3 please': 'TO Claude 3', 'switch to cloud two': 'TO Claude 2', 'switch to deep seek': 'TO DeepSeek', 'go back to DeepSeek': 'TO DeepSeek', 'use deep sick': 'TO DeepSeek', 'switch to Dipsik': 'TO DeepSeek', 'Can, you switch to Deep Seek?': 'TO DeepSeek', 'Can you change the model to deep sickk?': 'TO DeepSeek', 'to... Hey, I told you to switch to Deep Seek model, right?': 'TO DeepSeek',
         'switch model to something else': 'ANY', 'switch model': 'ANY', 'change the model please': 'ANY', 'switch to another model': 'ANY', 'can you switch the brain?': 'ANY', 'switch to Claude': 'TO ' + c, 'use opus': 'TO ' + c + ' claude-opus-5-6', 'switch to Claude Sonnet 5.6': 'TO ' + c + ' claude-sonnet-5-6', 'switch back': 'BACK',
         'use Claude 2 to fix the login bug': 'TO Claude 2 ONCE | fix the login bug', 'Switch to Claude 1 and fix the tests in ~/x': 'TO Claude 1 | fix the tests in ~/x', 'fix the tests in ~/x, use Claude 2': 'TO Claude 2 ONCE | fix the tests in ~/x', 'read my mail using deepseek for this': 'TO DeepSeek ONCE | read my mail', 'ask Claude 3 to review my code': 'TO Claude 3 ONCE | to review my code',
-        'use Claude 3 for coding': 'CODING Claude 3', 'use deepseek for all coding jobs from now on': 'CODING DeepSeek',
+        'use Claude 3 for coding': 'CODING Claude 3', 'use deepseek for all coding jobs from now on': 'CODING DeepSeek', 'use Claude 2 for long jobs': 'LONG Claude 2', 'use DeepSeek for hard tasks from now on': 'LONG DeepSeek',
         **{x: 'NOTHING' for x in ['compare Claude and DeepSeek', 'write a bot using Claude', 'use the DeepSeek API in my app', 'switch to Chrome', 'switch to the cloud tab', 'use Claude API to build a chat', 'switch the model to opus in config.json', 'open Claude', 'what is Claude 2?', 'how do I switch the model in Cursor', 'integrate my app with Claude', 'use cloud storage for the backup', 'switch off the lights', 'change the model of the car in my essay', 'go to claude.ai', 'which model are you?', 'did Claude finish?', 'ask Claude code for the status of the thread', 'use Claude in T3 to fix it']}}
     o = subprocess.run([app, '--quiet', '--heard', 'Use Claude 2 for this: run\n  def f():\n    return  1', '--heard', 'run\n  def f():\n    return  1\nuse DeepSeek for this'], capture_output=True, text=True, timeout=60).stdout; assert o.count('run\n  def f():\n    return  1') == 2, o
     got = heard(*want); assert len(got) == len(want), got; bad = [(q, w, g) for (q, w), g in zip(want.items(), got) if w != g]; assert not bad, '\n'.join(map(str, bad))
 def two(*ask, mode='ok', picks=(), more=(), first='script', url=None, order=1, **k):
     p = f'{tmp}/claude-{mode}'; shutil.copy(here + '/fake_claude.py', p); os.chmod(p, 0o755); m = [mind(first, name='DeepSeek', url=url)] + [{'id': 'claude', 'kind': 'claude', 'name': 'Claude', 'account': 'Claude 1', 'model': 'claude-sonnet-5-6', 'ask': 'never'}][::order]
     return ronin(m, *ask, more=['--claude-exe', p, '--accounts', 'Claude 1,Claude 2,Claude 3', *[x for y in picks for x in ('--pick', y)], *more], **k)
-hand = 'Fix the bug SCRIPT ' + json.dumps([['coding_brain', {'found': 'it is in a.py'}], 'I did it myself.'])
+hand = 'Fix the bug SCRIPT ' + json.dumps([['stronger_brain', {'kind': 'code', 'found': 'it is in a.py'}], 'I did it myself.'])
 @test('programming goes to the Claude you pick, and you are asked once')
 def _():
-    o = two(hand, 'Fix the next bug SCRIPT ' + json.dumps([['coding_brain', {}], 'I did it myself.']), picks=['Claude 3']); has(o, 'Which Claude for this coding job?', 'Stay with DeepSeek', 'handed over to Claude 3', 'claude-opus-5-6 high', 'it is in a.py'); assert o.count('Which Claude') == 1 and o.count('handed over to Claude 3') == 2 and 'RONIN (DeepSeek)' not in o, o
+    o = two(hand, 'Fix the next bug SCRIPT ' + json.dumps([['stronger_brain', {'kind': 'code'}], 'I did it myself.']), picks=['Claude 3']); has(o, 'This is a programming job. I recommend Claude 1. Shall I use it?', 'Stay with DeepSeek', 'handed over to Claude 3', 'claude-opus-5-6 high', 'it is in a.py'); assert o.count('I recommend') == 1 and o.count('handed over to Claude 3') == 2 and 'RONIN (DeepSeek)' not in o, o
+@test('a long job: a stronger brain is recommended, you are asked once, and the answer is kept')
+def _():
+    long = 'Go through all my notes and write a report SCRIPT ' + json.dumps([['stronger_brain', {'kind': 'long', 'found': 'there are 80 notes'}], 'I did it myself.'])
+    o = two(long, long, picks=['yes']); has(o, 'This is a long job. I recommend Claude 1. Shall I use it?', 'handed over to Claude 1', 'claude-opus-5-6', 'because it is a long job', 'there are 80 notes'); assert o.count('I recommend') == 1 and o.count('handed over') == 2, o
+    o = two(long, long, picks=['no']); has(o, 'RONIN (DeepSeek): I did it myself.'); assert o.count('I recommend') == 1 and 'handed over' not in o, o
+    o = two(long, more=['--long', 'claude:Claude 3']); has(o, 'handed over to Claude 3'); assert 'I recommend' not in o, o
+    o = two(long, more=['--long', 'same']); assert 'I recommend' not in o and 'handed over' not in o, o
+    # Your own word about the brain comes first, and closing the question settles nothing.
+    o = two('use DeepSeek for this: ' + long); assert 'I recommend' not in o and 'handed over' not in o, o
+    o = two(long, long); assert o.count('I recommend') == 1 and 'handed over' not in o, o
+@test('the tool for a stronger brain is there only when there is one')
+def _():
+    names = lambda: [[t['function']['name'] for t in b.get('tools', [])] for b in posts()]
+    two('say hi SCRIPT ["Hi."]'); assert all('stronger_brain' in n for n in names() if n), names(); ronin([mind('script', name='One')], 'say hi SCRIPT ["Hi."]', more=['--coding', 'same', '--long', 'same']); assert names() and not any('stronger_brain' in n for n in names()), names()
+@test('a job that turns out long: reminded once of the stronger brain, and not when there is none')
+def _():
+    steps = 'Merge the sheets SCRIPT ' + json.dumps([['run_command', {'command': f'date;pwd;:{i}'}] for i in range(9)] + ['Done.'], separators=(',', ':'))
+    o = two(steps); assert o.count('reminded of the stronger brain') == 1, o; o = two(steps, more=['--coding', 'same', '--long', 'same']); assert 'reminded of' not in o, o
+@test('"open the article": reading it unseen is not enough')
+def _():
+    o = ronin([mind('script')], 'Open the page about example domains and tell me what it says SCRIPT ' + json.dumps([['read_page', {'url': 'https://example.com'}], 'It is for examples.', 'It is for examples, really.'])); has(o, 'only read, not shown')
+    o = ronin([mind('script')], 'What does the page about example domains say SCRIPT ' + json.dumps([['read_page', {'url': 'https://example.com'}], 'It is for examples.', 'OK'])); assert 'only read, not shown' not in o, o
 @test('programming stays here when you say so, or when the settings do')
 def _():
-    o = two(hand, picks=['Stay with DeepSeek']); has(o, 'RONIN (DeepSeek): I did it myself.'); o = two(hand, more=['--coding', 'same']); has(o, 'RONIN (DeepSeek): I did it myself.'); assert 'Which Claude' not in o, o
-    o = two(hand, more=['--coding', 'claude:Claude 2']); has(o, 'handed over to Claude 2', 'RONIN (Claude 2'); assert 'Which Claude' not in o, o
+    o = two(hand, picks=['Stay with DeepSeek']); has(o, 'RONIN (DeepSeek): I did it myself.'); o = two(hand, more=['--coding', 'same']); has(o, 'RONIN (DeepSeek): I did it myself.'); assert 'I recommend' not in o, o
+    o = two(hand, more=['--coding', 'claude:Claude 2']); has(o, 'handed over to Claude 2', 'RONIN (Claude 2'); assert 'I recommend' not in o, o
 @test('you switch, and back')
 def _():
     o = two('switch to Claude 2', 'hello there', 'use DeepSeek for this: say hi SCRIPT ["Hi from DeepSeek."]', 'hello again', 'switch back', 'say hi SCRIPT ["Hi again."]'); has(o, 'Claude 2 is answering now', 'Hi from DeepSeek.', 'Hi again.'); has(o, 'RONIN (DeepSeek): Back to DeepSeek.'); assert o.count('RONIN (Claude 2') == 3, o

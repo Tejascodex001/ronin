@@ -75,7 +75,7 @@ import SwiftUI
     /// Results to show, unless the answer they belong to was cut off.
     func found(_ h: [Hit]) { if Side.now != nil { return }; if !Task.isCancelled, quietBrain == nil { hits = h } }
     var userTalking: Bool { live && !heard.isEmpty }
-    func show(_ v: Bool) { hide?.cancel(); if v, !headless { brain.wake(cfg); Sense.shared.wake(cfg.small) }; if open != v { open = v; onOpen?(v) } }
+    func show(_ v: Bool) { hide?.cancel(); if v, !headless { brain.wake(cfg); Sense.shared.wake(cfg.small); if !open { Task { await Sense.shared.ahead(brain, cfg.small) } } }; if open != v { open = v; onOpen?(v) } }
     /// The names in the window in front go to the recogniser, again and again while you talk, for the window may change.
     private func listenFor() { guard !headless || Config.only != nil else { return }; Task { let l = await Screen.glance(); ear.expect(l) } }
     private func settle() {
@@ -301,6 +301,7 @@ import SwiftUI
             // Anything longer is a new instruction, so it counts as a no and he does the new thing.
             guard text.split(separator: " ").count > 2 else { return set(.asking) }
         }
+        if text.groups("^(?:no|wrong|undo|not that|that.?s (?:not|wrong)|that is (?:not|wrong))\\b") != nil { Learn.wrong(); Brains.wrong() }
         if Date().timeIntervalSince(guessed) < 20, text.groups("^(?:no|not|wrong|undo|i (?:said|did ?n.?t|meant?)|that.?s not|why did)\\b") != nil { Trail.add("  the small model may have guessed wrong: \(text.prefix(100))"); guessed = .distantPast }
         let old = latest; cut(); if let m = middle, Date().timeIntervalSince(m.at) < 60 { brain.doubt += m.note }; middle = nil; log = []; asked = Date(); self.far = far; show(true); you = text; by = ""; set(.thinking)
         job = Task {
@@ -319,15 +320,16 @@ import SwiftUI
     func work(_ text: String) async {
         smile?.cancel(); glad = false; defer { brain.doubt = "" }
         var text = text; let (said, job) = await brain.turn(text, cfg); if Task.isCancelled { return }; if let said { Trail.add("ASKED \(text)"); Trail.add("  \(said)"); brain.beside(text, said); tell(said); return }; text = job
-        if let s = Knowhow.teach(text) { tell(s); return }
+        if let s = Knowhow.teach(text) ?? Learn.told(text) { tell(s); return }
         if Config.only == nil, let done = await quick(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); brain.beside(text, done); tell(done); return }
         if Config.only == nil, let done = await sensed(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); brain.beside(text, done); tell(done); return }; if Task.isCancelled { return }
+        if Config.only == nil, let done = await handy(text) { Trail.add("ASKED \(text)"); Trail.add("  \(done.prefix(160))"); brain.beside(text, done); tell(done); return }; if Task.isCancelled { return }
         guard hasBrain else {
             tell((cfg.minds.isEmpty ? "I don't have a brain to think with yet. Pick one in Settings, Brain." : "All my brains are switched off in Settings.") + " I can still open apps and sites, search the web, find files, set reminders, take notes, and control sound."); return
         }
         do {
-            try await brain.answer(text + Knowhow.begin(text), cfg) { [weak self] c in self?.stream(c) }
-            try Task.checkCancellation(); Knowhow.end(); later = brain.overheard(reply); if let l = later { Trail.add("  this was left out, so it comes next: \(l.prefix(200))"); if headless { print("  left out, so it comes next:", l) } }; flush(); Trail.add("  SAID \(reply.prefix(300))"); if reply.trimmed.isEmpty { tell(brain.acted ? "I stopped without an answer, so I can't say that it worked. Please have a look, or ask me to check." : "I have no answer to that. Say it once more, please.") }; if brain.acted { pleased() }
+            try await brain.answer(text + Knowhow.begin(text) + Learn.begin(text), cfg) { [weak self] c in self?.stream(c) }
+            try Task.checkCancellation(); Knowhow.end(); Learn.end(reply); Brains.did(brain.mind, brain.job, good: !Learn.failed(reply), secs: Int(Date().timeIntervalSince(brain.began))); later = brain.overheard(reply); if let l = later { Trail.add("  this was left out, so it comes next: \(l.prefix(200))"); if headless { print("  left out, so it comes next:", l) } }; flush(); Trail.add("  SAID \(reply.prefix(300))"); if reply.trimmed.isEmpty { tell(brain.acted ? "I stopped without an answer, so I can't say that it worked. Please have a look, or ask me to check." : "I have no answer to that. Say it once more, please.") }; if brain.acted { pleased() }
         } catch is CancellationError {} catch {
             if Task.isCancelled { return }
             unsaid = ""
@@ -429,6 +431,8 @@ import SwiftUI
     func pick(_ id: String?) { choice = nil; if reply.hasPrefix("I don't see that one.") { reply = "" }; asker = nil; filter = ""; picked?.resume(returning: id); picked = nil }
     static func match(_ said: String, _ all: [Option]) -> Option? {
         let t = said.lowercased().replacing(regex: "[.!?]+$", with: "").replacing(regex: "^(?:(?:please|use|pick|choose|open|take|in|on|the|project|thread|option|number) )+|(?: (?:one|project|thread|please))+$", with: "").trimmed
+        // "Shall I use it?" with a way to stay as it is.
+        if all.last?.id == "" { if said.groups("(?i)^(?:yes|yeah|yep|sure|ok(?:ay)?|please do|go ahead|do it|do that|use it|fine)\\b") != nil { return all[0] }; if said.groups("(?i)^(?:no|nope|don.?t|stay|leave it|keep)\\b") != nil { return all.last } }
         if all.first?.id == "new", said.groups("\\bnew\\b") != nil { return all[0] }
         let words = ["one": 1, "first": 1, "two": 2, "to": 2, "second": 2, "three": 3, "third": 3, "four": 4, "for": 4, "fourth": 4, "five": 5, "fifth": 5, "six": 6, "sixth": 6, "seven": 7, "seventh": 7, "eight": 8, "eighth": 8, "nine": 9, "ninth": 9, "ten": 10, "tenth": 10]
         let k = Mac.key(t.isEmpty ? said : t), names = all.map { Mac.key($0.title) }
@@ -518,10 +522,17 @@ import SwiftUI
         if hasBrain, t.groups("\\bthen\\b|(?:,| and| &) (?:also |please )?(?:tell|show|find|search|look|open|play|click|type|write|send|make|read|check|go|remind|set|ask)\\b") != nil { return nil }
         if t.groups("^(what(?:'s| is) the time|what time is it|time)$") != nil { let f = DateFormatter(); f.dateFormat = "h:mm a"; return "It's \(f.string(from: Date()))." }
         if t.groups("^(what(?:'s| is) (?:the date|today's date)|what day is it(?: today)?)$") != nil { let f = DateFormatter(); f.dateFormat = "EEEE, d MMMM"; return "It's \(f.string(from: Date()))." }
+        if t.groups("\\b(?:and|then|which|cheapest|best) ?(?:then )?(?:buy|order|add|compare|choose|pick|sort|filter|give|say|read|put|save|is|are|one)?\\b.*\\b(?:it|them|me|one|first|results?|cheapest|best)\\b") == nil, let u = Web.onSite(t) { step("Searching on \(u.host()?.replacing(regex: "^www\\.", with: "") ?? "the site")"); let r = await Tabs.show(u); return r.hasPrefix("Opened") || r.hasPrefix("Changed") || r.hasPrefix("Opening") ? "Here are the results on \(u.host()?.replacing(regex: "^www\\.", with: "") ?? "the site")." : r }
+        // "Open the wifi settings": macOS has an address for each page. "The settings of this video" is none of them and stays with the brain.
+        if let g = t.groups("^(?:open|show me|show|go to|take me to|bring up)(?: up)? (?:the |my )?(.+?) (?:settings|preferences)(?: page)?(?: (?:in|on|of) (?:the |my |this )?(?:mac|computer|system settings))?$"), let u = Mac.page(g[1]) { step("Opening the \(g[1]) settings"); return await Mac.openPage(u, g[1]) }
+        // "Skip to 2 minutes", "go back ten seconds": the video in front, at once. With no video there the brain looks what is meant.
+        if !far, Config.only == nil, let to = Screen.moment(t), Mac.browser(mine: true) != nil { let r = await Screen.player(brain, to: to, speed: nil, subtitles: ""); if r.groups("shows no YouTube|is no YouTube|is no time|No browser|shows no window") == nil { return r.replacing(regex: "^The player is at (\\S+) of .*$", with: "It's at $1 now.") } }
         if let g = t.groups("^(?:open|show me|show) (?:me )?(?:a |the )?(?:(?:web|google|internet) )?search(?: results)? (?:for|on|about) (.+)$") { step("Opening a search"); return await Tabs.show(Web.searchPage(g[1])) }
         if let g = t.groups("^(?:open up|bring up|pull up|fire up|start up|open|launch|start) (.+)$") ?? (Mac.exact(t) ? ["", t] : nil) {
             let named = g[1].groups(" app$") != nil
             if browser(g[1]), let id = Mac.browser(mine: true), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) { let n = u.deletingPathExtension().lastPathComponent; step("Opening \(n)"); return await Mac.openApp(n) }
+            // "Open Bluetooth" is the page of the settings, not "Bluetooth File Exchange".
+            if !Mac.exact(g[1]), Mac.app(g[1]) != nil, let u = Mac.page(g[1]) { step("Opening the \(g[1]) settings"); return await Mac.openPage(u, g[1]) }
             if let a = Mac.app(g[1]) { step("Opening \(a.name)"); return await Mac.openApp(a.name) }
             // More than one fits: you say which, he never guesses.
             if case .several(let l) = Mac.named(g[1]), let id = await choose("Which one?", l.prefix(9).map { .init(id: $0.name, title: $0.name) }) { step("Opening \(id)"); return await Mac.openApp(id) } else if case .several = Mac.named(g[1]) { return "All right, nothing opened." }

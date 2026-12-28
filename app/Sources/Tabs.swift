@@ -8,6 +8,18 @@ import AppKit
     /// The way that worked for a browser. They don't share one language: a script a browser doesn't understand isn't started at all.
     private static var ways: [String: Int] = [:]
 
+    /// Asks the browser something. While a menu of a page is open it answers nobody, for a minute or longer. So when it stays silent and a menu of its own hangs there, that menu is closed.
+    static func tell(_ id: String, _ script: String, _ timeout: Double) async -> Ran {
+        let look = Task { @MainActor in
+            for wait in [2.5, 4.0] {
+                try? await Task.sleep(for: .seconds(wait)); if Task.isCancelled { return }
+                guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.processIdentifier, Screen.menuOpen(pid) else { continue }
+                Trail.add("  a menu held the browser up, closed it"); Screen.escape(pid)
+            }
+        }
+        let r = await run("/usr/bin/osascript", ["-e", script], timeout: timeout); look.cancel(); return r
+    }
+
     static func quoted(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").filter { !$0.isNewline } + "\"" }
     static func opening(_ id: String, _ u: URL, front: Bool = true, focus: Bool = true) -> [String] {
         // Once the tab is there the script must not fail any more, or the page would be opened a second time some other way.
@@ -25,7 +37,7 @@ import AppKit
         guard let id = Mac.browser(mine: true), id.groups("^[A-Za-z0-9.-]+$") != nil, !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return false }
         let l = opening(id, u, front: front, focus: focus); guard ways[id] != -1 else { return false }
         for i in ways[id].map({ [$0] }) ?? Array(l.indices) {
-            let r = await run("/usr/bin/osascript", ["-e", l[i]], timeout: 20); if r.code == 0 { ways[id] = i; made = r.out.trimmed; if !made.isEmpty { own.insert(made) }; return true }
+            let r = await tell(id, l[i], 20); if r.code == 0 { ways[id] = i; made = r.out.trimmed; if !made.isEmpty { own.insert(made) }; return true }
             if Task.isCancelled { return true }
             // No window, not allowed (-1743), or no answer in time: other words won't help. Anything else means that it doesn't know these.
             guard r.out.groups("\\((?:9001|-1743|-1712|-600)\\)") == nil, r.code > 0 else { return false }
@@ -41,7 +53,26 @@ import AppKit
     private static func filled(_ u: URL) async -> Bool {
         guard let d = blank, Date().timeIntervalSince(d) < 90 else { return false }; blank = nil
         guard let (id, tabs, _) = await open(), let t = tabs.first(where: { $0.front && $0.window == 1 }), t.url.isEmpty || t.url == "missing value" || t.url.groups("^(?:about:blank|[a-z-]+://(?:newtab|new-tab|new-tab-page|startpage)/?|favorites://)") != nil else { return false }
-        let r = await run("/usr/bin/osascript", ["-e", on(id, t, "set URL of t to \(quoted(u.absoluteString))\nactivate")], timeout: 20); if !t.id.isEmpty, r.out.contains("done") { own.insert(t.id); made = t.id }; return r.out.contains("done")
+        let r = await tell(id, on(id, t, "set URL of t to \(quoted(u.absoluteString))\nactivate"), 20); if !t.id.isEmpty, r.out.contains("done") { own.insert(t.id); made = t.id }; return r.out.contains("done")
+    }
+    /// The page in front with only a setting changed: another moment of the video, another order of the list, a filter. That is no new page, so it needs no second tab, also when the first one is the user's.
+    static func alike(_ a: URL, _ b: URL) -> Bool {
+        func bare(_ u: URL) -> String { (u.host() ?? "").lowercased().replacing(regex: "^(?:www|m)\\.", with: "") + (u.path().isEmpty ? "/" : u.path()) }
+        func said(_ u: URL) -> [String: String] { Dictionary((URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, ($0.value ?? "").replacingOccurrences(of: "+", with: " ").lowercased()) }, uniquingKeysWith: { $1 }) }
+        let x = said(a), y = said(b); guard bare(a) == bare(b), x != y || a.fragment() != b.fragment() else { return false }
+        // What the page is about must be the same: which video, which search.
+        let about = ["v", "q", "k", "query", "search", "search_query", "id", "list", "p", "_nkw"]; guard about.allSatisfy({ x[$0] == y[$0] || $0 == "list" && y[$0] == nil }) else { return false }
+        return about.contains { x[$0] != nil } || !x.isEmpty && x.keys.contains { y[$0] != nil }
+    }
+    private static func turned(_ u: URL) async -> Bool {
+        guard u.query() != nil, let (id, tabs, _) = await open(), let t = tabs.first(where: { $0.front && $0.window == 1 }), let now = URL(string: t.url), alike(now, u) else { return false }
+        return await turn(id, t, u)
+    }
+    private static func turn(_ id: String, _ t: Tab, _ u: URL) async -> Bool { (await tell(id, on(id, t, "set URL of t to \(quoted(u.absoluteString))\nactivate"), 20)).out.contains("done") }
+    /// Another address for the tab in front.
+    static func go(_ change: (URL) -> URL?) async -> Bool {
+        guard let (id, tabs, _) = await open(), let t = tabs.first(where: { $0.front && $0.window == 1 }), let now = URL(string: t.url), let u = change(now) else { return false }
+        return await turn(id, t, u)
     }
     private static func again(_ u: URL, front: Bool) async -> Bool {
         guard let h = u.host(), let l = last, l.host == h, Date().timeIntervalSince(l.at) < 300 else { return false }
@@ -51,7 +82,7 @@ import AppKit
         guard let t = same.first(where: { $0.front && $0.window == 1 }) ?? same.first(where: { !made.isEmpty && $0.id == made }) else { Trail.add("  same tab: none of his own of that site"); return false }
         let go = "set URL of t to \(quoted(u.absoluteString))\n"; var said = ""
         for act in t.front && t.window == 1 ? [""] + acts : acts {
-            let r = await run("/usr/bin/osascript", ["-e", on(id, t, go + act + (front ? "\nactivate" : ""))], timeout: 20); if r.out.contains("done") { return true }; if Task.isCancelled { return true }; said = r.out + r.err
+            let r = await tell(id, on(id, t, go + act + (front ? "\nactivate" : "")), 20); if r.out.contains("done") { return true }; if Task.isCancelled { return true }; said = r.out + r.err
         }
         Trail.add("  same tab: \(said.trimmed.prefix(160))"); return false
     }
@@ -59,6 +90,7 @@ import AppKit
     static func show(_ u: URL, front: Bool = true) async -> String {
         guard Web.allowed(u), Config.trial == nil else { return Mac.openURL(u) }
         let h = u.host() ?? "the page", tail = front ? "" : " The browser stays behind the user's window. browser_page reads it."
+        if front, await turned(u) { last = u.host().map { ($0, Date()) }; return "Changed the page of \(h) that is in front. No new tab was needed." }
         let same = await again(u, front: front); defer { last = u.host().map { ($0, Date()) } }; if same { return "Opened it in the tab of \(h) that was there already." + tail }
         if front, await filled(u) { return "Opened \(h) in the new tab." }
         if await fresh(u, front: front) { return "Opened \(h) in a new tab." + tail }
@@ -72,7 +104,7 @@ import AppKit
         guard let (id, tabs, _) = await open(), let t = tabs.first(where: { $0.front && $0.window == 1 }) else { return await fresh(u, front: false) ? "Opened \(h) in a new tab." : await Mac.openBehind(u) }
         guard await fresh(u, front: false, focus: false) else { return Task.isCancelled ? "Stopped by the user." : await Mac.openBehind(u) }
         // Most browsers go to a new tab by themselves.
-        if let now = await open(), now.tabs.first(where: { $0.front && $0.window == 1 })?.id != t.id || t.id.isEmpty { for act in acts where (await run("/usr/bin/osascript", ["-e", on(id, t, act)], timeout: 20)).out.contains("done") { break } }
+        if let now = await open(), now.tabs.first(where: { $0.front && $0.window == 1 })?.id != t.id || t.id.isEmpty { for act in acts where (await tell(id, on(id, t, act), 20)).out.contains("done") { break } }
         return "Opened \(h) in a tab in the background. The user still sees \"\(t.title.prefix(60))\". To read it use read_page with its link."
     }
 
@@ -121,7 +153,7 @@ import AppKit
     }
     static func open() async -> (id: String, tabs: [Tab], windows: [Window])? {
         guard let id = Mac.browser(mine: true).flatMap({ NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty ? nil : $0 }) ?? Mac.browser(), id.groups("^[A-Za-z0-9.-]+$") != nil else { return nil }
-        let r = await run("/usr/bin/osascript", ["-e", listing(id)], timeout: 45); guard r.code == 0 else { return nil }
+        let r = await tell(id, listing(id), 45); guard r.code == 0 else { return nil }
         let (t, w) = parse(r.out); return (id, t, w)
     }
     static func text(_ t: [Tab], _ w: [Window]) -> String {
@@ -164,7 +196,7 @@ import AppKit
             let q = said.lowercased().trimmed, w = windows.count > 1 ? windows.filter { $0.name.lowercased().contains(q) } : []
             guard w.count == 1, !q.isEmpty else { return "Nothing was closed: no tab fits \"\(said)\". Open now:\n" + text(tabs, windows) }
             guard await b.ronin.confirm("Close this browser window?", w[0].name) else { return Tools.no }; b.ronin.step("Closing a browser window")
-            let r = await run("/usr/bin/osascript", ["-e", "tell application id \(quoted(id))\nif (name of window \(w[0].index)) is not \(quoted(w[0].name)) then return \"gone\"\nclose window \(w[0].index)\nreturn \"done\"\nend tell"], timeout: 20)
+            let r = await tell(id, "tell application id \(quoted(id))\nif (name of window \(w[0].index)) is not \(quoted(w[0].name)) then return \"gone\"\nclose window \(w[0].index)\nreturn \"done\"\nend tell", 20)
             return r.out.contains("done") ? "Closed the window \"\(w[0].name)\"." : "That window didn't close."
         }
         // "This extra tab" is one he opened, not a page the user had.
@@ -173,7 +205,7 @@ import AppKit
         guard l.count == 1 || all else { return "Nothing was closed: \(l.count) tabs fit. Say which, or set all to true if the user wants all of them closed:\n" + text(l, []) }
         guard await b.ronin.confirm(l.count == 1 ? "Close this tab?" : "Close these \(l.count) tabs?", l.map(\.title).joined(separator: "\n")) else { return Tools.no }
         b.ronin.step(l.count == 1 ? "Closing a tab" : "Closing \(l.count) tabs"); var done: [String] = []
-        for t in l.reversed() { if (await run("/usr/bin/osascript", ["-e", on(id, t, "close t")], timeout: 20)).out.contains("done") { done.append(t.title) }; if Task.isCancelled { break } }   // from the back, so the numbers of the others stay right
+        for t in l.reversed() { if (await tell(id, on(id, t, "close t"), 20)).out.contains("done") { done.append(t.title) }; if Task.isCancelled { break } }   // from the back, so the numbers of the others stay right
         guard !done.isEmpty else { return "That tab didn't close." }
         let left = await open().map { "\nThat is done and needs no checking. Still open:\n" + text($0.tabs, $0.windows) } ?? ""
         return "Closed: " + done.joined(separator: ", ") + "." + left
@@ -183,7 +215,7 @@ import AppKit
         let l = match(said, tabs); guard let t = l.first else { return "No tab fits \"\(said)\". Open now:\n" + text(tabs, windows) }
         guard l.count == 1 else { return "\(l.count) tabs fit. Say which:\n" + text(l, []) }; b.ronin.step("Going to a tab")
         for act in acts {
-            let r = await run("/usr/bin/osascript", ["-e", on(id, t, act + "\nactivate")], timeout: 20)
+            let r = await tell(id, on(id, t, act + "\nactivate"), 20)
             if r.code == 0 { return r.out.contains("done") ? "Now in front: \(t.title)." : "That tab is gone." }; if Task.isCancelled { return "Stopped by the user." }
         }
         return "This browser doesn't let me pick a tab. Use look_at_screen."
@@ -191,7 +223,7 @@ import AppKit
     /// "Go to YouTube": the tab that is open already, else a new one.
     static func visit(_ u: URL) async -> String {
         guard Config.trial == nil, let h = u.host()?.replacing(regex: "^www\\.", with: ""), let (id, tabs, _) = await open(), let t = tabs.first(where: { URL(string: $0.url)?.host()?.replacing(regex: "^www\\.", with: "") == h }) else { return await show(u) }
-        for act in acts where (await run("/usr/bin/osascript", ["-e", on(id, t, act + "\nactivate")], timeout: 20)).out.contains("done") { return "\(t.title) was open already in \(Mac.browserName ?? "your browser"). It's in front now." }
+        for act in acts where (await tell(id, on(id, t, act + "\nactivate"), 20)).out.contains("done") { return "\(t.title) was open already in \(Mac.browserName ?? "your browser"). It's in front now." }
         return await show(u)
     }
     private static let acts = ["focus t", "select t", "set active tab index of w to j\nset index of w to 1", "set current tab of w to t\nset index of w to 1"]

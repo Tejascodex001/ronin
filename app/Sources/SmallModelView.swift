@@ -82,7 +82,7 @@ struct StartPage: View {
             VStack(alignment: .leading, spacing: 4) { Text("Welcome. You choose what Ronin runs on.").font(.headline); Text("Each part can be changed at any time. Only a brain is needed.").foregroundStyle(.secondary) }
             part("1. Brain", r.cfg.minds.isEmpty ? "Understands you and does the work. A login you have, a key, or a model of your own." : r.cfg.minds.map(\.name).joined(separator: ", "), !r.cfg.minds.isEmpty, .brain)
             part("2. Voice and ears", r.cfg.speak ? "He speaks. The voice can be his, your Mac's or your own server's." : "He listens on this Mac and answers in writing. He can also speak, with the voice you like.", true, .voice)
-            part("3. Coding", T3.workers().isEmpty ? "Not needed. With T3 Code he can hand big jobs to Claude, ChatGPT and others." : "Big jobs go to the programs you have in T3 Code.", !T3.workers().isEmpty, .coding)
+            if Packs.has("T3 Code") { part("3. Coding", T3.workers().isEmpty ? "Not needed. With T3 Code he can hand big jobs to Claude, ChatGPT and others." : "Big jobs go to the programs you have in T3 Code.", !T3.workers().isEmpty, .coding) }
         }
         SmallModelView(r: r)
         EyesView()

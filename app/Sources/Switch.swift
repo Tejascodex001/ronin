@@ -4,7 +4,7 @@ import Foundation
 /// Understood here and not by a brain, so it works at once, and also when the brain you want to leave is slow or gone.
 @MainActor enum Switch {
     struct Door { var title: String, note: String, mind: Mind }
-    struct Wish { var kind: Kind, job = "", once = false, front = false; enum Kind { case to(String), any, back, coding(String) } }
+    struct Wish { var kind: Kind, job = "", once = false, front = false; enum Kind { case to(String), any, back, coding(String), long(String) } }
     /// Goes to the coding brain. Thrown to leave the one that is answering.
     struct Handed: Error {}
 
@@ -15,7 +15,7 @@ import Foundation
     }
     static func claudes(_ cfg: Config) -> [Door] {
         let set = cfg.minds.first { $0.kind == .claude }; guard Claude.here, set != nil || cfg.minds.isEmpty == false else { return [] }
-        return T3.accounts().map { a in
+        return Logins.claudes().map { a in
             var m = Mind.claude(a.id, cfg.coderModel.hasPrefix("claude") ? cfg.coderModel : Config().coderModel); m.id = "claude:" + a.id; m.name = a.name.groups("claude") == nil ? "Claude, \(a.name)" : a.name; m.ask = (set ?? cfg.minds.first(where: \.on))?.ask ?? "serious"
             return Door(title: m.name, note: Claude.modelName(m.model), mind: m)
         }
@@ -44,6 +44,7 @@ import Foundation
         func last(_ g: [String]) -> String { (g.last ?? "").trimmed }
         // "use Claude 3 for coding": a setting, not a job.
         if let g = t.groups(pre + "(?:use|take|switch to|set) " + name + " (?:model )?(?:for|to do) (?:all |any |my |the )*(?:coding|code|programming)(?: jobs?| tasks?| work| things)?(?: from now on| always| please)*[.!]?$") { return Wish(kind: .coding(g[1])) }
+        if let g = t.groups(pre + "(?:use|take|switch to|set) " + name + " (?:model )?(?:for|to do) (?:all |any |my |the )*(?:long|longer|big|bigger|hard|harder|difficult|heavy|large)(?: jobs?| tasks?| work| things| ones)(?: from now on| always| please)*[.!]?$") { return Wish(kind: .long(g[1])) }
         if t.groups(pre + "(?:switch|go|change) back(?: to (?:normal|the (?:usual|normal|old|first)(?: one| model| brain)?))?[.! ]*$") != nil { return Wish(kind: .back) }
         if t.groups(pre + "(?:switch|change)(?: (?:the|your|to|a|another|different|other))* (?:model|brain|ai)s?(?: to (?:something|another|a different|some other|the other)\\b[\\w ]*)?(?: please)?[.!? ]*$") != nil { return Wish(kind: .any) }
         // "switch to Claude 2 and fix the tests": from now on. "use DeepSeek to read my mail": for this one.
@@ -86,11 +87,12 @@ extension Brain {
         case .any:
             guard all.count > 1 else { return ("\(now) is the only brain I have. You can add more in Settings, Brain.", "") }
             guard let d = await one(all, "Which brain?") else { return ("I stay with \(now).", "") }; chosen = d.mind; ronin.by = d.mind.by; return (await arrive(d), "")
-        case .coding(let n):
-            let (l, _) = Switch.find(n, all); guard !l.isEmpty else { return (Brain.none(n), "") }
-            guard let d = await one(l, "Which Claude for coding?") else { return ("Nothing changed.", "") }
-            let first = cfg.minds.first(where: \.on).map { Switch.same($0, d.mind) } ?? false; ronin.cfg.coding = first ? "same" : d.mind.id; coder = first ? nil : d.mind; mine = first   // the settings save themselves
-            return ("From now on \(d.title) does the coding. You can change it in Settings, Coding.", "")
+        case .coding(let n), .long(let n):
+            let code = if case .coding = w.kind { true } else { false }, (l, _) = Switch.find(n, all); guard !l.isEmpty else { return (Brain.none(n), "") }
+            guard let d = await one(l, code ? "Which Claude for coding?" : "Which Claude for long jobs?") else { return ("Nothing changed.", "") }
+            let me = cfg.minds.first(where: \.on), same = me.map { Switch.same($0, d.mind) && ($0.kind != .claude || $0.model == d.mind.model) } ?? false, id = same ? "same" : d.mind.id   // the settings save themselves
+            if code { ronin.cfg.coding = id; coder = same ? nil : d.mind } else { ronin.cfg.long = id }; stay = []
+            return ("From now on \(d.title) does \(code ? "the coding" : "the long jobs"). You can change it in Settings, Coding.", "")
         case .to(let n):
             var (l, model) = Switch.find(n, all); if model != nil { l = alike(l) }; guard !l.isEmpty else { return w.job.isEmpty ? (Brain.none(n), "") : (nil, text) }
             guard let d = await one(l, "Which Claude?") else { return ("I stay with \(now).", "") }
@@ -121,20 +123,4 @@ extension Brain {
     private func arrive(_ d: Switch.Door) async -> String { await greet(d.mind) ? Brain.now(d) : "I can't reach \(d.title) right now. I try it again with everything you ask, and until it is back another brain answers. Say \"switch back\" to stop that." }
     private static func now(_ d: Switch.Door) -> String { "\(d.title) is answering now" + (d.mind.kind == .claude ? ", with \(Claude.modelName(d.mind.model))" : "") + ". It stays like this until this talk ends or you switch again." }
     private static func none(_ n: String) -> String { "I have no brain called \(n). You can add one in Settings, Brain." }
-
-    /// The everyday brain found out that this is real programming. You pick who does it, once in each talk.
-    func handOver(_ found: String) async -> String {
-        let cfg = ronin.cfg, go = "Do it yourself, and go on now."
-        if mine || handed || cfg.coding == "same" || ronin.quietBrain != nil || chosen != nil || mind?.isLogin == true { return "You are the one for this job. " + go }
-        if coder == nil {
-            let all = Switch.doors(cfg).filter { d in mind.map { !Switch.same($0, d.mind) } ?? true }, fixed = all.first { $0.mind.id == cfg.coding }
-            let l = fixed.map { [$0] } ?? all.filter { $0.mind.kind == .claude }; guard !l.isEmpty else { mine = true; return "There is no other brain for coding. " + go }
-            if l.count == 1 { coder = l[0].mind } else {
-                let me = mind?.name ?? "This one"
-                guard let id = await ronin.choose("Which Claude for this coding job?", l.map { .init(id: $0.mind.id, title: $0.title, note: $0.note) } + [.init(id: "", title: "Stay with \(me)", note: "slower with code")]), let d = l.first(where: { $0.mind.id == id }) else { mine = true; return "The user wants you to do it. " + go }
-                coder = d.mind
-            }
-        }
-        handing = found.trimmed; next = coder; return "Handed over."
-    }
 }

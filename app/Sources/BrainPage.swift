@@ -68,7 +68,7 @@ struct BrainPage: View {
     @ViewBuilder private var pick: some View {
         Section { HStack { Button { step = .list } label: { Label("Back", systemImage: "chevron.left") }; Spacer() } }
         Section {
-            offer("Claude", Claude.here ? "Your own Claude login, through the Claude Code program." : "Needs Anthropic's Claude Code program, signed in once.", Claude.here) { var x = Mind.claude(T3.accounts()[0].id); x.id = UUID().uuidString; x.ask = "serious"; return x }
+            offer("Claude", Claude.here ? "Your own Claude login, through the Claude Code program." : "Needs Anthropic's Claude Code program, signed in once.", Claude.here) { var x = Mind.claude(Logins.claudes()[0].id); x.id = UUID().uuidString; x.ask = "serious"; return x }
             offer("ChatGPT", Codex.exe != nil ? "Your own ChatGPT login, through OpenAI's Codex program." : "Needs OpenAI's Codex program, signed in once.", Codex.exe != nil) { var x = Mind(); x.kind = .codex; x.name = "ChatGPT"; x.account = Codex.accounts()[0].id; x.ask = "serious"; return x }
         } header: { Text("A login you already have") } footer: { foot("Ronin never sees your password or login. Gemini and Antigravity logins can't be his brain: Google doesn't let other apps think with them. Use a free Gemini key instead, below. For coding jobs Antigravity works, through T3 Code.") }
         Section {
@@ -85,7 +85,7 @@ struct BrainPage: View {
     // MARK: one brain
     private var known: Bool { r.cfg.minds.contains { $0.id == m.id } }
     private var service: Service? { Service.all.first { $0.host == m.host } }
-    private var accounts: [T3.Account] { m.kind == .codex ? Codex.accounts() : T3.accounts() }
+    private var accounts: [Account] { m.kind == .codex ? Codex.accounts() : Logins.claudes() }
     /// Only the models that fit what is typed, so a service with hundreds stays usable.
     private var fitting: [Wire.Model] { let t = m.model.lowercased(), l = models.filter { $0.tools != false }; let f = l.filter { $0.id.lowercased().contains(t) || $0.name.lowercased().contains(t) }; return Array((t.isEmpty || f.isEmpty || l.contains { $0.id == m.model } ? l : f).prefix(60)) }
     @ViewBuilder private var edit: some View {
@@ -148,7 +148,7 @@ struct BrainPage: View {
     static func check(_ x: Mind, key: String?) async -> Wire.Checkup {
         if x.kind == .here { var c = Wire.Checkup(); c.ok = Private.ready; c.text = c.ok ? "It is ready on this Mac." : "Download the sharp eyes first, in Settings."; return c }
         guard x.isLogin else { return await Wire.check(x, key: key) }
-        let l = x.kind == .codex ? Codex.accounts() : T3.accounts(); guard let a = l.first(where: { $0.id == x.account }) ?? (x.account.isEmpty ? l.first : nil) else { return .init(text: "This account isn't set up any more. Pick another one.") }
+        let l = x.kind == .codex ? Codex.accounts() : Logins.claudes(); guard let a = l.first(where: { $0.id == x.account }) ?? (x.account.isEmpty ? l.first : nil) else { return .init(text: "This account isn't set up any more. Pick another one.") }
         let s = x.kind == .codex ? await Codex.look(a) : await Claude.look(a); var c = Wire.Checkup(); c.models = s.models
         if let t = s.trouble { c.text = t } else if !x.model.isEmpty, !s.models.isEmpty, !s.models.contains(where: { $0.id == x.model }) { c.text = "\(a.name) is signed in, but doesn't offer the model \(x.model). Pick another one." } else { c.ok = true; c.text = "\(a.name) is ready." }
         return c

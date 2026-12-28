@@ -21,9 +21,12 @@ struct Login: Codable, Identifiable, Hashable, Sendable {
     @Published var signing: SignIn?
     private func keep() { Config.lock(); try? JSONEncoder().encode(own).write(to: Logins.file, options: .atomic); try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Logins.file.path) }
 
-    static func accounts(_ k: Mind.Kind) -> [T3.Account] { k == .codex ? Codex.accounts() : T3.accounts() }
+    /// The Claudes on this Mac. The first one has no name of its own.
+    static func claudes() -> [Account] { pretend ?? more(.claude, T3.accounts("claudeAgent", "Claude 1")) }
+    nonisolated(unsafe) static var pretend: [Account]?   // the test mode puts made-up ones here
+    static func accounts(_ k: Mind.Kind) -> [Account] { k == .codex ? Codex.accounts() : Logins.claudes() }
     /// Those of this list that the others don't know yet.
-    static func more(_ k: Mind.Kind, _ l: [T3.Account]) -> [T3.Account] { let have = Set(l.compactMap(\.home)); return l + shared.own.filter { $0.kind == k && !have.contains($0.home) }.map { T3.Account(id: $0.id, name: $0.name, home: $0.home) } }
+    static func more(_ k: Mind.Kind, _ l: [Account]) -> [Account] { let have = Set(l.compactMap(\.home)); return l + shared.own.filter { $0.kind == k && !have.contains($0.home) }.map { Account(id: $0.id, name: $0.name, home: $0.home) } }
     static func word(_ k: Mind.Kind) -> String { k == .codex ? "ChatGPT" : "Claude" }
     /// "Claude 4", when there are three already.
     static func next(_ k: Mind.Kind) -> String { let l = Set(accounts(k).map { $0.name.lowercased() }); var n = accounts(k).count + 1; while l.contains("\(word(k)) \(n)".lowercased()) { n += 1 }; return "\(word(k)) \(n)" }
@@ -125,7 +128,7 @@ struct LoginsView: View {
             .alert("Remove \(gone?.name ?? "")?", isPresented: Binding { gone != nil } set: { if !$0 { gone = nil } }) { Button("Remove", role: .destructive) { if let g = gone { drop(g) } }; Button("Cancel", role: .cancel) {} } message: { Text(gone?.made == true ? "This Mac is signed out of it. The account itself stays as it is." : "It is only taken off this list. Its folder stays where it is.") }
     }
     private func add(_ k: Mind.Kind) -> some View { Button("Add \(Logins.word(k))…") { let n = name; name = ""; all.signIn(k, name: n) { use($0); look() } }.disabled(Logins.exe(k) == nil).help(Logins.exe(k) == nil ? (k == .codex ? "Needs OpenAI's Codex program" : "Needs Anthropic's Claude Code program") : "Opens the sign-in page in your browser") }
-    private func row(_ k: Mind.Kind, _ a: T3.Account) -> some View {
+    private func row(_ k: Mind.Kind, _ a: Account) -> some View {
         let s = state[a.id], mine = all.own.first { $0.id == a.id }
         return HStack(spacing: 10) {
             Circle().fill(s == nil ? Color.secondary.opacity(0.4) : s!.ok ? .green : .red).frame(width: 9, height: 9).accessibilityLabel(s == nil ? "Not checked" : s!.ok ? "Signed in" : "Signed out")

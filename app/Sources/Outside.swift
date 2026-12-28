@@ -73,10 +73,17 @@ import Foundation
     /// A link to a place that only the text named, with something put in that the text did not have: that is how private words get out.
     static func carries(_ u: URL, _ b: Brain) -> Bool {
         guard let h = u.host()?.lowercased(), !Servers.mine(u), !b.wish.contains(h), !b.okayed.contains(host(u)), b.outside.contains(h) else { return false }
-        if h.groups(everyday) != nil || quoted(u, b) { return false }
+        if h.groups(everyday) != nil || quoted(u, b) || hisWords(u, b) { return false }
         if !(u.query() ?? "").isEmpty { return true }
         // Going deeper into the same site is fine, as long as the way there is not made of words from what he read.
         return u.path.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).contains { $0.count > 24 || $0.count > 3 && b.outside.replacingOccurrences(of: h, with: "").contains($0) && b.outside.groups(safe(h) + "\\S*" + safe($0)) == nil }
+    }
+    /// A search on a site he has open already, with nothing in the address but words the user said in this request. So nothing he read can be in it.
+    static func hisWords(_ u: URL, _ b: Brain) -> Bool {
+        guard u.scheme == "https", u.user() == nil, u.port == nil, u.fragment() == nil, let h = u.host()?.lowercased(), b.been(h), let q = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems, !q.isEmpty, q.count < 4 else { return false }
+        func words(_ s: String) -> [String] { s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty } }
+        let usual: Set<String> = ["search", "find", "results", "browse", "index", "html", "php", "en", "us", "in", "all"], said = Set(words(b.wish)), used = words(u.path()) + q.flatMap { words($0.value ?? "") }
+        return q.allSatisfy { ["q", "query", "search", "s", "k", "term", "text", "keyword", "keywords", "find", "p"].contains($0.name.lowercased()) } && used.count < 16 && used.allSatisfy { usual.contains($0) || said.contains($0) && !($0.count > 4 && $0.contains(where: \.isNumber)) }
     }
     /// The link stands in what he read, exactly like this. Then nothing of yours can have been put into it.
     static func quoted(_ u: URL, _ b: Brain) -> Bool { b.outside.groups(safe(u.absoluteString.replacing(regex: "^https?://|/$", with: "")) + "(?![\\w=&%<{\\[$])") != nil }

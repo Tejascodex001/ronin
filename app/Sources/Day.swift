@@ -6,7 +6,7 @@ import EventKit
 @MainActor enum Day {
     private static var shown: [EKEvent] = [], open: [EKReminder] = []
     private static var store: EKEventStore { Mac.store }
-    private static let locked = "No permission yet. The user can allow it in System Settings, Privacy & Security."
+    private static let locked = "This tool has no permission yet; the user can allow it in System Settings, Privacy & Security. To read what they asked for now, use the Calendar or Reminders app itself with look_at_screen: that works without it. If neither works, say so."
 
     static let tools: [Tool] = [
         Tool("calendar_events", "Read the user's calendar: each event with its number, start, end, place, guests and meeting link, and what is still free each day. Look here before you say when the user has time.", [Tools.need("start", "First day, YYYY-MM-DD"), Tools.need("days", "Number of days, 1 to 31", "integer"), Tools.need("find", "Only events with these words, such as a name", optional: true)]) { a, b in await read(a, b) },

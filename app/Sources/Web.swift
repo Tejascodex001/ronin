@@ -17,6 +17,34 @@ enum Web {
     }
     /// The page with results for the user to look at. What he searches himself doesn't go there.
     static func searchPage(_ q: String) -> URL { var c = URLComponents(string: "https://www.google.com/search")!; c.queryItems = [.init(name: "q", value: q)]; return c.url! }
+    /// Sites with a search of their own. A question for one of them goes there, not to Google with "site:" in front.
+    private static let finders: [(names: String, link: String)] = [
+        ("youtube(?:\\.com)?", "https://www.youtube.com/results?search_query="), ("amazon(?:\\.[a-z.]{2,6})?", amazon + "/s?k="), ("flipkart(?:\\.com)?", "https://www.flipkart.com/search?q="),
+        ("github(?:\\.com)?", "https://github.com/search?type=repositories&q="), ("(?:en\\.)?wikipedia(?:\\.org)?", "https://en.wikipedia.org/w/index.php?search="), ("reddit(?:\\.com)?", "https://www.reddit.com/search/?q="),
+        ("google maps|maps\\.google\\.com", "https://www.google.com/maps/search/?api=1&query="), ("hugging ?face(?:\\.co)?", "https://huggingface.co/models?search="), ("stack ?overflow(?:\\.com)?", "https://stackoverflow.com/search?q="),
+        ("e-?bay(?:\\.com)?", "https://www.ebay.com/sch/i.html?_nkw="), ("spotify(?:\\.com)?", "https://open.spotify.com/search/"), ("google images", "https://www.google.com/search?udm=2&q="), ("google news", "https://news.google.com/search?q=")]
+    /// The shop of the country this Mac is in.
+    static let amazon: String = {
+        let z = TimeZone.current.identifier, l = ["Asia/Kolkata": "in", "Asia/Calcutta": "in", "Europe/London": "co.uk", "Europe/Berlin": "de", "Europe/Paris": "fr", "Europe/Rome": "it", "Europe/Madrid": "es", "Asia/Tokyo": "co.jp", "America/Toronto": "ca", "America/Vancouver": "ca", "America/Sao_Paulo": "com.br", "America/Mexico_City": "com.mx", "Asia/Dubai": "ae", "Asia/Singapore": "sg"]
+        return "https://www.amazon." + (l[z] ?? (z.hasPrefix("Australia/") ? "com.au" : "com"))
+    }()
+    static func finder(_ site: String, _ q: String) -> URL? {
+        guard !q.trimmed.isEmpty, let f = finders.first(where: { site.lowercased().trimmed.groups("^(?:https?://)?(?:www\\.)?(?:the )?(?:\($0.names))(?:/.*)?$") != nil }), let w = q.trimmed.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+        return URL(string: f.link + w)
+    }
+    /// "search YouTube for how to tie a tie", "look for a usb-c cable on Amazon": the site and the words.
+    static func onSite(_ t: String) -> URL? {
+        let all = finders.map(\.names).joined(separator: "|")
+        if let g = t.groups("^(?:please )?(?:search|look) (?:on |in |through )?(\(all)),? (?:for )(?:an? |the |some )?(.+?)[.!?]*$") { return finder(g[1], g[2]) }
+        if let g = t.groups("^(?:please )?(?:search(?: up)?(?: for)?|look (?:up|for)) (?:an? |the |some )?(.+?) (?:on|in) (\(all))[.!?]*$") { return finder(g[2], g[1]) }
+        return nil
+    }
+    /// Where a search belongs: the site in the words, the one that is named, or the web.
+    static func searchPage(_ q: String, site: String) -> URL {
+        if let g = q.groups("(?:^|\\s)site:\\s*(\\S+)"), let u = finder(g[1], q.replacing(regex: "(?:^|\\s)site:\\s*\\S+", with: " ")) { return u }
+        if site.trimmed.isEmpty { return searchPage(q) }
+        return finder(site, q) ?? searchPage(site.contains(".") ? "site:\(site.trimmed) \(q)" : "\(q) \(site)")
+    }
     static func resultsPage(_ q: String) -> URL { var c = URLComponents(string: "https://duckduckgo.com/")!; c.queryItems = [.init(name: "q", value: q)]; return c.url! }
 
     static func duck(_ q: String) async -> [Hit] {

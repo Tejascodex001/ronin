@@ -11,6 +11,7 @@ character/
 *.glb
 shots/
 old/
+!app/bench/tasks/**/old/
 # this Mac only
 app/shared/
 app/brain.local
@@ -18,3 +19,5 @@ app/brain.local
 *.pass
 .DS_Store
 __pycache__/
+# training material: text and pictures of this Mac's own windows, never to be shared
+train/

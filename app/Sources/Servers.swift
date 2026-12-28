@@ -2,7 +2,8 @@ import Foundation
 
 /// Runs commands for a job: in a folder, for as long as they need, with one question when the wall stopped something the user may want.
 @MainActor enum Commands {
-    static func folder(_ s: String) -> URL? { if s.isEmpty { return URL(filePath: NSHomeDirectory()) }; let u = Mac.path(s); return Mac.isFolder(u) && !Mac.hiddenFromModel(u.path) ? u : nil }
+    /// The folder a command runs in. A file given there means the folder it is in.
+    static func folder(_ s: String) -> URL? { if s.isEmpty { return URL(filePath: NSHomeDirectory()) }; var u = Mac.path(s); if !Mac.isFolder(u), Tools.exists(u) { u = u.deletingLastPathComponent() }; return Mac.isFolder(u) && !Mac.hiddenFromModel(u.path) ? u : nil }
     /// Models miscount long lists, so the number is given with it. Nothing for output that was cut or a few lines.
     static func counted(_ t: String) -> String { let n = t.split(separator: "\n").filter { !$0.allSatisfy(\.isWhitespace) }.count; return n > 9 && t.count < 9000 ? "\n(\(n) lines.)" : "" }
     static func run(_ a: Args, _ b: Brain) async -> String {

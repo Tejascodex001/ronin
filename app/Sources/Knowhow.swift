@@ -171,7 +171,7 @@ import AppKit
         return out.joined(separator: " ")
     }
     /// Cuts a command line into its single commands and their words.
-    private static func split(_ t: String) -> [[String]] {
+    static func split(_ t: String) -> [[String]] {
         var out: [[String]] = [[]], w = "", open = false, quote: Character?, skip = false
         func word() { if open { out[out.count - 1].append(w) }; w = ""; open = false }
         for c in t.prefix(20_000) {
@@ -314,7 +314,7 @@ import AppKit
         let t = "# What worked in earlier jobs: \(name). Ronin writes this himself. Delete a line or this file and he forgets it.\n" + notes.prefix(most).map { "- \($0.route) | worked \($0.worked)x" + ($0.day.isEmpty ? "" : ", last \($0.day)") + ($0.failed > 0 ? " | failed \($0.failed)x since" : "") + ($0.bad.isEmpty ? "" : " | did not work: " + $0.bad.joined(separator: "; ")) + ($0.lacks.isEmpty ? "" : " | not on this Mac: " + $0.lacks.joined(separator: ", ")) }.joined(separator: "\n") + "\n"
         if t != old, old != nil || notes.contains(where: { $0.worked > 0 || $0.failed > 0 }) { write(t, u) }
     }
-    @discardableResult private static func write(_ t: String, _ u: URL) -> Bool {
+    @discardableResult static func write(_ t: String, _ u: URL) -> Bool {
         let m = FileManager.default; try? m.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); guard (try? Data(t.utf8).write(to: u, options: .atomic)) != nil else { return false }
         try? m.setAttributes([.posixPermissions: 0o600], ofItemAtPath: u.path); return true
     }

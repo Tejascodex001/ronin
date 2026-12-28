@@ -7,7 +7,7 @@ import Foundation
     nonisolated(unsafe) static var fake: String?   // the test mode puts a stand-in here
     static var exe: String? { if let fake { return fake }; return (searchPath.components(separatedBy: ":") + ["/Applications/Codex.app/Contents/Resources", "/Applications/ChatGPT.app/Contents/Resources"]).map { $0 + "/codex" }.first { FileManager.default.isExecutableFile(atPath: $0) } }
     /// The accounts set up in T3 Code, or the one normal login, and those added in Settings.
-    static func accounts() -> [T3.Account] { Logins.more(.codex, T3.accounts("codex", "ChatGPT")) }
+    static func accounts() -> [Account] { Logins.more(.codex, T3.accounts("codex", "ChatGPT")) }
 
     private final class Turn {
         let words: AsyncThrowingStream<String, Error>, out: AsyncThrowingStream<String, Error>.Continuation, brain: Brain
@@ -26,12 +26,14 @@ import Foundation
         p = nil
     }
 
+    /// Whether there is a stronger brain it can hand a job to.
+    var asks = false
     /// Answers one message. `earlier` is the talk so far, used only when a new session has to start.
-    func ask(_ text: String, earlier: String, account: T3.Account, model: String, system: String, brain: Brain, chunk: @escaping (String) -> Void) async throws {
+    func ask(_ text: String, earlier: String, account: Account, model: String, system: String, brain: Brain, chunk: @escaping (String) -> Void) async throws {
         idle?.cancel()
         let since = Date(); while winding, pid != nil, Date().timeIntervalSince(since) < 4 { try await Task.sleep(for: .milliseconds(15)) }
         try Task.checkCancellation()
-        let k = account.id + "|" + model + "|" + Connect.mark, fresh = k != key || pid == nil || winding || thread.isEmpty
+        let k = account.id + "|" + model + "|" + Connect.mark + (asks ? "|asks" : ""), fresh = k != key || pid == nil || winding || thread.isEmpty
         if fresh { quit(); do { try await start(account); try await begin(model, system); key = k } catch { quit(); throw error } }
         let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         let t = Turn(brain); turn = t; heard = Date()
@@ -56,7 +58,7 @@ import Foundation
     }
 
     /// Whether Codex is there and signed in, and which models this login may use. Costs nothing.
-    static func look(_ a: T3.Account) async -> (trouble: String?, models: [Wire.Model]) {
+    static func look(_ a: Account) async -> (trouble: String?, models: [Wire.Model]) {
         let c = Codex(); defer { c.quit() }
         do {
             try await c.start(a); let r = try await c.call("model/list", [:])
@@ -64,7 +66,7 @@ import Foundation
         } catch { return (error.localizedDescription, []) }
     }
 
-    private func start(_ a: T3.Account) async throws {
+    private func start(_ a: Account) async throws {
         guard let exe = Codex.exe else { throw Trouble(text: "Codex isn't installed on this Mac. Get it from OpenAI, sign in there once with your ChatGPT account, and try again.") }
         let room = Config.dir.appending(path: "empty"); try? FileManager.default.createDirectory(at: room, withIntermediateDirectories: true)
         let q = Process(), i = Pipe(), o = Pipe(), e = Pipe(), errs = Buffer(); errors = errs; name = a.name
@@ -89,7 +91,7 @@ import Foundation
     /// A fenced-in talk. An older Codex does not know the fence and would quietly hand out its shell, so first comes a request that only a Codex with the fence refuses.
     private func begin(_ model: String, _ system: String) async throws {
         var q: [String: Any] = ["cwd": Config.dir.appending(path: "empty").path, "ephemeral": true, "isolatedDynamicTools": true, "environments": [String](), "sandbox": "read-only", "approvalPolicy": "untrusted",
-                                "dynamicTools": Tools.all.map { t -> [String: Any] in var d = t.mcp; d["type"] = "function"; return d }]
+                                "dynamicTools": Tools.all.filter { asks || $0.name != "stronger_brain" }.map { t -> [String: Any] in var d = t.mcp; d["type"] = "function"; return d }]
         if !model.isEmpty { q["model"] = model }
         do { _ = try await call("thread/start", q); throw Trouble(text: "This Codex can't switch off its own tools, so I don't use it as a brain. Update Codex and try again.") } catch let e as Trouble { guard e.text.contains("isolated dynamic tools") else { throw e } }
         q["baseInstructions"] = system; q["developerInstructions"] = "Use only the tools you were given."
@@ -146,6 +148,7 @@ import Foundation
             await before?.value
             let s = await Tools.call(tool, args, t.brain), pic = t.brain.picture; t.brain.picture = nil; t.running -= 1
             guard let self, self.turn === t, !Task.isCancelled else { return }
+            if t.brain.next != nil { return t.out.finish(throwing: Switch.Handed()) }
             if let w = t.brain.between() { self.count += 1; self.send(["id": self.count, "method": "turn/steer", "params": ["threadId": self.thread, "expectedTurnId": t.id, "input": [["type": "text", "text": w]]] as [String: Any]]) }
             self.heard = Date(); answer(s, pic)
         })

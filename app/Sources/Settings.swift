@@ -63,7 +63,7 @@ struct SettingsView: View {
         Section { if r.cfg.minds.isEmpty { Text("Pick a brain first, on the Brain page.").foregroundStyle(.secondary) }; ForEach($r.cfg.minds) { $m in ask("While \(m.name) answers", $m.ask) }
         } header: { Text("Ask me before he acts") } footer: { foot("Each brain has its own setting. For one that belongs to a company, asking for serious things is a good start.\n\nSerious things: deleting, sending, buying, replacing files, and commands that change something.\n\nEven with Never, he asks before a serious thing you did not ask for, once he has read a page, mail or file.\n\nWhatever you pick, he always asks before opening a port, sending files away or running code straight from the internet. He never runs commands that could damage macOS, weaken its security or read your passwords.") }
         Section { ForEach(allowed, id: \.name) { p in LabeledContent(p.name) { if p.ok { Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green) } else { Button("Allow…") { p.ask() } } } }
-        } header: { Text("What macOS lets him do") } footer: { foot("He never opens password apps, and only reads Terminal and T3 Code.") }
+        } header: { Text("What macOS lets him do") } footer: { foot("He never opens password apps, and only reads your terminal windows.") }
     }
     @ViewBuilder private var voice: some View {
         Section("Speaking") { row("Speak answers out loud", "Off: he only writes, and the voice takes up no memory.", $r.cfg.speak)
@@ -109,13 +109,15 @@ struct SettingsView: View {
         wrong = Words.add(write, heard: heard.components(separatedBy: ",")) ?? ""; if wrong.isEmpty { write = ""; heard = "" }; known = Words.all
     }
     @ViewBuilder private var coding: some View {
-        Section { Picker("Coding is done by", selection: $r.cfg.coding) { Text("Ask me which Claude").tag("ask"); ForEach(Switch.doors(r.cfg), id: \.mind.id) { Text($0.title).tag($0.mind.id) }; Text("The same brain as everything else").tag("same") } } header: { Text("Fixing bugs and building things") } footer: { foot("Your first brain in the list does everything else and hands real programming over. You can always say \"switch to Claude 2\" or \"use DeepSeek for this\".") }
-        Section {
+        Section { Picker("Coding is done by", selection: $r.cfg.coding) { Text("Ask me once").tag("ask"); ForEach(Switch.doors(r.cfg), id: \.mind.id) { Text($0.title).tag($0.mind.id) }; Text("The same brain as everything else").tag("same") }
+            Picker("Long jobs are done by", selection: $r.cfg.long) { Text("Ask me once").tag("ask"); ForEach(Switch.doors(r.cfg), id: \.mind.id) { Text($0.title).tag($0.mind.id) }; Text("The same brain as everything else").tag("same") }
+        } header: { Text("Programming and long jobs") } footer: { foot("Your first brain in the list does everything else. When a job is programming, is long or gets stuck, he recommends a stronger brain, asks you once and remembers it. You can always say \"switch to Claude 2\" or \"use DeepSeek for this\".") }
+        if Packs.has("T3 Code") { Section {
             if workers.isEmpty { Text("Nothing is signed in in T3 Code yet.").foregroundStyle(.secondary) } else {
                 Picker("Done by", selection: Binding { r.cfg.coder } set: { id in r.cfg.coder = id; if let w = workers.first(where: { $0.id == id }) { r.cfg.coderModel = w.claude ? (Claude.models.contains { $0.0 == r.cfg.coderModel } ? r.cfg.coderModel : Config().coderModel) : T3.model(w, r.cfg).id } }) { ForEach(workers) { Text($0.name).tag($0.id) }; if !workers.contains(where: { $0.id == r.cfg.coder }) { Text("Missing: \(r.cfg.coder)").tag(r.cfg.coder) } }
                 if let w = workers.first(where: { $0.id == r.cfg.coder }), !w.claude { Picker("Model", selection: $r.cfg.coderModel) { ForEach(w.models, id: \.id) { Text($0.name).tag($0.id) } } } else { model($r.cfg.coderModel) }
             }
-        } header: { Text("New threads in T3 Code") } footer: { foot("Big coding jobs go to T3 Code. Everything you set up there can do them: Claude, ChatGPT, Antigravity, Grok, OpenCode and more. An existing thread keeps its own. Ronin always asks which project and thread, and with \"Ask me\" also who does it; the one here is for when he doesn't ask.") }
+        } header: { Text("New threads in T3 Code") } footer: { foot("Big coding jobs go to T3 Code. Everything you set up there can do them: Claude, ChatGPT, Antigravity, Grok, OpenCode and more. An existing thread keeps its own. Ronin always asks which project and thread, and with \"Ask me\" also who does it; the one here is for when he doesn't ask.") } }
     }
     @ViewBuilder private var memory: some View {
         Section { if facts.isEmpty { Text("Nothing yet. Say \"remember that…\" and it shows up here.").foregroundStyle(.secondary) }

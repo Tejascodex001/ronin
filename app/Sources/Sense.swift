@@ -15,6 +15,9 @@ struct SmallModel: Codable, Equatable, Sendable {
     static let shared = Sense()
     /// Ronin Quick, Qwen3 0.6B trained for Ronin, Apache-2.0. Pinned: another file under this name is never used.
     nonisolated static let folder = Config.dir.appending(path: "understand"), ours = folder.appending(path: "ronin-quick.gguf"), sha = "dce4e1c1fdc06cba9f812c2d2d7cd74405d386af85b7e55a246e6dba1226c965"
+    /// The second one: Qwen3.5 0.8B, trained for Ronin. It knows what to click in the window you look at, see `hand`, and does nothing else: Ronin Quick is better with the short commands.
+    nonisolated static let two = folder.appending(path: "ronin-quick-2.gguf")
+    private(set) var second = FileManager.default.fileExists(atPath: Sense.two.path)
     /// The one that was recommended before. Ronin fetched it himself, so he also clears it away once the new one is here.
     nonisolated private static let before = folder.appending(path: "d3-lite.gguf")
     private static let from = URL(string: "https://huggingface.co/Tejascodex001/ronin-quick-0.6b-GGUF/resolve/4f7dbf13356225f554ce73b37d237164e5a27b10/ronin-quick-0.6b-q8_0.gguf")!
@@ -27,19 +30,32 @@ struct SmallModel: Codable, Equatable, Sendable {
     private var pick = SmallModel()
     private var file: URL? { switch pick.from { case "ours": Sense.ours; case "file": pick.file.isEmpty ? nil : URL(filePath: pick.file).resolvingSymlinksInPath(); default: nil } }
     func ready(_ p: SmallModel) -> Bool { switch p.from { case "ours": here && fits; case "file": p.sure > 0 && fits && FileManager.default.fileExists(atPath: p.file); case "server": p.sure > 0; default: false } }
-    private func use(_ p: SmallModel) { if p != pick { quit(); pick = p } }
+    private func use(_ p: SmallModel) { if p != pick { words.quit(); pick = p } }
+    /// Whether the one for clicking may work: it belongs to ours, and goes when you pick another or none.
+    private func clicks(_ p: SmallModel) -> Bool { trying == nil && p.from == "ours" && second && fits }
 
     // MARK: the helper
-    private var p: Process?, line: Pipe?, port = 0, key = "", up = false, rest: Task<Void, Never>?
-    /// Starts the helper, so it is ready when you have finished speaking. After ten quiet minutes it ends and gives its memory back.
-    func wake(_ p: SmallModel) { if trying == nil, ready(p) { use(p); start() } }
-    private func start() {
-        guard let file else { return }; rest?.cancel(); rest = Task { try? await Task.sleep(for: .seconds(600)); if !Task.isCancelled { quit() } }
-        if let p, p.isRunning { return }
-        quit(again: true); guard let n = Sense.freePort() else { return }; port = n; key = UUID().uuidString
-        let (p, i) = Sense.helper([file], port, key, ["-c", "4096"])
-        do { try p.run() } catch { Trail.add("  the small model didn't start: \(error.localizedDescription)"); return }; self.p = p; line = i
+    /// One helper program with one model in it. Sentences and windows each have their own, so one that fails doesn't stop the other.
+    @MainActor private final class Runner {
+        private var p: Process?, line: Pipe?, up = false, rest: Task<Void, Never>?; private(set) var port = 0, key = ""
+        /// After ten quiet minutes it ends and gives its memory back.
+        func start(_ file: URL, _ more: [String]) {
+            rest?.cancel(); rest = Task { try? await Task.sleep(for: .seconds(600)); if !Task.isCancelled { quit() } }
+            if let p, p.isRunning { return }
+            quit(again: true); guard let n = Sense.freePort() else { return }; port = n; key = UUID().uuidString
+            let (p, i) = Sense.helper([file], port, key, more)
+            do { try p.run() } catch { Trail.add("  the small model didn't start: \(error.localizedDescription)"); return }; self.p = p; line = i
+        }
+        func quit(again: Bool = false) { if !again { rest?.cancel(); rest = nil }; up = false; try? line?.fileHandleForWriting.close(); line = nil; p = nil }
+        func awake(_ wait: Double) async -> Bool {
+            let t0 = Date()
+            while !up { if await Sense.post("http://127.0.0.1:\(port)/health", nil, key, wait: 1).json["status"] as? String == "ok" { up = true; break }; guard Date().timeIntervalSince(t0) < wait, p?.isRunning == true, !Task.isCancelled else { return false }; try? await Task.sleep(for: .milliseconds(60)) }; return true
+        }
     }
+    private let words = Runner(), windows = Runner()
+    /// Starts the helper, so it is ready when you have finished speaking.
+    func wake(_ p: SmallModel) { if trying == nil, ready(p) { use(p); start() } }
+    private func start() { if let file { words.start(file, ["-c", "4096"]) } }
     /// A model of this Mac's own, shut in: it needs neither the internet nor your files, so it gets neither. The eyes use the same way, see Eyes.
     static func helper(_ files: [URL], _ port: Int, _ key: String, _ more: [String]) -> (Process, Pipe) {
         let p = Process(), i = Pipe(); func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
@@ -50,17 +66,18 @@ struct SmallModel: Codable, Equatable, Sendable {
         p.environment = ["PATH": "/usr/bin:/bin", "LLAMA_API_KEY": key, "TMPDIR": NSTemporaryDirectory()]; p.currentDirectoryURL = URL(filePath: "/"); p.standardInput = i; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         return (p, i)
     }
-    func quit(again: Bool = false) { if !again { rest?.cancel(); rest = nil }; up = false; try? line?.fileHandleForWriting.close(); line = nil; p = nil }
+    func quit() { words.quit(); windows.quit() }
     nonisolated static func freePort() -> Int? {
         let s = socket(AF_INET, SOCK_STREAM, 0); guard s >= 0 else { return nil }; defer { close(s) }
         var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_addr.s_addr = inet_addr("127.0.0.1"); var n = socklen_t(MemoryLayout<sockaddr_in>.size)
         return withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, n) == 0 && getsockname(s, $0, &n) == 0 } } ? Int(UInt16(bigEndian: a.sin_port)) : nil
     }
     /// Where the questions go: the helper on this Mac, or your server.
-    private var base: String { file != nil ? "http://127.0.0.1:\(port)/v1" : pick.url }
-    private func send(_ path: String, _ body: String? = nil, wait: Double) async -> (code: Int, json: [String: Any]) {
-        guard let u = URL(string: path == "/health" ? "http://127.0.0.1:\(port)/health" : base + path) else { return (0, [:]) }
-        var r = URLRequest(url: u, timeoutInterval: wait); if let k = file != nil ? key : SmallKey.get(pick.url), !k.isEmpty { r.setValue("Bearer " + k, forHTTPHeaderField: "Authorization") }
+    private var base: String { file != nil ? "http://127.0.0.1:\(words.port)/v1" : pick.url }
+    private func send(_ path: String, _ body: String? = nil, wait: Double) async -> (code: Int, json: [String: Any]) { await Sense.post(base + path, body, file != nil ? words.key : SmallKey.get(pick.url), wait: wait) }
+    private static func post(_ to: String, _ body: String?, _ key: String?, wait: Double) async -> (code: Int, json: [String: Any]) {
+        guard let u = URL(string: to) else { return (0, [:]) }
+        var r = URLRequest(url: u, timeoutInterval: wait); if let k = key, !k.isEmpty { r.setValue("Bearer " + k, forHTTPHeaderField: "Authorization") }
         if let body { r.httpMethod = "POST"; r.setValue("application/json", forHTTPHeaderField: "Content-Type"); r.httpBody = Data(body.utf8) }
         guard let (d, h) = try? await URLSession.shared.data(for: r, delegate: NoDetour.one) else { return (0, [:]) }
         return ((h as? HTTPURLResponse)?.statusCode ?? 0, (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:])
@@ -99,20 +116,80 @@ struct SmallModel: Codable, Equatable, Sendable {
     }
     /// Nil when it is anything else, when it isn't sure, or when the model isn't ready: then the brain takes it as always.
     func read(_ raw: String, _ doors: [Switch.Door], _ p: SmallModel, wait: Double = 1) async -> (act: Act, sure: Double)? {
-        let n = raw.split(separator: " ").count; guard trying == nil, ready(p), n > 1, n < 16, !raw.contains("\n") else { return nil }
+        kind = ""; let n = raw.split(separator: " ").count; guard trying == nil, ready(p), n > 1, n < 16, !raw.contains("\n") else { return nil }
         use(p); start(); guard await awake(wait), let a = await guess(raw, doors, wait: 2), a.sure >= (p.from == "ours" ? Sense.oursSure : max(Sense.sure, p.sure)) else { return nil }; return a
     }
-    private func awake(_ wait: Double) async -> Bool {
-        guard file != nil else { return true }; let t0 = Date()
-        while !up { if await send("/health", wait: 1).json["status"] as? String == "ok" { up = true; break }; guard Date().timeIntervalSince(t0) < wait, p?.isRunning == true, !Task.isCancelled else { return false }; try? await Task.sleep(for: .milliseconds(60)) }; return true
-    }
+    private func awake(_ wait: Double) async -> Bool { file == nil ? true : await words.awake(wait) }
     /// What it takes the sentence for, however sure it is. Nil when that is nothing quick, or no answer came.
     private func guess(_ raw: String, _ doors: [Switch.Door], wait: Double) async -> (act: Act, sure: Double)? {
         let t = Words.tidy(raw).lowercased().replacing(regex: "[.!?,]+", with: " ").replacing(regex: "\\s+", with: " ").trimmed
         // More than 26 choices is more than some servers take, and there are 26 letters.
         let fixed = Sense.levels + Sense.medias, all = fixed + Sense.brains(doors).prefix(26 - fixed.count - Sense.leave.count) + Sense.leave
-        guard let p = await odds(t, all, wait: wait).odds, let c = all.map(\.0).max(by: { p[$0] ?? 0 < p[$1] ?? 0 }), !Sense.leave.contains(where: { $0.0 == c }) else { return nil }
+        guard let p = await odds(t, all, wait: wait).odds, let c = all.map(\.0).max(by: { p[$0] ?? 0 < p[$1] ?? 0 }) else { return nil }; kind = c; guard !Sense.leave.contains(where: { $0.0 == c }) else { return nil }
         return Sense.stands(c, t, trained: trained).map { ($0, p[c] ?? 0) }
+    }
+    /// What the last sentence was, whatever came of it: "question", "job", "louder" and so on. Empty when it was not asked.
+    private(set) var kind = ""
+
+    // MARK: the second model
+    private static func turn(_ who: String, _ t: String) -> String { "<|im_start|>\(who)\n\(t.replacing(regex: "<\\|[^>]*>", with: ""))<|im_end|>\n" }
+    private static let go = "<|im_start|>assistant\n"
+    private func complete(_ prompt: String, _ n: Int, wait: Double) async -> (text: String, tokens: [[String: Any]])? {
+        guard let d = try? JSONSerialization.data(withJSONObject: ["prompt": prompt, "n_predict": n, "temperature": 0, "n_probs": n == 0 ? 0 : 1, "cache_prompt": true, "stop": ["<|im_end|>"]] as [String: Any]) else { return nil }
+        let a = await Sense.post("http://127.0.0.1:\(windows.port)/completion", String(decoding: d, as: UTF8.self), windows.key, wait: wait); if a.code == 0, !Task.isCancelled { windows.quit() }
+        guard let t = a.json["content"] as? String, let l = a.json["completion_probabilities"] as? [[String: Any]] else { return nil }; return (t, l)
+    }
+    private func look(_ wait: Double) async -> Bool { windows.start(Sense.two, ["-c", "6144", "-ctxcp", "4", "-cram", "0", "-ub", "256"]); return await windows.awake(wait) }
+    private static func scene(_ w: String) -> String { turn("system", "window") + turn("user", w.replacing(regex: "(?m)^\\[(\\d+)\\] (.*)$", with: "$2 [$1]")) + turn("assistant", "ok") }
+    /// Reads the window while you still speak, so only your sentence is left to read then.
+    func ahead(_ b: Brain, _ p: SmallModel) async {
+        guard clicks(p), let t = await Screen.quietly(b, ""), await look(3) else { return }
+        let w = Sense.lean(t); guard w.count < 9000, Sense.things(w).count > 1 else { return }; _ = await complete(Sense.scene(w), 0, wait: 3)
+    }
+    enum Hand: Equatable { case click(Int, String), scroll(String), fill(Int, String, String) }
+    /// What to do in the window for a short sentence: "open bluetooth", "sort by memory", "scroll down". Nil when it isn't sure, or when it is no work for one hand. It names the thing and its number, and both must fit what stands in the window.
+    func hand(_ raw: String, _ window: String, _ p: SmallModel) async -> (hand: Hand, sure: Double)? {
+        guard clicks(p), await look(1) else { return nil }
+        let w = Sense.lean(window), things = Sense.things(w); guard things.count > 1, w.count < 9000 else { return nil }
+        let ask = Sense.scene(w) + Sense.turn("user", Words.tidy(raw).lowercased().replacing(regex: "[.!?]+$", with: "")) + Sense.go
+        guard let (t, l) = await complete(ask, 40, wait: 2.5) else { return nil }
+        let sure = exp(l.compactMap { $0["logprob"] as? Double }.min() ?? -9), a = t.trimmed; Trail.add("  the small model, for this window: \(a.prefix(120)) (\(Int(sure * 100))%)")
+        func place(_ name: String, _ n: String) -> (Int, String)? {
+            let k = Sense.plain(name); if let i = Int(n), let x = things[i], !k.isEmpty, Sense.plain(x).contains(k) { return (i, x) }
+            let same = things.filter { Sense.plain(Sense.brief($0.value)) == k }; return same.count == 1 ? same.first.map { ($0.key, $0.value) } : nil
+        }
+        /// Who says "open the mail from Ana" means the row, not the star or the bin beside it.
+        func owner(_ x: String) -> (Int, String)? {
+            let r = " " + Sense.plain(raw) + " "; guard r.groups("^ (?:please |can you |could you |now )*(?:open|read|view|show(?: me)?|pull up|bring up|go to) ") != nil, let g = x.groups("^(?:button|checkbox|link) (.+?) of (.+)$") ?? x.groups("^(?:button|checkbox|link) (\\w+) (.+)$"), !r.contains(" " + Sense.plain(g[1]) + " ") else { return nil }
+            let k = Sense.plain(g[2]), l = things.filter { $0.value.hasPrefix("row ") && !k.isEmpty && Sense.plain($0.value).contains(k) }; return l.count == 1 ? l.first.map { ($0.key, $0.value) } : nil
+        }
+        func bare(_ x: String) -> String { Sense.brief(x).replacing(regex: "^(?:menu button|text box|button|link|row|tab|checkbox|option|slider) ", with: "") }
+        if let g = a.groups("^click (.*?) ?\\[(\\d+)\\]$"), let x = place(g[1], g[2]) {
+            // "Look up Tokyo" is not done with the cursor in the box.
+            if x.1.hasPrefix("text box"), raw.lowercased().groups("\\b(?:click|press|tap|select|focus|cursor|box|field)\\b") == nil { return nil }
+            let y = owner(x.1) ?? x
+            // "Open the parcel mail": when something else here has more of the said words in its name, this is not the one.
+            let said = Set(Sense.plain(raw).split(separator: " ").map(String.init)).subtracting(Sense.small)
+            func fits(_ t: String) -> Int { said.intersection(Sense.plain(t.replacing(regex: "^(?:menu button|text box|button|link|row|tab|checkbox|option|slider) ", with: "")).split(separator: " ").map(String.init)).count }
+            let mine = fits(y.1); if things.contains(where: { $0.key != y.0 && fits($0.value) > mine }) { Trail.add("  not done by hand: something else here fits the words better"); return nil }
+            return (.click(y.0, bare(y.1)), sure) }
+        if let g = a.groups("^scroll (up|down)$") { return (.scroll(g[1]), sure) }
+        // Only words he heard are written, never ones that were made up.
+        if let g = a.groups("^fill ([^;]*?) ?\\[(\\d+)\\] = ([^;]+)$"), let x = place(g[1], g[2]), Sense.plain(raw).contains(Sense.plain(g[3])) { return (.fill(x.0, bare(x.1), g[3].trimmed), sure) }
+        return nil
+    }
+    /// Words that say nothing about which thing is meant.
+    private static let small: Set<String> = ["a", "an", "the", "to", "in", "on", "of", "from", "for", "and", "with", "by", "at", "it", "is", "i", "me", "my", "this", "that", "please", "can", "could", "you", "now", "want", "open", "go", "show", "click", "press", "tap", "take", "see"]
+    private static func plain(_ t: String) -> String { t.lowercased().replacing(regex: "[^\\p{L}\\p{N}]+", with: " ").trimmed }
+    private static func brief(_ t: String) -> String { (t.components(separatedBy: " · ")[0].components(separatedBy: " — ")[0]).split(separator: " ").prefix(9).joined(separator: " ").replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")") }
+    /// The window without what nobody asks for by name: pictures, buttons without a name, the menu bar, the three buttons in the corner.
+    static func lean(_ w: String) -> String {
+        w.components(separatedBy: "\n").prefix { !$0.hasPrefix("Words found in the picture") }.filter { $0.groups("^\\((?:picture|\\d+ of)|^Menu bar:|^\\[\\d+\\] (?:\"|arrow|[a-z ]+$|button \"(?:Close window|Zoom window|Minimi[sz]e window|Full screen)\")") == nil }.joined(separator: "\n").replacing(regex: "^(App: [^\\n(]*?) \\((?:the user is in it|behind the user's app)\\)", with: "$1 (in front)")
+    }
+    /// number -> what it is and its name: "row Hiro Tanaka · New sign-in page"
+    private static func things(_ w: String) -> [Int: String] {
+        var o: [Int: String] = [:]
+        for l in w.components(separatedBy: "\n") { if let g = l.groups("^\\[(\\d+)\\] ([a-z ]+?) ?\"([^\"]*)\"(?: of \"([^\"]*)\")?"), let n = Int(g[1]) { o[n] = g[2] + " " + g[3] + (g.count > 4 && !g[4].isEmpty ? " of " + g[4] : "") } }; return o
     }
     /// Our own model learned from thousands of sentences what is not meant for the Mac, so it needs fewer checks on the words than any other.
     private var trained: Bool {
@@ -127,12 +204,12 @@ struct SmallModel: Codable, Equatable, Sendable {
         let name = pick.model.isEmpty ? "" : "\"model\":\(q(pick.model)),"
         if !pick.chat, pick.from != "ours" {
             let a = await send("/systemone", "{\(name)\"state\":{\"user said\":\(q(t))},\"questions\":{\"a\":{\"type\":\"choice\",\"instructions\":\"What does the user want the assistant on their Mac to do right now?\",\"criteria\":{\(all.map { q($0.0) + ":" + q($0.1) }.joined(separator: ","))}}}}", wait: wait)
-            if a.code == 0 { quit() }; return (((a.json["answers"] as? [String: Any])?["a"] as? [String: Any])?["probabilities"] as? [String: Double], a.code)
+            if a.code == 0 { words.quit() }; return (((a.json["answers"] as? [String: Any])?["a"] as? [String: Any])?["probabilities"] as? [String: Double], a.code)
         }
         let letters = all.indices.map { String(UnicodeScalar(UInt8(65 + $0))) }
         let ask = "Somebody says one sentence to the assistant on their Mac. What should the assistant do?\nA complaint asks for the opposite: too loud means quieter, too dark means brighter.\nA question, or work on a file, a page or a message, is none of the quick things.\n\n" + zip(letters, all).map { "\($0): \($1.0) - \($1.1)" }.joined(separator: "\n") + "\n\nThe sentence: \"\(t)\"\n\nAnswer with one letter only."
         let a = await send("/chat/completions", "{\(name)\"messages\":[{\"role\":\"user\",\"content\":\(q(ask))}],\"max_tokens\":1,\"temperature\":0,\"logprobs\":true,\"top_logprobs\":20,\"chat_template_kwargs\":{\"enable_thinking\":false}}", wait: wait)
-        if a.code == 0 { quit() }
+        if a.code == 0 { words.quit() }
         let first = (((a.json["choices"] as? [[String: Any]])?.first?["logprobs"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["top_logprobs"] as? [[String: Any]]
         guard let first else { return (nil, a.code) }; var p: [String: Double] = [:]
         for x in first { if let k = (x["token"] as? String)?.trimmed, let i = letters.firstIndex(of: k), let l = x["logprob"] as? Double { p[all[i].0, default: 0] += exp(l) } }
@@ -244,7 +321,7 @@ struct SmallModel: Codable, Equatable, Sendable {
         }
     }
     func stopGetting() { load?.cancel() }
-    func remove() { quit(); try? FileManager.default.removeItem(at: Sense.folder); here = false }
+    func remove() { quit(); try? FileManager.default.removeItem(at: Sense.folder); here = false; second = false }
     nonisolated static func right(_ f: URL, _ want: String = Sense.sha) -> Bool {
         guard let h = try? FileHandle(forReadingFrom: f) else { return false }; defer { try? h.close() }; var s = SHA256()
         while let d = try? h.read(upToCount: 8 << 20), !d.isEmpty { s.update(data: d) }; return s.finalize().map { String(format: "%02x", $0) }.joined() == want
@@ -258,6 +335,30 @@ struct SmallModel: Codable, Equatable, Sendable {
 
 extension Ronin {
     /// What the small model understood, done at once. It is written down, so wrong guesses can be found later.
+    /// A short sentence about the window in front, done by the small model's own hand in a third of a second. Whatever sends, spends or deletes, and whatever it isn't sure of, goes to the brain as always.
+    func handy(_ text: String) async -> String? {
+        let s = Sense.shared, n = text.split(separator: " ").count; if headless { print("  hand? kind \(s.kind.isEmpty ? "-" : s.kind), small \(cfg.small.from), second \(s.second), in hand \(brain.inHand)") }
+        guard s.second, s.kind != "question", n > 1, n < 12, !Private.asks(text) else { return nil }
+        // More than one step, or one that hangs on something else.
+        guard text.lowercased().groups("\\b(?:and|then|after|before|when|if|every|each|all|both|until|while|not|don.?t)\\b|[,;:]") == nil else { return nil }
+        let t0 = Date(); var times: [Int] = []; func lap() { times.append(Int(Date().timeIntervalSince(t0) * 1000)) }
+        guard let w = await Screen.quietly(brain, text), !Task.isCancelled else { if headless { print("  hand: no window") }; return nil }
+        lap(); guard let (h, p) = await s.hand(text, w, cfg.small), p >= 0.8, !Task.isCancelled else { return nil }
+        func call(_ t: String, _ a: [String: Any]) async -> String { let r = await Tools.call(t, (try? JSONSerialization.data(withJSONObject: a)).map { String(decoding: $0, as: UTF8.self) } ?? "{}", brain); brain.picture = nil; return r }
+        var r = "", say = ""; lap()
+        switch h {
+        case .click(let n, let name): guard !Private.final(name), !Screen.serious(name) else { return nil }; r = await brain.quickly(text) { await Screen.swift { await call("click", ["number": n]) } }; say = name.split(separator: " ").count > 5 ? "Done" : name      // a whole mail is not read out
+        case .scroll(let d): r = await brain.quickly(text) { await call("scroll", ["direction": d]) }; say = "Scrolled \(d)"
+        case .fill(let n, let name, let v): guard name.lowercased().groups("\\b(?:search|find|filter)\\b") != nil else { return nil }; r = await brain.quickly(text) { let a = await call("type_text", ["number": n, "text": v, "replace": true]); return a.hasPrefix("Typed") ? a + "\n" + (await call("press_key", ["keys": "return"])) : a }; say = "Searched for \(v)"
+        }
+        // A line in brackets before it tells of something else, such as a question of macOS.
+        r = r.components(separatedBy: "\n").drop { $0.hasPrefix("(") }.joined(separator: "\n")
+        let ok = r.groups("^(?:Clicked|Selected|The cursor is in|Typed|Scrolled|.{1,60} is now )") != nil; Trail.add("  \(ok ? "done" : "not done") by the small model's hand in \(Int(Date().timeIntervalSince(t0) * 1000)) ms: \(r.prefix(120))")
+        if headless { print("  hand: \(h) \(Int(p * 100))% \(ok) \(Int(Date().timeIntervalSince(t0) * 1000)) ms, window \(times[0]), thought \(times[1] - times[0])") }
+        // Told at once, looked at afterwards: when nothing moved, that is said too, and the brain hears of it.
+        if ok, case .click(_, let name) = h { Task { if await Screen.unmoved(), !self.busy { self.reply = "I clicked \(name), but nothing changed that I can see."; self.brain.beside(text, self.reply); if self.headless { print("  hand: nothing changed") } }; await Sense.shared.ahead(self.brain, self.cfg.small) } }
+        return ok ? say + "." : nil
+    }
     func sensed(_ text: String) async -> String? {
         guard let (a, p) = await Sense.shared.read(text, Switch.doors(cfg), cfg.small, wait: headless ? 20 : 1), !Task.isCancelled else { return nil }
         // The small model hears one sentence and not the talk before it. What "it" is, only the brain knows.

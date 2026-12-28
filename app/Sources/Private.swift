@@ -66,6 +66,7 @@ import Foundation
         guard name.groups("(?:^|\\W)(?:send|post|publish|submit|reply all|delete|remove|erase|trash|discard|empty|archive|buy|pay|order|check ?out|purchase|subscribe|unsubscribe|accept|agree|allow|authori[sz]e|sign out|log out)(?:\\W|$)") != nil else { return nil }
         return name.groups("\"([^\"]+)\"")?[1] ?? name
     }
+    static func final(_ name: String) -> Bool { last(0, name, "") != nil }
     /// Only keys that can do no harm. Return sends in a chat, so it is for boxes where one looks for something or gives a name.
     private static func safe(_ keys: String, _ box: String) -> Bool {
         let k = keys.lowercased().replacing(regex: "\\s", with: "").replacing(regex: "command|⌘", with: "cmd")

@@ -26,6 +26,6 @@ P
 M=""; [ -n "$NOBRAIN" ] && B="" || { B=$(sed -n 1p brain.local 2>/dev/null || true); M=$(sed -n 2p brain.local 2>/dev/null || true); }
 plutil -replace RoninBrain -string "$B" $A/Info.plist; plutil -replace RoninModel -string "$M" $A/Info.plist
 cp blender/bridge.py $A/Resources/blender.py; cp remote/phone.html $A/Resources/; sips -s format png -z 512 512 Ronin.icns --out $A/Resources/phone.png >/dev/null; [ -f ../android/ronin.apk ] && cp ../android/ronin.apk $A/Resources/ || rm -f $A/Resources/ronin.apk
-mkdir -p $A/Resources/licences; cp ../NOTICES.md licences/* $A/Resources/licences/
+mkdir -p $A/Resources/packs; cp packs/* $A/Resources/packs/; mkdir -p $A/Resources/licences; cp ../NOTICES.md licences/* $A/Resources/licences/
 ./sign.sh $OUT/Ronin.app
 echo "built $(du -sh $OUT/Ronin.app | cut -f1)"
