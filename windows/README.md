@@ -89,10 +89,28 @@ What he sends, changes or deletes there he asks you first. Sign-ins stay in
 Windows' Credential Manager and go only to the service they belong to.
 **Disconnect** cancels the sign-in and deletes it.
 
+## Coding, Blender and phone apps
+
+With T3 Code on the PC, big coding jobs go there: say "let T3 Code fix the
+login bug". He asks which project and thread, and shows you what he sends.
+"How are my agents doing?" tells who waits, runs or failed. Who does it is set
+in **Settings, Coding**, and there you also pick which brain does programming
+and which does long jobs.
+
+With Blender on the PC he can build in it: "make a low table in Blender".
+With Android Studio's tools he can try out an Android app and tell you what
+does not work.
+
+Other agents, such as Claude Code or Codex, can use your PC through Ronin.
+Switch it on in **Settings, General, Other agents**, copy the command and
+paste it into a terminal. Each one needs your Yes when it starts and again for
+every app.
+
 ## What did I do yesterday?
 
 Ask **what did I work on this week?** and he tells it from the files you had
-open and, if you write programs, the commits under your own name. What others
+open, what you asked in T3 Code and, if you write programs, the commits under
+your own name. What others
 did in the same projects he keeps apart.
 
 ## He learns

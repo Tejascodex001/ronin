@@ -8,7 +8,9 @@ use crate::links::{self, known::{How, Known}, Wish};
 use crate::near::Found;
 use crate::phone::{link, reach, spaced, Mirror, Phone};
 use crate::wire::Model;
-use crate::{ear, learn, local, login, quirks, switch, terms, tools};
+use crate::switch::{self, Job};
+use crate::t3::{self, Worker};
+use crate::{ear, learn, local, login, quirks, terms, tools};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{mpsc::Sender, Arc};
@@ -176,7 +178,10 @@ pub enum Act {
     /// The brain on this PC.
     Own(Get),
     Careful(String, bool),
-    Strong(Strong),
+    Strong(Job, Strong),
+    Coder(String),
+    CoderModel(String),
+    Lend(bool),
     Teach,
     Unteach(String),
     Forget(String),
@@ -422,13 +427,15 @@ pub struct Pages {
     open: Option<&'static str>,
     program: bool,
     tie: Option<Tie>,
+    /// Who can do a job in T3 Code. None: it isn't on this PC.
+    pub workers: Option<Vec<Worker>>,
 }
 impl Pages {
     pub fn new(config: Config, orders: Sender<Order>, shell: Arc<dyn Shell>) -> Pages {
         let page = if config.welcomed { General } else { Start };
         Pages {
             page, config, rest: Rest::default(), plans: None, phones: None, demo: false, orders, shell, typed: HashMap::new(), step: Step::List, mind: Mind::default(), was: None, locked: false, models: vec![], word: None, busy: None, saving: false, more: false,
-            lights: HashMap::new(), found: None, looking: false, coming: None, note: String::new(), trouble: String::new(), code: None, fresh: None, wrong: String::new(), open: None, program: false, tie: None,
+            lights: HashMap::new(), found: None, looking: false, coming: None, note: String::new(), trouble: String::new(), code: None, fresh: None, wrong: String::new(), open: None, program: false, tie: None, workers: None,
         }
     }
     pub fn list(&self) -> Vec<Page> {
@@ -442,6 +449,7 @@ impl Pages {
         self.typed.insert(Slot::Shortcut, keys(&self.config.hotkey));
         self.rest.trouble = None;
         self.lights.clear();
+        self.workers = t3::here().then(t3::workers);
     }
     pub fn turn(&mut self, p: Page) {
         self.page = p;
@@ -541,6 +549,11 @@ impl Pages {
             group("Files", files, ""),
         ];
         l.extend(self.own());
+        let mut lend = vec![row("Let other agents use my PC through him", "Claude Code, Codex and others get his eyes and hands: see a window, click, type, point.").on(c.lend, Act::Lend)];
+        if let Some(cmd) = crate::lend::command().filter(|_| c.lend) {
+            lend.extend([("Claude Code", "claude mcp add --scope user ronin -- "), ("Codex", "codex mcp add ronin -- "), ("Others: this command", "")].map(|(n, t)| row(n, "").with(button("Copy", Act::Copy(format!("{t}{cmd}"))))));
+        }
+        l.push(group("Other agents", lend, "Each one needs your Yes when it starts and for every app, and he asks before anything is sent, bought or deleted. Your own requests come first, and Esc twice stops them. What they see goes to the company behind that agent."));
         l
     }
     /// The free brain on this PC, with its download.
@@ -598,15 +611,40 @@ impl Pages {
     fn coding(&self) -> Vec<Group> {
         let doors = switch::doors(&self.config);
         let (ask, same) = ("Ask me once", "The same brain as everything else");
-        let now = match &self.config.strong {
-            Strong::Ask => ask.into(),
-            Strong::Never => same.into(),
-            Strong::One { name, model } => doors.iter().find(|d| d.1.name == *name && d.1.model == *model).map_or(name.clone(), |d| d.0.clone()),
+        let done = |title: &str, job: Job| {
+            let now = match job.who(&self.config) {
+                Strong::Ask => ask.into(),
+                Strong::Never => same.into(),
+                Strong::One { name, model } => doors.iter().find(|d| d.1.name == *name && d.1.model == *model).map_or(name.clone(), |d| d.0.clone()),
+            };
+            let mut l = vec![(ask.to_string(), Some(Act::Strong(job, Strong::Ask)))];
+            l.extend(doors.iter().map(|(t, m)| (t.clone(), Some(Act::Strong(job, Strong::One { name: m.name.clone(), model: m.model.clone() })))));
+            l.push((same.into(), Some(Act::Strong(job, Strong::Never))));
+            row(title, "").with(Part::Pick(now, l))
         };
-        let mut l = vec![(ask.to_string(), Some(Act::Strong(Strong::Ask)))];
-        l.extend(doors.into_iter().map(|(t, m)| (t, Some(Act::Strong(Strong::One { name: m.name, model: m.model })))));
-        l.push((same.into(), Some(Act::Strong(Strong::Never))));
-        vec![group("Programming and long jobs", vec![row("Coding and long jobs are done by", "").with(Part::Pick(now, l))], "Your first brain in the list does everything else. When a job is programming, is long or gets stuck, he recommends a stronger brain, asks you once and remembers it. You can always say \"switch to Claude 2\" or \"use DeepSeek for this\".")]
+        let mut all = vec![group("Programming and long jobs", vec![done("Coding is done by", Job::Code), done("Long jobs are done by", Job::Long)], "Your first brain in the list does everything else. When a job is programming, is long or gets stuck, he recommends a stronger brain, asks you once and remembers it. You can always say \"switch to Claude 2\" or \"use DeepSeek for this\".")];
+        if let Some(l) = &self.workers {
+            all.push(group("New threads in T3 Code", self.threads(l), "Big coding jobs go to T3 Code. Everything you set up there can do them: Claude, ChatGPT, Antigravity, Grok, OpenCode and more. An existing thread keeps its own. Ronin always asks which project and thread, and with \"Ask me\" also who does it; the one here is for when he doesn't ask."));
+        }
+        all
+    }
+    fn threads(&self, l: &[Worker]) -> Vec<Row> {
+        if l.is_empty() {
+            return vec![quiet("Nothing is signed in in T3 Code yet.")];
+        }
+        let c = &self.config;
+        let who = l.iter().find(|w| w.id == c.coder);
+        let mut from: Vec<(String, Option<Act>)> = l.iter().map(|w| (w.name.clone(), Some(Act::Coder(w.id.clone())))).collect();
+        let now = who.map_or(format!("Missing: {}", c.coder), |w| w.name.clone());
+        if who.is_none() {
+            from.push((now.clone(), Some(Act::Coder(c.coder.clone()))));
+        }
+        let mut models = who.filter(|w| !w.claude).map_or_else(switch::claudes, |w| w.models.clone());
+        if !models.iter().any(|m| m.0 == c.coder_model) {
+            models.push((c.coder_model.clone(), c.coder_model.clone()));
+        }
+        let model = models.iter().find(|m| m.0 == c.coder_model).map_or(String::new(), |m| m.1.clone());
+        vec![row("Done by", "").with(Part::Pick(now, from)), row("Model", "").with(Part::Pick(model, models.into_iter().map(|(id, n)| (n, Some(Act::CoderModel(id)))).collect()))]
     }
     fn schedules(&self) -> Vec<Group> {
         let (l, trouble) = self.plans.as_ref().map_or((vec![], String::new()), |k| (k.list(), k.trouble()));
@@ -1015,7 +1053,22 @@ impl Pages {
                 }
             }
             Act::Careful(n, v) => self.mind(&mut d, &n, |m| m.careful = v),
-            Act::Strong(s) => self.keep(&mut d, |c| c.strong = s),
+            Act::Strong(j, s) => self.keep(&mut d, |c| j.set(c, s)),
+            Act::Coder(id) => {
+                let fits = |l: &[(String, String)], now: &str| l.iter().find(|m| m.0 == now).or(l.first()).map(|m| m.0.clone());
+                let w = self.workers.iter().flatten().find(|w| w.id == id);
+                let model = match w {
+                    Some(w) if !w.claude => fits(&w.models, &self.config.coder_model),
+                    Some(_) if !switch::claudes().iter().any(|m| m.0 == self.config.coder_model) => Some(Config::default().coder_model),
+                    _ => None,
+                };
+                self.keep(&mut d, |c| {
+                    c.coder = id;
+                    c.coder_model = model.unwrap_or(std::mem::take(&mut c.coder_model));
+                });
+            }
+            Act::CoderModel(m) => self.keep(&mut d, |c| c.coder_model = m),
+            Act::Lend(v) => self.keep(&mut d, |c| c.lend = v),
             Act::Teach => {
                 let heard: Vec<String> = self.at(Slot::Sounds).split(',').map(String::from).collect();
                 self.wrong = terms::add(self.at(Slot::Word), &heard).err().unwrap_or_default();
@@ -1623,6 +1676,36 @@ mod tests {
         let w = wish(None, &l("X", "npx -y server", "")).unwrap();
         assert_eq!((&*w.url, &*w.command), ("", "npx -y server"));
         assert!(wish(None, &l("X", "", "")).is_err());
+    }
+    #[test]
+    fn who_codes_and_who_may_use_his_hands() {
+        let (mut p, _rx, _) = made(two());
+        let picked = |p: &Pages, t: &str| parts(p).into_iter().find_map(|(n, x)| if let Part::Pick(now, l) = x { (n == t).then_some((now, l)) } else { None });
+        p.turn(Coding);
+        p.act(Act::Strong(Job::Code, Strong::Never));
+        assert_eq!(picked(&p, "Coding is done by").unwrap().0, "The same brain as everything else");
+        assert_eq!(picked(&p, "Long jobs are done by").unwrap().0, "Ask me once");
+        // Without T3 Code there is nothing about it.
+        assert!(picked(&p, "Done by").is_none());
+        p.workers = Some(vec![]);
+        assert!(words(&p).contains("Nothing is signed in in T3 Code yet."));
+        let w = |id: &str, name: &str, claude, models: &[&str]| Worker { id: id.into(), name: name.into(), claude, models: models.iter().map(|m| (m.to_string(), m.to_uppercase())).collect() };
+        p.workers = Some(vec![w("claude2", "Claude 2", true, &[]), w("codex", "ChatGPT", false, &["big", "small"])]);
+        assert_eq!(picked(&p, "Done by").unwrap().0, "Missing: claudeAgent");
+        assert_eq!(picked(&p, "Model").unwrap().0, "Opus 5.6");
+        assert_eq!(picked(&p, "Model").unwrap().1[0].0, "Haiku 5.5, fastest");
+        p.act(Act::Coder("codex".into()));
+        assert_eq!((picked(&p, "Done by").unwrap().0, picked(&p, "Model").unwrap().0), ("ChatGPT".into(), "BIG".into()));
+        p.act(Act::CoderModel("small".into()));
+        p.act(Act::Coder("codex".into()));
+        assert_eq!(p.config.coder_model, "small");
+        p.act(Act::Coder("claude2".into()));
+        assert_eq!(p.config.coder_model, "claude-opus-5-6");
+        p.turn(General);
+        let copies = |p: &Pages| parts(p).into_iter().filter(|x| matches!(&x.1, Part::Button(t, _) if t == "Copy")).count();
+        assert_eq!(copies(&p), 0);
+        p.act(Act::Lend(true));
+        assert!(p.config.lend && copies(&p) == 3);
     }
     #[test]
     fn every_page_has_something() {

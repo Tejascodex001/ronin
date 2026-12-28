@@ -117,7 +117,7 @@ pub const ALL: &[Tool] = tools! {
     big "test_page" "Try out a web page like a person does, in your own hidden browser without the user's sign-ins: a page from local_server, a page file, or a public site. You get its controls, its text, what each step did, and every error it reported. The page stays open for the next call, so go on without url. Test both sizes, use every control, and check that results are right, not only that something happened." ["url" "string" "Address or full path of the page, to open it. Leave out to go on with the open page" false, "size" "string" "desktop or phone" false, "steps" "steps" "What to do in order. Each one of {do:click,name} {do:type,name,text} {do:select,name,text} {do:press,keys,name} {do:scroll,direction} {do:wait,seconds,text} {do:back}; number, from the last list, can stand for name" false, "picture" "boolean" "true to also see it, to judge how it looks" false]
     big "test_site" "Test a whole website or web app fast. With only url it walks through all pages at computer and phone size, and answers with their controls and all that is broken. With plan it runs all your checks by itself, each in a fresh browser, and answers which are wrong and what the page showed then. So for any test bigger than a few clicks: first url alone, then ONE plan with every check you can think of (each function, wrong and empty input, limits, phone size), then test_page only to look closer at what went wrong." ["url" "string" "Address or full path of the front page" true, "plan" "string" "Plain lines, for example:\n# Sign up works (both)\nopen /signup\ntype Email = a@b.co\nchoose Country = India\nclick Sign up\nsee Welcome\nnot see Error\nA new # line starts the next check; (phone) or (both) sets the size. Other lines: press enter, value Total = 12 (or on, off, disabled, empty), count Apple = 2, at /home, wait 2, back, reload. Lines under \"# before each\" come first in every check, such as signing in. Names are those of the controls; every check ends with what must be seen." false]
     big "switch_brain" "Change which AI model answers the user in Ronin, when they ask for that: \"use Claude 2\", \"go back to DeepSeek\". This is about you, not about a setting in another app. Never look for files or windows to do it." ["name" "string" "Such as Claude 2 or DeepSeek" true, "always" "boolean" "true when they want it as the default, also tomorrow" false]
-    big "stronger_brain" "Pass this job to a stronger AI model of the user's, which has the same tools and goes on from here. Call it at once, before you begin, for real programming, such as finding a bug in a project or building a feature, and for long work: over all or many of something, a full report, table or slide deck from several sources, or a plan with many conditions. And later when several really different ways failed, before you tell the user that you couldn't. Not for a question, a command, opening or finding something, one form, a short text, a small script, or testing a site: those are yours. The app asks the user when it has to." ["found" "string" "What you already know that helps, in a few words" false]
+    big "stronger_brain" "Pass this job to a stronger AI model of the user's, which has the same tools and goes on from here. Call it at once, before you begin, for: code, real programming, to find or fix a bug in a program or project, build or change a feature, or review or speed up code; long, work over all or many of something, such as every mail, file, row or page, a full report, table or slide deck from several sources, or a plan with many conditions; assume there are dozens of things, don't go and count them first. And later for: stuck, when several really different ways failed, before you tell the user that you couldn't. Not for a question, a command, opening, playing or finding something, one form, a short text, a small script, a change of one line, reading or explaining code, or testing a site or app: those are yours, also when they take a few steps. The app asks the user when it has to." ["kind" "string" "code, long or stuck" true, "found" "string" "What you already know that helps, in a few words" false]
     big "teach_word" "Teach how a name or term is spelled, when the user says you keep mishearing or misspelling it." ["write" "string" "The right spelling" true, "heard" "string" "How it was misheard, separated by commas" false]
     big "programs" "Find, install, update or remove programs on this PC with winget. Always use this for them, not a website and no command. find first, then install with the Id it gives; take the maker's own one, not a look-alike. It asks the user itself." ["action" "string" "find, install, updates (list what is out of date), update or remove" true, "name" "string" "Words for find, else the exact Id such as VideoLAN.VLC; all for every update" false]
     big "ask_user" "Let the user pick from a list, when several things fit and only they can say which one they mean, such as two people with the same name. Not to ask whether you may, and not when you can find out yourself." ["question" "string" "One short question" true, "options" "steps" "Each one {title, note}: its name, and what tells it from the others" true]
@@ -194,7 +194,7 @@ pub struct Past {
 /// What he wants to change about who answers.
 pub enum Next {
     /// This one goes on with the job. With what was found so far.
-    Hand(Mind, String),
+    Hand(Mind, String, switch::Job),
     /// This one answers from the next message on. True: tomorrow too.
     Pick(Mind, bool),
 }
@@ -225,6 +225,10 @@ pub struct Hands {
     pub next: Option<Next>,
     /// The job was handed on once. It isn't handed on again.
     pub handed: bool,
+    /// You named the brain at work yourself, so it keeps the job.
+    pub picked: bool,
+    /// Kinds of jobs for which you picked nobody. Not asked again in this talk.
+    pub stay: Vec<switch::Job>,
     /// The to-dos he was shown, by number.
     pub todos: crate::notes::Seen,
     /// What he does in this job, for learning the way.
@@ -245,7 +249,7 @@ pub struct Hands {
 }
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
-        Hands { guest: None, apps: HashSet::new(), agents: vec![], stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), android: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
+        Hands { guest: None, apps: HashSet::new(), agents: vec![], stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, picked: false, stay: vec![], todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), android: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// You want to be asked before every change.
     pub fn careful(&self) -> bool {
@@ -505,25 +509,37 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         }
         "stronger_brain" => {
             const GO: &str = "You are the one for this job. Do it yourself, and go on now.";
-            let Some((to, sure)) = (!h.handed).then(|| switch::stronger(&h.mind, &h.config)).flatten() else { return GO.into() };
+            let job = switch::Job::of(&a.text("kind"));
+            let Some((mut to, sure)) = (!h.handed && !h.picked && !h.stay.contains(&job)).then(|| switch::stronger(&h.mind, &h.config, job)).flatten() else { return GO.into() };
             if !sure {
                 // Nobody is there to be asked.
                 if front.plans().is_none() {
                     return GO.into();
                 }
-                let (me, it) = (switch::title(&h.mind), switch::title(&to));
-                let yes = front.confirm(&format!("This is a big job. Shall {it} do it?"), &format!("It is stronger than {me}, slower, and uses more of your plan or credit. I ask this once and remember it for big jobs. To change it, say \"use {me} for hard jobs\"."), false);
+                // On the same login only the model changes, so that is the name to say.
+                let same = |x: &Mind| x.name == h.mind.name;
+                let name = |x: &Mind| if same(x) { switch::model_name(&x.model) } else { x.name.clone() };
+                let (l, me) = (switch::above(&h.mind, &h.config), if same(&to) { switch::model_name(&h.mind.model) } else { h.mind.name.clone() });
+                let mut from: Vec<(String, String)> = l.iter().enumerate().map(|(i, x)| (name(x), format!("{}{}", if same(x) { switch::title(x) } else { x.model.clone() }, if i == 0 { ", recommended" } else { "" }).trim_start_matches(", ").to_string())).collect();
+                from.push((format!("Stay with {me}"), String::new()));
+                let what = job.kind();
+                let pick = front.choose(&format!("{} I recommend {}. Shall I use it?", job.says(), name(&to)), &format!("I ask this once and remember it for {what}. To change it, say \"use {me} for {what}\", or open Settings, Coding."), &from);
                 if h.stop.load(std::sync::atomic::Ordering::SeqCst) {
                     return NO.into();
                 }
-                let s = if yes { Strong::One { name: to.name.clone(), model: to.model.clone() } } else { Strong::Never };
-                h.config.strong = s.clone();
-                front.settle(&|c| c.strong = s.clone());
-                if !yes {
-                    return format!("The user wants you to do it. {GO}");
-                }
+                // Closed without an answer: asked again another time.
+                let Some(n) = pick else {
+                    h.stay.push(job);
+                    return format!("The user picked nobody. {GO}");
+                };
+                let one = l.get(n).cloned();
+                let s = one.as_ref().map_or(Strong::Never, |x| Strong::One { name: x.name.clone(), model: x.model.clone() });
+                job.set(&mut h.config, s.clone());
+                front.settle(&|c| job.set(c, s.clone()));
+                let Some(one) = one else { return format!("The user wants you to do it. {GO}") };
+                to = one;
             }
-            h.next = Some(Next::Hand(to, a.text("found")));
+            h.next = Some(Next::Hand(to, a.text("found"), job));
             "Handed over.".into()
         }
         "look_at_screen" => {

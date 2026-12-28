@@ -884,7 +884,7 @@ mod tests {
                 let u = v["messages"].as_array().into_iter().flatten().rev().find(|m| m["role"] == "user").map(|m| m["content"].to_string()).unwrap_or_default();
                 let me = if v["model"] == "opus:cloud" { "Big" } else { "Small" };
                 if me == "Small" && u.contains("big thing") && !u.contains("handed it to you") {
-                    let l = [("stronger_brain", serde_json::json!({"found": "It is red."})), ("set_clipboard", serde_json::json!({"text": "too much"}))];
+                    let l = [("stronger_brain", serde_json::json!({"kind": "long", "found": "It is red."})), ("set_clipboard", serde_json::json!({"text": "too much"}))];
                     let l: Vec<_> = l.iter().enumerate().map(|(i, (n, a))| serde_json::json!({"index": i, "id": format!("c{i}"), "function": {"name": n, "arguments": a.to_string()}})).collect();
                     return serde_json::json!({"choices": [{"finish_reason": "tool_calls", "delta": {"tool_calls": l}}]});
                 }
@@ -899,12 +899,12 @@ mod tests {
             l.orders.send(Order::Ask(t.into())).unwrap();
             let mut seen = vec![];
             if let Some(yes) = yes {
-                until(&l, &mut seen, |e| matches!(e, Event::Question { .. }));
-                let id = seen.iter().find_map(|e| if let Event::Question { id, title, .. } = e { assert!(title.contains("Shall Big do it"), "{title}"); Some(*id) } else { None }).unwrap();
-                l.orders.send(Order::Reply { id, yes }).unwrap();
+                until(&l, &mut seen, |e| matches!(e, Event::Choice { .. }));
+                let id = seen.iter().find_map(|e| if let Event::Choice { id, title, options, .. } = e { assert_eq!(title, "This is a long job. I recommend Big. Shall I use it?"); assert_eq!(options.last().unwrap().0, "Stay with Small"); Some(*id) } else { None }).unwrap();
+                l.orders.send(Order::Pick { id, n: if yes { 1 } else { 0 } }).unwrap();
             }
             until(&l, &mut seen, |e| matches!(e, Event::Idle));
-            assert_eq!(seen.iter().filter(|e| matches!(e, Event::Question { .. })).count(), yes.is_some() as usize);
+            assert_eq!(seen.iter().filter(|e| matches!(e, Event::Choice { .. })).count(), yes.is_some() as usize);
             seen.iter().find_map(|e| if let Event::Answer { text, by, .. } = e { Some(format!("{by}: {text}")) } else { None }).unwrap()
         };
         assert_eq!(say("tell me a story", None), "Small: Small");
@@ -921,9 +921,9 @@ mod tests {
         assert!(say("switch to Gone", None).contains("can't reach Gone right now"));
         assert_eq!(say("tell me a story", None), "Small: I can't reach Gone right now, so another brain answers this one.\n\nSmall");
         assert!(say("switch back", None).contains("Small"));
-        assert_eq!(say("use Gone for hard jobs", None), "Ronin: From now on Gone does the hard jobs.");
+        assert_eq!(say("use Gone for hard jobs", None), "Ronin: From now on Gone does the long jobs. You can change it in Settings, Coding.");
         assert_eq!(say("do the big thing", None), "Small: Small took over");
-        assert_eq!(say("use Small for hard jobs", None), "Ronin: From now on Small does the hard jobs.");
+        assert_eq!(say("use Small for hard jobs", None), "Ronin: From now on Small does the long jobs. You can change it in Settings, Coding.");
         l.orders.send(Order::Quit).unwrap();
     }
     /// Far away, so that it only runs when it is told to.

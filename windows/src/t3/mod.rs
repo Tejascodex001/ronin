@@ -148,7 +148,7 @@ fn valid(id: &str) -> bool {
 }
 fn model(w: &Worker, c: &config::Config) -> (String, String) {
     if w.claude {
-        return (c.coder_model.clone(), c.coder_model.clone());
+        return (c.coder_model.clone(), crate::switch::model_name(&c.coder_model));
     }
     w.models.iter().find(|m| m.0 == c.coder_model).unwrap_or(&w.models[0]).clone()
 }

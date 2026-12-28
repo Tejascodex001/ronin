@@ -13,7 +13,7 @@ Read from the code of both apps on 28 December 2026.
 | Hands-free: the microphone stays on, a pause ends a sentence | Has | "Keep listening", said, typed or in the menu at his icon. Off by itself after three quiet minutes |
 | Talk over him, and he falls silent | Has | Not tried with loud speakers in a real room |
 | Knows the names in the window, your apps and your words when he hears | Has | |
-| Learned words ("you keep writing it wrong") | Has | By saying so, or in the text file behind "Words he should know" |
+| Learned words ("you keep writing it wrong") | Has | By saying so, or in Settings, Words |
 | Only my voice | Missing | Needs the hearing first and a small voice model |
 | Speaks his answers | Partly | The voice of Windows only |
 | His own voice, metallic edge, a voice server | Missing | The voice model can run on Windows too |
@@ -107,11 +107,11 @@ Read from the code of both apps on 28 December 2026.
 | Type a command into a terminal you have open | Partly | By typing into the window; none of the Mac's extra checks |
 | Keep a local server running to try something | Has | One that lets other devices in is ended, unless you said it may |
 | Try out a web page, or test a whole site, in a hidden browser | Has | Edge, or Chrome. With real clicks and keys |
-| Try out a phone app | Missing | Android only. iPhone simulators need a Mac |
-| Hand coding jobs to T3 Code, see and answer coding agents | Missing | Medium |
-| Lend his eyes and hands to other agents | Missing | Medium |
-| What you worked on in the last days | Has | Files Windows remembers as opened, and your own commits. What you asked in T3 Code is missing |
-| Build in Blender | Missing | Medium; Blender's own side is the same on Windows |
+| Try out a phone app | Has | Android only: iPhone simulators need a Mac. Not yet run on a real Windows with the Android tools. Finding out why an app crashed is less complete than on the Mac |
+| Hand coding jobs to T3 Code, see and answer coding agents | Has | Not yet run against a real T3 Code on Windows. Agents outside T3 Code are found by their files, without tmux |
+| Lend his eyes and hands to other agents | Has | Settings, General, Other agents |
+| What you worked on in the last days | Has | Files Windows remembers as opened, and your own commits. What you asked in T3 Code too |
+| Build in Blender | Has | Only there when Blender is. Not yet run with a real Blender on Windows |
 | Connected services: Notion, Gmail, Slack and more | Has | In Settings, Connections, or say "connect Notion". The same list as on the Mac, any other service that speaks MCP, and programs on this PC. Sign-ins lie in the Credential Manager. On the Mac such a program runs behind a wall; here it can read your files, and the page says so |
 
 ## Brains
@@ -120,12 +120,12 @@ Read from the code of both apps on 28 December 2026.
 | --- | --- | --- |
 | Keys from the AI companies, Ollama, any OpenAI-style server | Has | |
 | The next brain takes over when one can't be reached | Has | |
-| Claude login, ChatGPT login | Has | Through Claude Code and Codex, which must be on the PC. They get only Ronin's tools. A code to paste, which the page rarely asks for, has no box yet |
+| Claude login, ChatGPT login | Has | Through Claude Code and Codex, which must be on the PC. They get only Ronin's tools. When the page shows a code, there is a box to paste it |
 | Several accounts, and going on with the next at a limit | Has | Add the same preset again; each account keeps a login of its own |
 | Look for models near me, also over Tailscale | Has | |
 | Try a brain before using it | Has | |
 | Switch brains by saying so, or for one job only | Has | "Switch to Claude 2", "use DeepSeek for this", "switch back" |
-| Hand hard jobs to a stronger brain | Has | Asks once. Programming and long jobs share one choice; how well each brain did is not counted |
+| Hand hard jobs to a stronger brain | Has | Asks once for programming and once for long jobs, as on the Mac. How well each brain did is not counted |
 | A private brain on this device only | Has | A different, small text model that uses his tools |
 | Asking first, set for each brain | Has | In Settings, Safety |
 

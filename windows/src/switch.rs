@@ -8,14 +8,55 @@ use crate::text::{groups, has, safe, swap};
 pub enum Wish {
     /// `job`: what is to be done, empty when that was all. `once`: only for this job. `always`: tomorrow too.
     To { who: Vec<Mind>, job: String, once: bool, always: bool },
-    /// This one does the hard jobs from now on.
-    Hard(Vec<Mind>),
+    /// This one does all the coding from now on, or all the long jobs.
+    Hard(Vec<Mind>, Job),
     /// The usual one again.
     Back,
     /// Another one, but which?
     Any,
     /// No brain has this name.
     None(String),
+}
+/// Why a job goes to a stronger brain.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Job {
+    Code,
+    Long,
+    /// He tried and it didn't work. Who does the long jobs does these.
+    Stuck,
+}
+impl Job {
+    pub fn of(s: &str) -> Job {
+        match s.trim().to_lowercase().as_str() {
+            "code" => Job::Code,
+            "stuck" => Job::Stuck,
+            _ => Job::Long,
+        }
+    }
+    pub fn says(self) -> &'static str {
+        match self {
+            Job::Code => "This is a programming job.",
+            Job::Long => "This is a long job.",
+            Job::Stuck => "I am stuck on this.",
+        }
+    }
+    pub fn why(self) -> &'static str {
+        match self {
+            Job::Code => "it is programming",
+            Job::Long => "it is a long job",
+            Job::Stuck => "it was stuck",
+        }
+    }
+    /// As it is said in the settings: "use Claude 2 for programming".
+    pub fn kind(self) -> &'static str {
+        if self == Job::Code { "programming" } else { "long jobs" }
+    }
+    pub fn who(self, c: &Config) -> &Strong {
+        if self == Job::Code { &c.coding } else { &c.long }
+    }
+    pub fn set(self, c: &mut Config, s: Strong) {
+        *(if self == Job::Code { &mut c.coding } else { &mut c.long }) = s;
+    }
 }
 const PRE: &str = r"^(?:(?:ok|okay|hey|please|now|ronin|so|then|and|no|actually|just|(?:can|could|will|would),? you|(?:can|could),? (?:i|we)|let['’]?s|i want(?: you)? to)[,. ]+)*";
 const POST: &str = r"(?: (?:model|brain|again|now|please|instead|from now on|for now|always|by default|as (?:the |my )?default|for good|permanently))*";
@@ -83,9 +124,11 @@ pub fn hear(t: &str, minds: &[Mind]) -> Option<Wish> {
     let always = has(t, r"\b(?:default|always|from now on|permanently|for good)\b");
     let tail = |g: &[String]| g.iter().rev().take(2).find(|x| !x.trim().is_empty()).map_or(String::new(), |x| x.trim().to_string());
     let to = |name: &str, job: String, once: bool| Some(find(name, minds)).filter(|l| !l.is_empty()).map(|who| Wish::To { who, job, once, always: always && !once });
-    if let Some(g) = groups(t, &format!(r"{PRE}(?:use|take|switch to|set) {NAME} (?:model )?(?:for|to do) (?:all |any |my |the )*(?:long|longer|big|bigger|hard|harder|difficult|heavy|large|coding|code|programming)(?: jobs?| tasks?| work| things| ones)*(?: from now on| always| please)*[.!]?$")) {
-        if let Some(l) = Some(find(&g[1], minds)).filter(|l| !l.is_empty()) {
-            return Some(Wish::Hard(l));
+    for (job, what) in [(Job::Code, r"(?:coding|code|programming)(?: jobs?| tasks?| work| things)?"), (Job::Long, r"(?:long|longer|big|bigger|hard|harder|difficult|heavy|large)(?: jobs?| tasks?| work| things| ones)")] {
+        if let Some(g) = groups(t, &format!(r"{PRE}(?:use|take|switch to|set) {NAME} (?:model )?(?:for|to do) (?:all |any |my |the )*{what}(?: from now on| always| please)*[.!]?$")) {
+            if let Some(l) = Some(find(&g[1], minds)).filter(|l| !l.is_empty()) {
+                return Some(Wish::Hard(l, job));
+            }
         }
     }
     if has(t, &format!(r"{PRE}(?:switch|change) back(?: to (?:normal|the (?:usual|normal|old|first)(?: one| model| brain)?))?[.! ]*$")) {
@@ -136,16 +179,37 @@ pub fn level(m: &Mind) -> u8 {
     LEVELS.iter().find(|l| has(n, l.1)).map_or(3, |l| l.0)
 }
 /// The one a hard job can go to, and whether you have settled that already. None: this one does it all.
-pub fn stronger(m: &Mind, c: &Config) -> Option<(Mind, bool)> {
+pub fn stronger(m: &Mind, c: &Config, job: Job) -> Option<(Mind, bool)> {
     let other = |x: &Mind| x.name != m.name || x.model != m.model;
-    match &c.strong {
+    match job.who(c) {
         Strong::Never => None,
         Strong::One { name, model } => c.minds.iter().find(|x| x.name == *name).map(|x| Mind { model: model.clone(), ..x.clone() }).filter(other).map(|x| (x, true)),
-        // What stays in your own house is not sent to a company on a guess.
-        Strong::Ask if crate::quirks::mine(m) || level(m) >= 4 => None,
-        Strong::Ask if anthropic(m) => find(&format!("opus on {}", m.name), std::slice::from_ref(m)).pop().map(|x| (x, false)),
-        Strong::Ask => c.minds.iter().filter(|x| other(x) && level(x) >= 4).max_by_key(|x| level(x)).map(|x| (x.clone(), false)),
+        Strong::Ask => above(m, c).into_iter().next().map(|x| (x, false)),
     }
+}
+/// The stronger ones that could take a job over, the best first. The login that answers now stays, so nobody is asked which one.
+pub fn above(m: &Mind, c: &Config) -> Vec<Mind> {
+    // What stays in your own house is not sent to a company on a guess.
+    if crate::quirks::mine(m) || level(m) >= 4 {
+        return vec![];
+    }
+    if anthropic(m) {
+        return find(&format!("opus on {}", m.name), std::slice::from_ref(m));
+    }
+    let mut l: Vec<Mind> = c.minds.iter().filter(|x| !x.off && (x.name != m.name || x.model != m.model) && level(x) >= 4).cloned().collect();
+    l.sort_by_key(|x| std::cmp::Reverse(level(x)));
+    l
+}
+/// "Opus 5.6"
+pub fn model_name(id: &str) -> String {
+    match id.strip_prefix("claude-").and_then(|t| t.split_once('-')) {
+        Some((f, n)) if !f.is_empty() => format!("{}{} {}", f[..1].to_uppercase(), &f[1..], n.replace('-', ".")),
+        _ => id.into(),
+    }
+}
+/// Claude's models to pick from, and what each is called.
+pub fn claudes() -> Vec<(String, String)> {
+    CLAUDE.iter().map(|c| (c.1.to_string(), format!("{}{}", model_name(c.1), if c.0 == "haiku" { ", fastest" } else { "" }))).collect()
 }
 /// All there is to choose from, with its title: each brain, and one with each of Claude's models where a login or key has them.
 pub fn doors(c: &Config) -> Vec<(String, Mind)> {
@@ -174,7 +238,7 @@ mod tests {
         match hear(t, &minds()) {
             None => "-".into(),
             Some(Wish::To { who, job, once, always }) => format!("{}{}{}{}", l(who), if once { " once" } else { "" }, if always { " always" } else { "" }, if job.is_empty() { String::new() } else { format!(": {job}") }),
-            Some(Wish::Hard(w)) => format!("hard {}", l(w)),
+            Some(Wish::Hard(w, j)) => format!("{} {}", if j == Job::Code { "code" } else { "long" }, l(w)),
             Some(w) => format!("{w:?}"),
         }
     }
@@ -194,8 +258,8 @@ mod tests {
             ("sort these files with ollama for this", "Ollama once: sort these files"),
             ("use DeepSeek from now on", "DeepSeek always"),
             ("switch to qwen by default", "Ollama always"),
-            ("use opus for hard jobs", "hard Claude with Opus"),
-            ("use Claude 2 for all my coding", "hard Claude 2 with Haiku"),
+            ("use opus for hard jobs", "long Claude with Opus"),
+            ("use Claude 2 for all my coding", "code Claude 2 with Haiku"),
             ("switch back", "Back"),
             ("change the model", "Any"),
             ("switch to another brain", "Any"),
@@ -217,17 +281,24 @@ mod tests {
     #[test]
     fn hard_jobs_go_up_only() {
         let mut c = Config { minds: minds(), ..Default::default() };
-        let who = |m: &Mind, c: &Config| stronger(m, c).map(|(x, sure)| (title(&x), sure));
+        let who = |m: &Mind, c: &Config| stronger(m, c, Job::Long).map(|(x, sure)| (title(&x), sure));
         assert_eq!(who(&c.minds[0], &c), Some(("Claude with Opus".into(), false)));
         // DeepSeek Flash is a small one, and ChatGPT is the first that can take more.
         assert_eq!(who(&c.minds[2], &c), Some(("ChatGPT".into(), false)));
         assert_eq!(who(&c.minds[3], &c), None);
         // Nothing leaves your own computer because of a guess.
         assert_eq!(who(&c.minds[4], &c), None);
-        c.strong = Strong::One { name: "Claude 2".into(), model: "claude-opus-5-6".into() };
+        c.long = Strong::One { name: "Claude 2".into(), model: "claude-opus-5-6".into() };
         assert_eq!(who(&c.minds[4], &c), Some(("Claude 2 with Opus".into(), true)));
         assert_eq!(Config::from(&c.json()), c);
-        c.strong = Strong::Never;
+        // Coding is a choice of its own.
+        assert_eq!(stronger(&c.minds[4], &c, Job::Code), None);
+        c.long = Strong::Never;
         assert_eq!(who(&c.minds[0], &c), None);
+        assert!(stronger(&c.minds[0], &c, Job::Code).is_some());
+        // Kept from before there were two.
+        let old = Config::from(&serde_json::json!({"strong": {"name": "Claude 2", "model": "claude-opus-5-6"}}));
+        assert!(old.coding == old.long && matches!(old.coding, Strong::One { .. }));
+        assert_eq!(model_name("claude-opus-5-6"), "Opus 5.6");
     }
 }

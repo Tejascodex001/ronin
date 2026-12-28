@@ -468,7 +468,7 @@ pub(super) fn hand(h: &Hands, a: &Args) -> Res<String> {
             }
         )
     } else {
-        if fit.len() > 1 && (!who.is_empty() || matches!(h.config.strong, config::Strong::Ask)) {
+        if fit.len() > 1 && (!who.is_empty() || matches!(h.config.coding, config::Strong::Ask)) {
             w = fit[choose("Who does it?", "", fit.iter().map(|w| (w.name.clone(), model(w, &h.config).1)).collect())?];
         }
         format!("New thread\nDone by: {}, {}", w.name, model(w, &h.config).1)

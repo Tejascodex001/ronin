@@ -48,7 +48,9 @@ pub struct Config {
     pub listen: bool,
     /// You have seen the first page of the settings.
     pub welcomed: bool,
-    pub strong: Strong,
+    /// Who programs, and who does long jobs.
+    pub coding: Strong,
+    pub long: Strong,
     /// Your phone may give commands, over Tailscale.
     pub phone: bool,
     /// The PC doesn't go to sleep while it listens for the phone.
@@ -59,7 +61,7 @@ pub struct Config {
 }
 impl Default for Config {
     fn default() -> Self {
-        Config { lend: false, coder: "claudeAgent".into(), coder_model: "claude-opus-5-6".into(), minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false, steps: true, pointer: 1.0, spot: None, listen: false, welcomed: false, strong: Strong::Ask, phone: false, awake: false }
+        Config { lend: false, coder: "claudeAgent".into(), coder_model: "claude-opus-5-6".into(), minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false, steps: true, pointer: 1.0, spot: None, listen: false, welcomed: false, coding: Strong::Ask, long: Strong::Ask, phone: false, awake: false }
     }
 }
 /// Ronin's own folder. RONIN_TRIAL puts it somewhere else for the tests.
@@ -93,21 +95,22 @@ impl Config {
                 .filter(|m| !m.name.is_empty() && !m.url.is_empty())
                 .collect()
         });
-            let strong = match &v["strong"] {
+        // Before, one choice was for both.
+        let who = |k: &str| match v.get(k).unwrap_or(&v["strong"]) {
             Value::Bool(false) => Strong::Never,
             o if o["name"].is_string() => Strong::One { name: s(o, "name"), model: s(o, "model") },
             _ => Strong::Ask,
         };
-        Config { lend: v["lend"] == true, coder: v["coder"].as_str().map_or(d.coder, String::from), coder_model: v["coderModel"].as_str().map_or(d.coder_model, String::from), minds, strong, phone: v["phone"] == true, awake: v["awake"] == true, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true && v["minds"].as_array().is_none_or(Vec::is_empty), speak: v["speak"] == true, startup: v["startup"] == true, steps: v["steps"] != false, pointer: v["pointer"].as_f64().map_or(if v["pointer"] == false { 0.0 } else { 1.0 }, |n| n.clamp(0.0, 4.0) as f32), spot: v["spot"][0].as_i64().zip(v["spot"][1].as_i64()).map(|(x, y)| (x as i32, y as i32)), listen: v["listen"] == true, welcomed: v["welcomed"].as_bool().unwrap_or(v["minds"].as_array().is_some_and(|l| !l.is_empty())) }
+        Config { lend: v["lend"] == true, coder: v["coder"].as_str().map_or(d.coder, String::from), coder_model: v["coderModel"].as_str().map_or(d.coder_model, String::from), minds, coding: who("coding"), long: who("long"), phone: v["phone"] == true, awake: v["awake"] == true, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true && v["minds"].as_array().is_none_or(Vec::is_empty), speak: v["speak"] == true, startup: v["startup"] == true, steps: v["steps"] != false, pointer: v["pointer"].as_f64().map_or(if v["pointer"] == false { 0.0 } else { 1.0 }, |n| n.clamp(0.0, 4.0) as f32), spot: v["spot"][0].as_i64().zip(v["spot"][1].as_i64()).map(|(x, y)| (x as i32, y as i32)), listen: v["listen"] == true, welcomed: v["welcomed"].as_bool().unwrap_or(v["minds"].as_array().is_some_and(|l| !l.is_empty())) }
     }
     pub fn json(&self) -> Value {
         let minds: Vec<Value> = self.minds.iter().map(|m| json!({"name": m.name, "url": m.url, "model": m.model, "kind": m.kind, "careful": m.careful, "on": !m.off})).collect();
-        let strong = match &self.strong {
+        let who = |s: &Strong| match s {
             Strong::Ask => Value::Null,
             Strong::Never => json!(false),
             Strong::One { name, model } => json!({"name": name, "model": model}),
         };
-        json!({"lend": self.lend, "coder": self.coder, "coderModel": self.coder_model, "minds": minds, "strong": strong, "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup, "steps": self.steps, "pointer": self.pointer, "spot": self.spot.map(|s| [s.0, s.1]), "listen": self.listen, "welcomed": self.welcomed, "phone": self.phone, "awake": self.awake})
+        json!({"lend": self.lend, "coder": self.coder, "coderModel": self.coder_model, "minds": minds, "coding": who(&self.coding), "long": who(&self.long), "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup, "steps": self.steps, "pointer": self.pointer, "spot": self.spot.map(|s| [s.0, s.1]), "listen": self.listen, "welcomed": self.welcomed, "phone": self.phone, "awake": self.awake})
     }
     pub fn load() -> Config {
         std::fs::read_to_string(dir().join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).map_or(Config::default(), |v| Config::from(&v))

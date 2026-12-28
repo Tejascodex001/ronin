@@ -2,7 +2,7 @@
 use crate::check::{self, Did};
 use crate::config::{testing, Config, Mind, Strong};
 use crate::quirks::{here, mine};
-use crate::switch::{self, Wish};
+use crate::switch::{self, Job, Wish};
 use crate::text::{first, groups, has, last, letters, swap, Args};
 use crate::tools::{self, Front, Hands, Tool};
 use crate::wire::{Ask, Reply, Stop, Trouble, Wire};
@@ -52,7 +52,7 @@ fn sizes(m: &Mind) -> &'static Sizes {
 /// The tools for this brain. It hears of others only when there are some.
 pub fn kit(m: &Mind, c: &Config) -> Vec<&'static Tool> {
     let s = slim(m);
-    let (up, others) = (switch::stronger(m, c).is_some(), switch::several(c));
+    let (up, others) = ([Job::Code, Job::Long].into_iter().any(|j| switch::stronger(m, c, j).is_some()), switch::several(c));
     let t3 = crate::t3::here();
     let agents = crate::t3::installed();
     tools::ALL.iter().filter(|t| (t.name != "blender" || crate::blender::program().is_some()) && (t.name != "test_app" || crate::android::sdk().is_some()) && (agents || t.name != "agents") && (t3 || t.name != "code_task") && (t.slim || !s) && (up || t.name != "stronger_brain") && (others || t.name != "switch_brain")).chain(crate::links::tools()).collect()
@@ -299,14 +299,15 @@ impl Brain {
                 None => return (Some(which(&minds)), String::new()),
             },
             Some(Wish::None(n)) => return (Some(format!("I have no brain called {n}. There is {}. You can add more in Settings.", names(&minds))), String::new()),
-            Some(Wish::Hard(l)) if l.len() > 1 => return (Some(which(&l)), String::new()),
-            Some(Wish::Hard(l)) => {
+            Some(Wish::Hard(l, _)) if l.len() > 1 => return (Some(which(&l)), String::new()),
+            Some(Wish::Hard(l, job)) => {
                 let m = &l[0];
                 // The one that does the rest anyway needs no handing over.
                 let s = if minds.first().is_some_and(|f| f.name == m.name && f.model == m.model) { Strong::Never } else { Strong::One { name: m.name.clone(), model: m.model.clone() } };
-                self.hands.config.strong = s.clone();
-                self.front.settle(&|c| c.strong = s.clone());
-                return (Some(format!("From now on {} does the hard jobs.", switch::title(m))), String::new());
+                job.set(&mut self.hands.config, s.clone());
+                self.hands.stay.clear();
+                self.front.settle(&|c| job.set(c, s.clone()));
+                return (Some(format!("From now on {} does {}. You can change it in Settings, Coding.", switch::title(m), if job == Job::Code { "the coding" } else { "the long jobs" })), String::new());
             }
             Some(Wish::To { who, job, once, always }) => (who, job, once, always),
         };
@@ -395,6 +396,7 @@ impl Brain {
             i += 1;
             by = m.name.clone();
             self.hands.mind = m.clone();
+            self.hands.picked = pick.as_ref().is_some_and(|p| p.name == m.name && p.model == m.model);
             self.alone = i == minds.len();
             if let Some(w) = why.last() {
                 self.log(&format!("  {} steps in: {w}", m.name));
@@ -417,13 +419,13 @@ impl Brain {
                 }
                 Err(e) => Err(e),
             };
-            if let (Ok(()), Some(tools::Next::Hand(to, found))) = (&r, self.hands.next.take()) {
+            if let (Ok(()), Some(tools::Next::Hand(to, found, job))) = (&r, self.hands.next.take()) {
                 let t = switch::title(&to);
-                self.log(&format!("  handed over to {t}"));
+                self.log(&format!("  handed over to {t}: {}", job.why()));
                 self.front.quiet(&format!("{t} takes over"));
                 let steps = self.did.iter().filter(|d| d.name != "stronger_brain").map(|d| format!("{} {}", d.name, first(&d.args.to_string(), 100))).collect::<Vec<_>>();
                 self.keep(&ask, &format!("{} handed this to {t}.", m.name));
-                said += &format!("\n(The app: {} looked at this first and handed it to you, because it is a big job. Do the whole job yourself with your tools.{}{})", m.name, if steps.is_empty() { String::new() } else { format!(" Steps so far: {}.", steps[steps.len().saturating_sub(20)..].join("; ")) }, if found.is_empty() { String::new() } else { format!(" What it found: {}", first(&found, 3000)) });
+                said += &format!("\n(The app: {} looked at this first and handed it to you, because {}. Do the whole job yourself with your tools.{}{})", m.name, job.why(), if steps.is_empty() { String::new() } else { format!(" Steps so far: {}.", steps[steps.len().saturating_sub(20)..].join("; ")) }, if found.is_empty() { String::new() } else { format!(" What it found: {}", first(&found, 3000)) });
                 // Should that one be gone or at its limit, this one does it after all.
                 minds.splice(i..i, [to, m.clone()]);
                 acted |= !steps.is_empty();
@@ -810,6 +812,10 @@ impl Brain {
                 } else if n >= 3 {
                     self.calm = 0;
                     r += &format!("\n(The app: you have now done exactly this {n} times with the same result. Do something different.)");
+                }
+                if self.did.len() == 8 && !self.hands.handed && !self.hands.picked && self.hands.stay.is_empty() && self.now.iter().all(|m| !text(m).contains("call stronger_brain now")) && kit.iter().any(|t| t.name == "stronger_brain") {
+                    r += "\n(The app: 8 steps so far. If you are nearly done, go on. If dozens more are to come, or your ways keep failing, call stronger_brain now and say in found what you know.)";
+                    self.log("  reminded of the stronger brain");
                 }
                 self.now.push(json!({"role": "tool", "tool_call_id": c.id, "content": r}));
                 match self.hands.next.take() {
