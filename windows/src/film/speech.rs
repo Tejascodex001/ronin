@@ -171,12 +171,13 @@ fn timed(v: &Value, at: f64, end: f64) -> Res<Vec<Label>> {
         let words: Vec<_> = text.split_whitespace().collect();
         let at_word = |i: usize| (at + a + (b-a) * i as f64 / words.len() as f64).clamp(at,end);
         for (i,w) in words.iter().enumerate() {
-            if at_word(i+1) > at_word(i) {
+            // Of music and noise it writes "..." or "[MUSIC]". Those are no words.
+            if at_word(i+1) > at_word(i) && w.chars().any(char::is_alphanumeric) && !w.starts_with(['[','(','*']) {
                 out.push(Label { text: w.to_string(), from: at_word(i), to: at_word(i+1), ..Default::default() })
             }
         }
     }
-    if out.is_empty() && v["text"].as_str().is_some_and(|s| !s.trim().is_empty()) { return Err("I heard speech but couldn't tell when the words were said.".into()) }
+    if out.is_empty() && list.is_none_or(|l| l.is_empty()) && v["text"].as_str().is_some_and(|s| !s.trim().is_empty()) { return Err("I heard speech but couldn't tell when the words were said.".into()) }
     Ok(out)
 }
 pub fn captions(pieces: &[Piece], files: &[Facts]) -> Vec<Label> {

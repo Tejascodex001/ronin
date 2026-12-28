@@ -119,3 +119,20 @@ fn music_lies_under_all_of_it() {
     assert!(top(0.,0.05) < 1500 && (11000..14500).contains(&top(1.5,2.)) && top(3.98,4.) < 1500);
     assert!(make(json!({"clips":[{"file":"/films/m.mp3"}],"music":"/films/m.mp3"}),f()).err().unwrap().contains("no video or picture"));
 }
+
+#[test]
+fn colours_there_and_back() {
+    use super::paint::*;
+    let new = Paper { red: 0.2126, blue: 0.0722, full: false };
+    for c in [[250_u8, 0, 0], [0, 127, 0], [0, 0, 253], [252, 254, 1], [128, 128, 128], [255, 255, 255], [0, 0, 0]] {
+        let f = Frame::from_raw(6, 4, [c[2], c[1], c[0], 255].repeat(24)).unwrap();
+        let g = unpacked(&packed(&f), 6, 4, (6, 4), new).unwrap();
+        assert!(g.as_raw().chunks(4).all(|p| (0..3).all(|i| p[i].abs_diff(c[2 - i]) <= 3)), "{c:?} {:?}", &g.as_raw()[..4]);
+    }
+    // Lines longer than the picture, and more of them, as decoders like it.
+    let mut b = vec![200; 16 * 8];
+    b.extend([128; 64]);
+    let g = unpacked(&b, 16, 8, (6, 4), Paper { red: 0.299, blue: 0.114, full: true }).unwrap();
+    assert!(g.dimensions() == (6, 4) && g.as_raw()[..4] == [200, 200, 200, 255]);
+    assert!(unpacked(&b[..100], 16, 8, (6, 4), new).is_none());
+}

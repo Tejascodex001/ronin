@@ -274,6 +274,45 @@ pub fn packed(f: &Frame) -> Vec<u8> {
     });
     out
 }
+/// How a film wrote its colours down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Paper {
+    /// The parts red and blue have in the brightness.
+    pub red: f32,
+    pub blue: f32,
+    /// From 0 to 255 instead of 16 to 235.
+    pub full: bool,
+}
+/// The other way round: a picture out of NV12, `wide` bytes from line to line and `tall` lines until the colours begin.
+pub fn unpacked(b: &[u8], wide: usize, tall: usize, (w, h): Size, c: Paper) -> Option<Frame> {
+    let row = w as usize * 4;
+    if w == 0 || h == 0 || w as usize > wide || h as usize > tall || b.len() < wide * (tall + tall / 2) {
+        return None;
+    }
+    let one = |v: f32| (v * 65536.).round() as i32;
+    let (k, low, k2) = if c.full { (1., 0, 1.) } else { (255. / 219., 16, 255. / 224.) };
+    let green = 1. - c.red - c.blue;
+    let bright = one(k);
+    let (rv, bu) = (one(2. * (1. - c.red) * k2), one(2. * (1. - c.blue) * k2));
+    let (gv, gu) = (one(-2. * (1. - c.red) * c.red / green * k2), one(-2. * (1. - c.blue) * c.blue / green * k2));
+    let colours = &b[wide * tall..];
+    let mut out = vec![255; row * h as usize];
+    rows(&mut out, row, |y, line| {
+        let light = &b[y * wide..];
+        let tint = &colours[(y / 2).min((tall / 2).saturating_sub(1)) * wide..];
+        for (x, p) in line.chunks_exact_mut(4).enumerate() {
+            let (i, l) = (x & !1, (light[x] as i32 - low) * bright + 32768);
+            // Between two spots of colour lies the middle of both.
+            let next = if x & 1 == 1 && x + 1 < w as usize { i + 2 } else { i };
+            let at = |n: usize| (tint[i + n] as i32 + tint[next + n] as i32 - 256) / 2;
+            let (u, v) = (at(0), at(1));
+            p[0] = ((l + bu * u) >> 16).clamp(0, 255) as u8;
+            p[1] = ((l + gu * u + gv * v) >> 16).clamp(0, 255) as u8;
+            p[2] = ((l + rv * v) >> 16).clamp(0, 255) as u8;
+        }
+    });
+    Frame::from_raw(w, h, out)
+}
 /// All moments on one page, four side by side, with their times.
 pub fn sheet(l: &[Picture], draw: Type) -> Res<Frame> {
     const WIDE: usize = 280;

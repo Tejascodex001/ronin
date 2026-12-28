@@ -62,6 +62,25 @@ unsafe fn bytes(s: &IMFSample) -> WinResult<Vec<u8>> {
     b.Unlock()?;
     Ok(v)
 }
+/// Decoders fill the last lines up to a multiple of 16. This much of it is the picture.
+unsafe fn seen(m: &IMFMediaType, all: Size) -> Size {
+    let mut b = [0; size_of::<MFVideoArea>()];
+    if m.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE,&mut b,None).is_err() { return all }
+    let a = std::ptr::read_unaligned(b.as_ptr() as *const MFVideoArea).Area;
+    if a.cx > 0 && a.cy > 0 { ((a.cx as u32).min(all.0),(a.cy as u32).min(all.1)) } else { all }
+}
+/// The way its colours are written down: what the decoder says, or the file, or else what is usual for this size.
+unsafe fn paper(m: &IMFMediaType, film: &IMFMediaType, h: u32) -> paint::Paper {
+    let say = |k: &GUID| m.GetUINT32(k).or_else(|_| film.GetUINT32(k)).unwrap_or(0) as i32;
+    let how = say(&MF_MT_YUV_MATRIX);
+    let (red,blue) = match () {
+        _ if how == MFVideoTransferMatrix_BT601.0 => (0.299,0.114),
+        _ if how == MFVideoTransferMatrix_BT2020_10.0 || how == MFVideoTransferMatrix_BT2020_12.0 => (0.2627,0.0593),
+        _ if how == 0 && h < 720 => (0.299,0.114),
+        _ => (0.2126,0.0722),
+    };
+    paint::Paper { red,blue,full: say(&MF_MT_VIDEO_NOMINAL_RANGE) == MFNominalRange_0_255.0 }
+}
 unsafe fn audio(r: &IMFSourceReader, stop: &Stop) -> Res<Sound> {
     r.SetStreamSelection(AUDIO,true).map_err(err)?;
     let pcm = kind(MFMediaType_Audio,MFAudioFormat_PCM).map_err(err)?;
@@ -115,8 +134,9 @@ impl Video {
             let r = reader(&f.path).map_err(err)?;
             r.SetStreamSelection(VIDEO,true).map_err(err)?;
             v.turn = r.GetNativeMediaType(VIDEO,0).map_err(err)?.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0);
-            let m = kind(MFMediaType_Video,MFVideoFormat_RGB32).map_err(err)?;
-            r.SetCurrentMediaType(VIDEO,None,&m).map_err(|_| "Windows can't read the pictures in this video. For films of an iPhone it needs the HEVC extension from the Microsoft Store.")?;
+            // As the film has it, for Windows mixes up the two ways of writing colours down when it turns them into red, green and blue.
+            let ask = |sub: GUID| kind(MFMediaType_Video,sub).and_then(|m| r.SetCurrentMediaType(VIDEO,None,&m));
+            ask(MFVideoFormat_NV12).or_else(|_| ask(MFVideoFormat_RGB32)).map_err(|_| "Windows can't read the pictures in this video. For films of an iPhone it needs the HEVC extension from the Microsoft Store.")?;
             if from > 0. {
                 r.SetCurrentPosition(&GUID::zeroed(),&((from*SECOND) as i64).into()).map_err(err)?;
             }
@@ -130,19 +150,26 @@ impl Video {
             let Some((t,s)) = next(r,VIDEO,stop)? else { return Ok(None) };
             let m = r.GetCurrentMediaType(VIDEO).map_err(err)?;
             let (w,h) = pair(m.GetUINT64(&MF_MT_FRAME_SIZE).map_err(err)?);
-            let pitch = m.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|x| x as i32).unwrap_or(-(w as i32).saturating_mul(4));
-            let stride = pitch.unsigned_abs() as usize;
             let mut b = bytes(&s).map_err(err)?;
-            let row = w as usize*4;
-            if w == 0 || h == 0 || stride < row || b.len() < stride*h as usize { return Err("Windows gave an incomplete picture.".into()) }
-            for y in 0..h as usize {
-                if row != stride { b.copy_within(y*stride..y*stride+row,y*row) }
-                b[y*row+3..(y+1)*row].iter_mut().step_by(4).for_each(|a| *a=255);
-            }
-            b.truncate(row*h as usize);
-            let mut frame = Frame::from_raw(w,h,b).ok_or("I can't read this picture.")?;
+            let plain = m.GetGUID(&MF_MT_SUBTYPE).map_err(err)? == MFVideoFormat_NV12;
+            let pitch = m.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|x| x as i32).unwrap_or(if plain { w as i32 } else { -(w as i32).saturating_mul(4) });
+            const PART: &str = "Windows gave an incomplete picture.";
+            let mut frame = if plain {
+                let film = r.GetNativeMediaType(VIDEO,0).map_err(err)?;
+                paint::unpacked(&b,pitch.unsigned_abs() as usize,h as usize,seen(&m,(w,h)),paper(&m,&film,h)).ok_or(PART)?
+            } else {
+                let stride = pitch.unsigned_abs() as usize;
+                let row = w as usize*4;
+                if w == 0 || h == 0 || stride < row || b.len() < stride*h as usize { return Err(PART.into()) }
+                for y in 0..h as usize {
+                    if row != stride { b.copy_within(y*stride..y*stride+row,y*row) }
+                    b[y*row+3..(y+1)*row].iter_mut().step_by(4).for_each(|a| *a=255);
+                }
+                b.truncate(row*h as usize);
+                Frame::from_raw(w,h,b).ok_or("I can't read this picture.")?
+            };
             use image::imageops::*;
-            if pitch < 0 { flip_vertical_in_place(&mut frame) }
+            if pitch < 0 && !plain { flip_vertical_in_place(&mut frame) }
             frame = match self.turn { 90 => rotate90(&frame), 180 => rotate180(&frame), 270 => rotate270(&frame), _ => frame };
             Ok(Some((t,frame)))
         }

@@ -125,6 +125,8 @@ fn stayed(f: impl FnOnce() -> Res<()>) -> Res<()> {
 }
 /// A command in an open terminal, typed, seen there and run; then one that goes on is cut off.
 fn terminal(d: &mut WinDesk) -> Res<()> {
+    // Who starts this test may have told his programs to ignore Ctrl+C, and that is handed down.
+    unsafe { let _ = windows::Win32::System::Console::SetConsoleCtrlHandler(None, false); }
     // One of its own, whose words don't go to this log.
     Command::new("cmd.exe").args(["/d", "/c", "start", "Ronin prompt", "cmd.exe", "/d", "/k", "title Ronin prompt"]).status().map_err(|_| "Cannot start a terminal.")?;
     let id = find(d, "Ronin prompt").map_err(|e| format!("{e} There are: {}", d.windows().unwrap_or_default().iter().map(|w| format!("{} \"{}\"", w.exe, w.title)).collect::<Vec<_>>().join(" | ")))?;
@@ -1073,7 +1075,7 @@ fn films() -> Res<()> {
         println!("the films are not here");
         return Ok(());
     }
-    let dir = std::env::temp_dir().join(format!("ronin-film-{}", std::process::id()));
+    let dir = crate::paths::known("Documents").join(format!("Ronin films {}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let at = |n: &str| dir.join(n).to_string_lossy().into_owned();
     for n in ["scenes.mp4", "phone.mp4", "um.mp4"] {
