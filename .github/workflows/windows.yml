@@ -33,6 +33,10 @@ jobs:
       - name: Work real windows
         run: ./target/release/ronin.exe --probe
         working-directory: windows
+      - name: Real jobs with a scripted brain
+        if: always() && !cancelled()
+        run: python bench/jobs.py target/release/ronin.exe
+        working-directory: windows
       - name: Measure the release build
         if: always() && !cancelled()
         run: ./target/release/ronin.exe --bench

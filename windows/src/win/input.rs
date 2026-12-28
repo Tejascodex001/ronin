@@ -37,9 +37,15 @@ pub(super) fn bring(h: HWND) -> Res<()> {
         if foreground(h).is_err() {
             let _ = SetForegroundWindow(h);
         }
-        for _ in 0..20 {
+        for i in 0..30 {
             if foreground(h).is_ok() && !IsIconic(h).as_bool() {
                 return Ok(());
+            }
+            // Windows lets a program change the front window only after input of its own.
+            // Key 0xE8 has no meaning anywhere. Never while you type.
+            if i % 8 == 4 && !busy() {
+                let _ = send(None, &[key(0xE8, 0, Default::default()), key(0xE8, 0, KEYEVENTF_KEYUP)]);
+                let _ = SetForegroundWindow(h);
             }
             wait(20)
         }

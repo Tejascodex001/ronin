@@ -56,7 +56,7 @@ pub fn run() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |n: &str| args.iter().any(|a| a == n);
     let value = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
-    if !["--said", "--tool", "--guard", "--ask", "--check", "--show-config"].iter().any(|n| has(n)) {
+    if !["--said", "--tool", "--guard", "--ask", "--quick", "--check", "--show-config"].iter().any(|n| has(n)) {
         return false;
     }
     config::test();
@@ -76,6 +76,12 @@ pub fn run() -> bool {
         };
         let r = tools::call(&mut h, &args[i + 1], &Args(v));
         println!("{} -> {}", args[i + 1], first(&r, cut));
+    }
+    for i in (0..args.len()).filter(|&i| args[i] == "--quick" && i + 1 < args.len()) {
+        let t = std::time::Instant::now();
+        h.hear(&args[i + 1]);
+        let r = crate::quick::act(&mut h, &args[i + 1]).unwrap_or("not a quick one".into());
+        println!("{} -> {}  ({:.2?})", args[i + 1], first(&r, 200), t.elapsed());
     }
     if !["--ask", "--check", "--show-config"].iter().any(|n| has(n)) {
         return true;

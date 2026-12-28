@@ -67,7 +67,7 @@ pub const ALL: &[Tool] = tools! {
     small "open_search" "Open a search in the user's browser, when they want to see the results themselves." ["query" "string" "Search words, without the site's name" true, "site" "string" "The site to search on, if they named one" false]
     small "web_search" "Search the web yourself. Gives titles, links and short texts." ["query" "string" "Search words" true]
     small "read_page" "Read a public web page yourself." ["url" "string" "Full link" true, "from" "integer" "Read on from this letter" false]
-    big "list_folder" "List what is in a folder." ["path" "string" "The folder" true, "kind" "string" "Only this ending, such as pdf" false]
+    small "list_folder" "List what is in a folder." ["path" "string" "The folder" true, "kind" "string" "Only this ending, such as pdf" false]
     small "find_files" "Find files and folders by name." ["name" "string" "Words of the name" true, "folder" "string" "Where; the user's own folder if left out" false]
     big "search_files" "Find text inside files. Gives files, line numbers and lines." ["text" "string" "The text" true, "folder" "string" "Where" true, "kind" "string" "Only this ending, such as py" false]
     small "read_file" "Read a file, with line numbers." ["path" "string" "The file" true, "from" "integer" "First line" false, "to" "integer" "Last line" false]
