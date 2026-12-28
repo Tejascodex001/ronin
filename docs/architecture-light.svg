@@ -43,7 +43,7 @@
 <text x="410" y="720" text-anchor="middle" fill="#59636e">screen, browser, files, commands,</text>
 <text x="410" y="740" text-anchor="middle" fill="#59636e">calendar, documents, video</text>
 <rect x="270" y="810" width="280" height="60" rx="30" fill="#f6f8fa" stroke="#0969da" stroke-width="1.5"/>
-<text x="410" y="835" text-anchor="middle" fill="#1f2328" font-weight="600" font-size="16">Your Mac</text>
+<text x="410" y="835" text-anchor="middle" fill="#1f2328" font-weight="600" font-size="16">Your device</text>
 <text x="410" y="855" text-anchor="middle" fill="#59636e">the web and your services</text>
 <rect x="650" y="120" width="200" height="200" rx="8" fill="#f6f8fa" stroke="#0969da" stroke-width="1.5"/>
 <text x="750" y="215" text-anchor="middle" fill="#1f2328" font-weight="600" font-size="16">Done at once</text>

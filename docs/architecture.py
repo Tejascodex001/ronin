@@ -10,7 +10,7 @@ BOXES = [  # column, top, height, title, lines, round
     (C, 380, 90, "3. Brain", ["Claude, ChatGPT, others,", "or private on this Mac"], False),
     (C, 550, 70, "Safety rules", ["go ahead, ask you, or never"], False),
     (C, 670, 90, "Tools", ["screen, browser, files, commands,", "calendar, documents, video"], False),
-    (C, 810, 60, "Your Mac", ["the web and your services"], True),
+    (C, 810, 60, "Your device", ["the web and your services"], True),
     (R, 120, 200, "Done at once", ["open, scroll, volume"], False),
     (R, 380, 90, "Last look", ["is it really done?"], False),
     (R, 550, 70, "Answer", ["on the panel, and spoken"], True),
