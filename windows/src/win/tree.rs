@@ -245,7 +245,7 @@ impl Automation {
                                 child
                             }
                         };
-                        if depth > 0 && el.CachedIsOffscreen().is_ok_and(|v| v.as_bool()) {
+                        if !win.minimised && depth > 0 && el.CachedIsOffscreen().is_ok_and(|v| v.as_bool()) {
                             continue;
                         }
                         let mut item = describe_item(&el, depth);
@@ -354,6 +354,7 @@ impl Automation {
     pub(super) fn activate(&self, id: u64, item: u32, how: Press) -> Res<bool> {
         let el = self.element(id, item)?;
         unsafe {
+            let back = behind::Back::new(hwnd(id));
             if how == Press::Once {
                 if let Ok(t) =
                     el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
@@ -391,11 +392,12 @@ impl Automation {
                     }
                 }
             }
+            drop(back);
             let r = el.CurrentBoundingRectangle().map_err(err)?;
             if r.right <= r.left || r.bottom <= r.top {
                 return Err("That control is not visible.".into());
             }
-            input::click(id, r.left.midpoint(r.right), r.top.midpoint(r.bottom), how)
+            behind::click(id, r.left.midpoint(r.right), r.top.midpoint(r.bottom), how)
         }
     }
     pub(super) fn fill(&self, id: u64, item: u32, text: &str, replace: bool) -> Res<String> {

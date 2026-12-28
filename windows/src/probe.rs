@@ -101,6 +101,61 @@ fn opened(d: &mut WinDesk) -> Res<()> {
     let _ = d.close(w.id);
     r
 }
+/// Watch throughout the action, so even a brief trip to the front counts.
+fn stayed(f: impl FnOnce() -> Res<()>) -> Res<()> {
+    let mut p = POINT::default();
+    let front = unsafe { GetCursorPos(&mut p).map_err(|_| "No pointer.")?; GetForegroundWindow().0 as usize };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let watch = std::thread::spawn(move || -> Res<()> {
+        loop {
+            let mut now = POINT::default();
+            unsafe {
+                GetCursorPos(&mut now).map_err(|_| "No pointer.")?;
+                ensure(p == now, "The pointer moved during background input.")?;
+                ensure(GetForegroundWindow().0 as usize == front, "Background input took the focus.")?;
+            }
+            if rx.recv_timeout(Duration::from_millis(5)).is_ok() { return Ok(()) }
+        }
+    });
+    let result = f();
+    pause(120);
+    let _ = tx.send(());
+    watch.join().map_err(|_| "Could not watch the pointer.")??;
+    result
+}
+fn behind(d: &mut WinDesk) -> Res<()> {
+    let _pad = launch("notepad.exe", &[])?;
+    let h = find(d, "Notepad")?;
+    pause(700);
+    let _cover = own("--fixture")?;
+    let cover = find(d, "Probe controls")?;
+    d.front(cover)?;
+    pause(300);
+    stayed(|| {
+        for small in [false, true] {
+            if small { d.place(h, Spot::Hidden)?; pause(200) }
+            let before = d.look(h)?;
+            ensure(!before.win.front && before.win.minimised == small, "Notepad was not behind the fixture.")?;
+            d.keys(h, if small { "y" } else { "x" })?;
+            pause(150);
+            let now = d.look(h)?;
+            ensure(now.win.minimised == small, "A key brought Notepad out of the taskbar.")?;
+            let want = if small { "xy" } else { "x" };
+            ensure(now.items.iter().any(|i| i.value.trim_end() == want), &format!("Notepad did not show {want} after the background key."))?;
+        }
+        Ok(())
+    })?;
+    d.place(h, Spot::Before)?;
+    d.front(h)?;
+    pause(250);
+    stayed(|| {
+        let l = d.look(cover)?;
+        let i = l.items.iter().find(|i| i.kind == "checkbox").ok_or("No checkbox behind Notepad.")?;
+        d.press_at(cover, i.at.0 + 5, i.at.1 + 5, Press::Once)?;
+        pause(150);
+        ensure(d.look(cover)?.items.iter().any(|i| i.kind == "checkbox" && i.state == "on"), "The checkbox behind Notepad did not change.")
+    })
+}
 fn pad(d: &mut WinDesk) -> Res<()> {
     let _pad = launch("notepad.exe", &[])?;
     let h = find(d, "Notepad")?;
@@ -689,6 +744,7 @@ pub fn run() -> Res<()> {
         );
     };
     test("Notepad", &mut || pad(&mut d));
+    test("Keys and clicks behind another window and minimised", &mut || behind(&mut d));
     test("Notepad opened by name", &mut || opened(&mut d));
     test("typing stopped", &mut || stopped(&mut d));
     test("Calculator", &mut || calculator(&mut d));

@@ -284,6 +284,11 @@ impl Hands {
     pub fn must(&self, title: &str, detail: &str, serious: bool) -> bool {
         if self.needs(title, serious, true) { self.front.confirm(title, detail, serious) } else { !self.stopped() }
     }
+    pub fn rest(&mut self) {
+        if let Some(d) = &mut self.desk {
+            d.rest()
+        }
+    }
     /// Made only when a window is needed for the first time.
     pub fn desk(&mut self) -> Res<&mut dyn Desk> {
         if self.desk.is_none() {

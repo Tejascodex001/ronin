@@ -719,6 +719,7 @@ fn ready(b: &mut Brain, s: &Shared, nudges: &Mutex<Vec<String>>, config: fn() ->
 /// A mistake of ours in one job must not take the whole app down with it.
 fn answer(b: &mut Brain, t: &str, yours: bool, more: &str, swift: bool) -> Answer {
     let a = tried(b, t, yours, more, swift);
+    b.hands.rest();
     if b.hands.stop.load(SeqCst) {
         crate::servers::end(Some(&b.hands.stop));
     }

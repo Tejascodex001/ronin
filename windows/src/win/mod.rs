@@ -17,6 +17,7 @@ use windows::{
 
 pub(crate) mod glass;
 mod index;
+mod behind;
 mod input;
 pub mod letters;
 pub mod menu;
@@ -387,7 +388,7 @@ impl Desk for WinDesk {
     }
     fn press_at(&mut self, id: u64, x: i32, y: i32, how: Press) -> Res<bool> {
         input::heed(&self.stop);
-        input::click(id, x, y, how)
+        behind::click(id, x, y, how)
     }
     fn write(&mut self, id: u64, item: u32, text: &str, replace: bool) -> Res<String> {
         let text = text.to_owned();
@@ -396,13 +397,19 @@ impl Desk for WinDesk {
     fn type_text(&mut self, id: u64, text: &str) -> Res<()> {
         input::heed(&self.stop);
         let h = check(id)?;
-        input::bring(h)?;
+        if behind::type_text(h, text)? {
+            return Ok(());
+        }
+        behind::raise(h)?;
         input::type_text(h, text)
     }
     fn keys(&mut self, id: u64, keys: &str) -> Res<()> {
         input::heed(&self.stop);
         let h = check(id)?;
-        input::bring(h)?;
+        if behind::keys(h, keys)? {
+            return Ok(());
+        }
+        behind::raise(h)?;
         input::keys(Some(h), keys)
     }
     fn scroll(&mut self, id: u64, item: Option<u32>, way: Way, pages: u32) -> Res<()> {
@@ -446,7 +453,19 @@ impl Desk for WinDesk {
         input::drag(check(id)?, from, to)
     }
     fn front(&mut self, id: u64) -> Res<()> {
+        behind::stay();
         input::bring(check(id)?)
+    }
+    fn wake(&mut self, id: u64) -> Res<()> {
+        let h = check(id)?;
+        let _back = behind::Back::new(h);
+        unsafe {
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+        }
+        Ok(())
+    }
+    fn rest(&mut self) {
+        behind::home()
     }
     fn mine(&mut self) -> Option<u64> {
         let h = unsafe { GetForegroundWindow() };

@@ -166,6 +166,12 @@ pub trait Desk {
     }
     fn drag(&mut self, win: u64, from: (i32, i32), to: (i32, i32)) -> Res<()>;
     fn front(&mut self, win: u64) -> Res<()>;
+    /// Brings a minimised window up without taking the front from yours.
+    fn wake(&mut self, win: u64) -> Res<()> {
+        self.front(win)
+    }
+    /// The job is over: a window that only had to come forward for it makes room for yours again.
+    fn rest(&mut self) {}
     /// Ronin's own window, when that is in front. `windows` never names it.
     fn mine(&mut self) -> Option<u64> {
         None

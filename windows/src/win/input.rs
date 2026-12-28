@@ -109,7 +109,7 @@ pub(super) fn type_text(h: HWND, text: &str) -> Res<()> {
     }
     Ok(())
 }
-fn parse(s: &str) -> Res<(Vec<u16>, u16)> {
+pub(super) fn parse(s: &str) -> Res<(Vec<u16>, u16)> {
     let mut parts = s.split('+').map(|s| s.trim().to_ascii_lowercase());
     let k = parts.next_back().unwrap_or_default();
     let mut mods = vec![];
@@ -281,7 +281,7 @@ pub(super) fn click(id: u64, x: i32, y: i32, how: Press) -> Res<bool> {
     let h = check(id)?;
     let raised = foreground(h).is_err();
     let _aside = Aside::over(&[(x, y)]);
-    bring(h)?;
+    super::behind::raise(h)?;
     let (down, up) = if how == Press::Right {
         (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
     } else {

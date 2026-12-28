@@ -26,6 +26,10 @@ pub(crate) fn grave(s: &str) -> bool {
 pub(crate) fn person(t: &str) -> bool {
     letters(t) < 300 && has(t, r"\bnot a robot\b|\b(verify|confirm|prove)( that)? you('re| are) (a )?human\b|\bi am (a )?human\b|\b(re|h)?captcha\b.*\bchallenge\b|\bchallenge\b.*\b(re|h)?captcha\b|\bsecurity challenge\b|\bverification challenge\b|\baudio challenge\b|\bselect all (images|squares)\b|\bpress (and|&) hold\b")
 }
+/// Programs that hold passwords.
+fn private(w: &Win) -> bool {
+    has(&format!("{} {}", w.exe, w.app), r"1password|bitwarden|dashlane|lastpass|keepass|enpass|nordpass|proton ?pass|\bcredentialuibroker")
+}
 /// Windows in which typing means running something, past the rules for commands.
 pub(crate) fn closed(w: &Win) -> Option<&'static str> {
     let e = w.exe.to_lowercase();
@@ -35,6 +39,9 @@ pub(crate) fn closed(w: &Win) -> Option<&'static str> {
     }
     if ["windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "openconsole.exe", "wt.exe", "wsl.exe", "mintty.exe", "bash.exe", "powershell_ise.exe", "putty.exe", "alacritty.exe", "wezterm-gui.exe", "hyper.exe"].contains(&e) {
         return Some("I don't type into terminals. Use run_command.");
+    }
+    if private(w) {
+        return Some("That one is off limits: it holds passwords or sign-ins. The user must do that part.");
     }
     if ["regedit.exe", "mmc.exe", "gpedit.exe", "taskmgr.exe", "consent.exe", "credentialuibroker.exe", "sechealthui.exe", "securityhealthhost.exe"].contains(&e) {
         return Some("That window belongs to the settings and the safety of Windows, so only the user works in it.");
@@ -276,7 +283,7 @@ fn once(h: &mut Hands, id: u64) -> Result<Option<Seen>, String> {
     }
     let mut look = h.desk()?.look(id)?;
     if h.guest.is_some() && !h.apps.contains(&format!("{}:{}", look.win.exe, look.win.app)) { return Err(NO.into()) }
-    if silent(&look) {
+    if !look.win.minimised && silent(&look) {
         // A window that can't be read this way stays as it is.
         for (t, at) in h.desk()?.words(id).unwrap_or_default() {
             add_word(&mut look, t, at);
@@ -299,6 +306,9 @@ pub fn look(h: &mut Hands, a: &Args) -> String {
     if w.locked {
         return format!("{} runs as administrator, so Windows lets me neither read nor work it.", w.app);
     }
+    if private(&w) && !h.free() {
+        return format!("{} is off limits: it holds passwords or sign-ins. The user must do that part.", w.app);
+    }
     if let Some(who) = &h.guest {
         let key = format!("{}:{}", w.exe, w.app);
         if w.exe.is_empty() || !h.apps.contains(&key) {
@@ -306,8 +316,9 @@ pub fn look(h: &mut Hands, a: &Args) -> String {
             h.apps.insert(key);
         }
     }
-    if w.minimised {
-        if let Err(e) = h.desk().and_then(|d| d.front(w.id)) {
+    // Many programs can be read and worked while they are down. The others have to come up.
+    if w.minimised && !again(h, w.id).is_ok_and(|_| !silent(&h.screen.seen[&w.id].look)) {
+        if let Err(e) = h.desk().and_then(|d| d.wake(w.id)) {
             return e;
         }
         rest(h, 250);

@@ -47,8 +47,8 @@ Read from the code of both apps on 28 December 2026.
 | Read a window as a numbered list, also behind others | Has | |
 | Take a picture of a window | Has | |
 | Click, double-click, right-click, type, keys, scroll, drag, several steps in one go | Has | |
-| Work behind your window while you use another | Partly | Buttons and fields that offer it. Keys and clicks by place bring the window forward |
-| Use a minimised window without showing it | Partly | It is brought up first |
+| Work behind your window while you use another | Has | Where a program doesn't take it that way, its window comes forward and yours comes back when the job is done |
+| Use a minimised window without showing it | Has | Where the program can be read while it is down; the others come up first |
 | Hand over for a password, a code or a payment | Has | |
 | Scroll straight to a heading by name | Has | Also to any other words, in pages, lists, Word and Notepad |
 | Circle things on the screen and explain | Has | |
