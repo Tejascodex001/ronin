@@ -99,9 +99,3 @@ New trouble gets a line here first, then a fix, then a test that would have caug
 | First start on a Mac that never had him | once | fresh copy of the repo, same Mac |
 | Update from an older version keeps settings and keys | no | |
 | Somebody who isn't technical sets him up alone | no | |
-
-## Against the others
-
-| Scenario | State | How it was tried |
-| --- | --- | --- |
-| Same 18 jobs, same model: NVIDIA NOCA | once | `bench/noca`: 15 of 18 jobs run, 6 right, 9 out of time on an overloaded server. Not a fair result yet; to be repeated on a free server |
