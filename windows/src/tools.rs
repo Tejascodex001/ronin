@@ -91,7 +91,7 @@ pub const ALL: &[Tool] = tools! {
     big "run_command" "Run a PowerShell command and get its output. For work on files, projects and programs that no other tool does. Only ones that just look run at once; for the others the user is asked, so put a job into few commands." ["command" "string" "The command" true, "folder" "string" "Where to run it" false, "seconds" "integer" "How long it may take, 60 if left out, at most 1800" false]
     big "read_clipboard" "Read the text on the clipboard." []
     big "set_clipboard" "Put text on the clipboard." ["text" "string" "The text" true]
-    small "set_timer" "Start a countdown. The user is told when it ends." ["minutes" "number" "How long" true, "label" "string" "What it is for" false]
+    small "set_timer" "Start a countdown. The user is told when it ends. For a time of day or another day use add_reminder." ["minutes" "number" "How long" true, "label" "string" "What it is for" false]
     small "set_volume" "Set the sound." ["percent" "integer" "0 to 100" false, "mute" "boolean" "Off or on again" false]
     small "media" "The play, pause and skip keys, for what is loaded already." ["action" "string" "play, pause, next or previous" true]
     big "draft_email" "Open a filled-in draft in the user's mail program. Never sends it. The mail is from the user, so never sign it as Ronin." ["to" "string" "Addresses, empty if not known" false, "subject" "string" "Subject" true, "body" "string" "The mail" true]
@@ -124,6 +124,12 @@ pub const ALL: &[Tool] = tools! {
     big "save_report" "Save a research report and open it for the user." ["title" "string" "Short title" true, "markdown" "string" "The report in Markdown, or its next piece" true, "more" "boolean" "true when more pieces of this report follow. Leave out on the last one" false]
     big "recent_work" "What the user worked on in the last days, in one go: the files they had open, and the commits under their own name in all their projects. For \"what did I do yesterday\", a stand-up, a weekly report, or a file they had open lately and can't find." ["days" "integer" "How many days back, 1 to 31, today included. 2 when they say nothing" false]
     big "tabs" "The tabs of the user's browser, and of Explorer, Notepad and Terminal windows: list them, go to one, or close some. Always use this for tabs, not keys or clicks. It asks the user itself before it closes one." ["action" "string" "list, go or close" true, "which" "string" "For go and close: words of its name, its number in the list, or this" false, "all" "boolean" "For close: all that fit, when the user wants that" false]
+    big "calendar_events" "Read the user's calendar: each event with its number, start, end, place, guests and meeting link, and what is still free each day. Look here before you say when the user has time." ["start" "string" "First day, YYYY-MM-DD; today if left out" false, "days" "integer" "Number of days, 1 to 31" false, "find" "string" "Only events with these words, such as a name" false]
+    big "add_event" "Put an event on the user's calendar. Invites nobody. Tells you when something else is at that time already." ["title" "string" "Event name" true, "start" "string" "YYYY-MM-DD HH:MM, local time. Only the day for a whole day" true, "minutes" "integer" "Length in minutes. Leave out for one hour" false, "place" "string" "Where" false, "notes" "string" "What belongs to it, such as a link" false, "repeats" "string" "daily, weekly, monthly or yearly, when it comes back" false]
+    big "change_event" "Move, rename or cancel an event that is on the calendar. Call calendar_events first. Give only what changes." ["number" "integer" "Its number in the last calendar_events" true, "title" "string" "Its title, copied from there" true, "start" "string" "New start, YYYY-MM-DD HH:MM" false, "minutes" "integer" "New length" false, "name" "string" "New title" false, "place" "string" "New place" false, "cancel" "boolean" "true takes it off the calendar" false, "all" "boolean" "For one that repeats: true for all of them. Leave out for only this one" false]
+    big "add_reminder" "Remind the user of something at a time, also days ahead, or keep it on their list without one. A note comes up when it is due." ["text" "string" "What, as they would say it" true, "at" "string" "YYYY-MM-DD HH:MM in local time; leave out for none" false]
+    big "reminders" "Read the user's open reminders, with when they are due, or tick some off." ["done" "steps" "To tick off, after you have read them. Each one {number, text}: its number in the last list and its first words, copied from there" false]
+    big "find_contact" "Look up a person in the user's contacts: mail addresses, phone numbers, company. Use it before you write to somebody, and never guess an address." ["name" "string" "The name, or part of it" true]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -215,6 +221,8 @@ pub struct Hands {
     /// What he does in this job, for learning the way.
     pub way: crate::learn::Job,
     pub research: crate::research::Research,
+    /// Your events and reminders as he was shown them last.
+    pub day: crate::day::Shown,
     /// The tabs as he was shown them last, for their numbers.
     pub tabs: Vec<crate::tabs::Shown>,
     /// The page he tries out.
@@ -227,7 +235,7 @@ pub struct Hands {
 }
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
-        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
+        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// You want to be asked before every change.
     pub fn careful(&self) -> bool {
@@ -313,7 +321,7 @@ fn link(a: &Args) -> Result<Url, String> {
     Url::parse(&t).ok().filter(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| h.contains('.') || h == "localhost" || h.starts_with('['))).ok_or("That is no link to a web page.".into())
 }
 /// These read something of yours, or a stranger's words on your screen.
-const YOURS: &[&str] = &["tabs", "recent_work", "read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
+const YOURS: &[&str] = &["calendar_events", "change_event", "reminders", "find_contact", "tabs", "recent_work", "read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 const WINDOWS: &[&str] = &["tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 /// These need the mouse, the keyboard or the window in front, so only one job at a time does them.
 const HANDS: &[&str] = &["tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "quit_app", "arrange_window"];
@@ -698,6 +706,12 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         "save_report" => crate::research::save(h, a),
         "recent_work" => crate::work::done(h, a),
         "tabs" => crate::tabs::act(h, a),
+        "calendar_events" => crate::day::read(h, a),
+        "add_event" => crate::day::add(h, a),
+        "change_event" => crate::day::change(h, a),
+        "add_reminder" => crate::day::remind(h, a),
+        "reminders" => crate::day::reminders(h, a),
+        "find_contact" => crate::day::contact(h, a),
         "ask_user" => {
             let l: Vec<(String, String)> = a.0["options"].as_array().into_iter().flatten().map(|o| match o.as_str() {
                 Some(s) => (s.trim().to_string(), String::new()),

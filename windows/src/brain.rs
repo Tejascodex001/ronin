@@ -273,6 +273,9 @@ impl Brain {
         if let Some(s) = self.hands.way.told(said, &*shell) {
             return (Some(s), String::new());
         }
+        if let Some(s) = crate::day::hear(&mut self.hands, said) {
+            return (Some(s), String::new());
+        }
         let minds = self.hands.config.minds.clone();
         let names = |l: &[Mind]| l.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ");
         let which = |l: &[Mind]| format!("Which one: {}? Say, for example, \"switch to {}\".", names(l), l[l.len() - 1].name);

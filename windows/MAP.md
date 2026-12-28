@@ -89,9 +89,9 @@ Read from the code of both apps on 28 December 2026.
 
 | On the Mac | Windows | What is missing, and how it could be done |
 | --- | --- | --- |
-| Read the calendar, add, move and cancel events, find free time | Missing | Other way: Outlook, or a Google or Microsoft sign-in |
-| Reminders: read, add, tick off | Missing | Other way: Microsoft To Do, or a list of his own |
-| Look up a person in the contacts | Missing | Same as the calendar |
+| Read the calendar, add, move and cancel events, find free time | Has | Other way: the Outlook on the PC does all of it. Google, Outlook.com and iCloud by their private link: reading and free time; a new event comes filled in and you press Save |
+| Reminders: read, add, tick off | Has | Other way: a list of his own, for Windows has none, with a note that has Done, In 10 minutes and Tomorrow |
+| Look up a person in the contacts | Partly | In the Outlook on the PC, also the company's address book. No others |
 | Fill in an email draft | Has | |
 | Take a note, remember a fact | Has | |
 | See and forget single remembered facts in Settings | Has | Also in the menu of his icon |

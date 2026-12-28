@@ -61,6 +61,23 @@ once, reads the best pages, looks again where something is thin or disputed, and
 saves a report in Documents, *Ronin Research*. It links only to pages he really
 read, and says what he could not find out.
 
+## Your day
+
+**Remind me on Friday at 9 to call the bank** brings up a note then, with
+*Done*, *In 10 minutes* and *Tomorrow*. **What are my reminders?** lists them.
+
+**When am I free this week?** needs your calendar. An Outlook installed on the PC
+works by itself: he reads it, adds, moves and cancels events and looks up people.
+For any other, paste its private link into Ronin once:
+
+- Google Calendar on the web: Settings, your calendar, *Secret address in iCal format*
+- Outlook on the web: Settings, Calendar, Shared calendars, publish, the ICS link
+- iCloud: share the calendar publicly and copy the link
+
+The link stays in Windows' password store and no AI sees it. With a link he can
+only read; a new event opens filled in and you press Save.
+**Forget my calendar** removes it.
+
 ## What did I do yesterday?
 
 Ask **what did I work on this week?** and he tells it from the files you had

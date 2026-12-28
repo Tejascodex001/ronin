@@ -71,7 +71,8 @@ impl Shell for TestShell {
         println!("  note: {title} | {text}");
     }
     fn key(&self, name: &str) -> Option<String> {
-        self.keys.lock().unwrap().get(name).cloned()
+        // For a try on a real calendar.
+        self.keys.lock().unwrap().get(name).cloned().or_else(|| std::env::var("RONIN_CALENDAR").ok().filter(|_| name == "calendar"))
     }
     fn set_key(&self, name: &str, key: Option<&str>) -> Res<()> {
         let mut k = self.keys.lock().unwrap();

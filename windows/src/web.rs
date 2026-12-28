@@ -193,6 +193,10 @@ impl Web {
         }
         Ok(format!("{title}\n\n{}{l}", part(&t, from, room.saturating_sub(letters(&l) + letters(&title) + 80))))
     }
+    /// A file as it stands there.
+    pub fn file(&self, u: &Url) -> Result<String, String> {
+        self.get(u, 20_000_000, 25).map(|g| g.text)
+    }
     /// The same without its links.
     pub fn read(&self, u: &Url, room: usize, stop: &Stop) -> Result<String, String> {
         let t = self.page(u, 0, room, stop)?;

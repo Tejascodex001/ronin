@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-const DAY: i64 = 86_400;
+pub const DAY: i64 = 86_400;
 const SHORTEST: i64 = 15;
 const LONGEST: i64 = 31 * 1440;
 const MOST: usize = 50;
@@ -15,8 +15,8 @@ pub const ROOM: usize = 20_000;
 /// The year 9999. A file changed by hand can hold any number.
 const END: i64 = 253_402_300_799;
 const WEEK: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-const NAMES: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+pub const NAMES: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+pub const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WORKDAYS: u8 = 0b0111110;
 
 // The calendar. Moments are seconds since 1970; a zone tells how many seconds the clock on the wall is ahead at one.

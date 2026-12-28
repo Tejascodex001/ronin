@@ -342,6 +342,7 @@ fn wire(shell: &Arc<dyn Shell>, stop: Stop, front: Option<Arc<Stage>>) -> Wire {
 }
 /// Nothing runs and nothing is opened before the first order: two threads that sleep.
 pub fn start(shell: Arc<dyn Shell>, make: Maker) -> Res<Link> {
+    crate::day::ring(shell.clone());
     begin(shell, make, Config::load, crate::config::dir().join("schedules.json"))
 }
 /// Only the schedule, for the panel's demo.

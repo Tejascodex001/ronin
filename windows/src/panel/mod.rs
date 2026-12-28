@@ -1438,7 +1438,8 @@ pub fn demo() -> Res<()> {
                     let _ = tx.send(Event::Begun(s));
                     let _ = tx.send(Event::Choice { id: 2, title: "Which one?".into(), detail: String::new(), options: vec![("Visual Studio 2022".into(), String::new()), ("Visual Studio Code".into(), "the small one".into()), ("Visual Studio Installer".into(), String::new())] });
                 }
-                Order::Pick { n, .. } => {
+                Order::Pick { id, n } => {
+                    let _ = tx.send(Event::Over(id));
                     let _ = tx.send(Event::Answer { text: format!("Number {n} it is."), by: "Ronin".into(), ok: true });
                     let _ = tx.send(Event::Idle);
                 }

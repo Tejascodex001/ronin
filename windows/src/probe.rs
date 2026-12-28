@@ -760,6 +760,7 @@ pub fn run() -> Res<()> {
         win::note::clear();
         Ok(())
     });
+    test("Outlook's calendar and contacts", &mut crate::outlook::proof);
     test("files opened lately", &mut || {
         use windows::{core::HSTRING, Win32::UI::Shell::{SHAddToRecentDocs, SHARD_PATHW}};
         let f = crate::paths::known("Documents").join(format!("Miete über {}.txt", std::process::id()));
