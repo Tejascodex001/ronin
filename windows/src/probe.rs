@@ -597,9 +597,50 @@ pub fn bench() -> Res<()> {
         std::fs::write(dir.join(format!("Sample {i}.txt")), "")
             .map_err(|_| "Cannot fill the test folder.")?
     }
+    let opened = Instant::now();
     let _explorer = launch("explorer.exe", &[dir.to_str().ok_or("Bad folder name.")?])?;
     let h = find(&mut d, &name)?;
-    pause(1200);
+    // Explorer sets its title before it has enumerated the folder. Check the shell
+    // view without warming the UI Automation provider.
+    let script = r#"
+        $shell=New-Object -ComObject Shell.Application
+        for ($i=0; $i -lt 80; $i++) {
+            foreach ($window in $shell.Windows()) {
+                if ($window.HWND -eq [long]$env:PROBE_HWND -and $window.Document.Folder.Self.Path -eq $env:PROBE_FOLDER -and $window.Document.Folder.Items().Count -eq 600) {exit 0}
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        exit 1
+    "#;
+    let status = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("PROBE_HWND", h.to_string())
+        .env("PROBE_FOLDER", &dir)
+        .output()
+        .map_err(|_| "Cannot check the folder.")?;
+    ensure(
+        status.status.success(),
+        "Explorer did not load all 600 files.",
+    )?;
+    let mut ready = 0;
+    while ready < 5 {
+        ensure(opened.elapsed().as_secs() < 20, "Explorer did not settle.")?;
+        pause(150);
+        let ok = unsafe {
+            SendMessageTimeoutW(
+                HWND(h as _),
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                150,
+                None,
+            )
+            .0 != 0
+        };
+        ready = if ok { ready + 1 } else { 0 };
+    }
+    println!("Explorer folder ready  {:.2?}", opened.elapsed());
     let l = look(&mut d, h, "Explorer (600 files)")?;
     look(&mut d, h, "Explorer warm")?;
     d.close(h)?;
