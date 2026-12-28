@@ -194,6 +194,10 @@ pub trait Desk {
 
 /// The rest of the computer. Can be used from any thread.
 pub trait Shell: Send + Sync {
+    /// Programs in this desktop session, with parent and start time. Never their arguments.
+    fn programs(&self) -> Vec<(u32, u32, String, i64)> { vec![] }
+    /// Which programs have this local session file open.
+    fn readers(&self, _file: &Path) -> Vec<u32> { vec![] }
     fn open_url(&self, url: &str) -> Res<()>;
     /// The same in a browser that was named, by the name of its program, such as "firefox.exe".
     fn open_url_in(&self, _url: &str, _exe: &str) -> Res<()> {

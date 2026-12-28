@@ -72,6 +72,31 @@ impl WinShell {
     }
 }
 impl Shell for WinShell {
+    fn programs(&self) -> Vec<(u32, u32, String, i64)> {
+        let cmd = crate::commands::shell(r#"$session = (Get-Process -Id $PID).SessionId
+Get-CimInstance Win32_Process -Filter "SessionId=$session" -Property ProcessId,ParentProcessId,Name,CreationDate | ForEach-Object {
+    if ($_.CreationDate) { '{0}|{1}|{2}|{3}' -f $_.ProcessId,$_.ParentProcessId,$_.Name,([DateTimeOffset]$_.CreationDate).ToUnixTimeSeconds() }
+}"#);
+        crate::commands::answer(cmd, 6).unwrap_or_default().lines().filter_map(|line| {
+            let mut l = line.split('|');
+            Some((l.next()?.parse().ok()?, l.next()?.parse().ok()?, l.next()?.to_lowercase(), l.next()?.parse().ok()?))
+        }).collect()
+    }
+    fn readers(&self, file: &Path) -> Vec<u32> {
+        use windows::{core::PCWSTR, Win32::System::RestartManager::*};
+        let path = HSTRING::from(file.as_os_str());
+        let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+        let (mut session, mut needed, mut count, mut reason) = (0, 0, 16, 0);
+        let mut owners = [RM_PROCESS_INFO::default(); 16];
+        unsafe {
+            if RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr())) != ERROR_SUCCESS { return vec![] }
+            let ok = RmRegisterResources(session, Some(&[PCWSTR(path.as_ptr())]), None, None) == ERROR_SUCCESS
+                && RmGetList(session, &mut needed, &mut count, Some(owners.as_mut_ptr()), &mut reason) == ERROR_SUCCESS;
+            let _ = RmEndSession(session);
+            if ok { return owners.iter().take(count as usize).map(|p| p.Process.dwProcessId).collect() }
+        }
+        vec![]
+    }
     fn open_url(&self, url: &str) -> Res<()> {
         open(url)
     }

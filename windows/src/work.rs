@@ -108,7 +108,7 @@ fn logs(l: Vec<PathBuf>, from: i64) -> Vec<Repo> {
     });
     out.into_inner().unwrap()
 }
-fn tell(days: i64, files: &[(PathBuf, i64)], mut l: Vec<Repo>) -> String {
+fn tell(days: i64, files: &[(PathBuf, i64)], mut l: Vec<Repo>, asked: String) -> String {
     let s = |n: usize| if n == 1 { "" } else { "s" };
     l.sort_by(|a, b| b.mine.len().cmp(&a.mine.len()).then(a.name.cmp(&b.name)));
     // Copies of one project hold the same commits. Each counts once.
@@ -134,6 +134,7 @@ fn tell(days: i64, files: &[(PathBuf, i64)], mut l: Vec<Repo>) -> String {
         }
     }
     let mut out = vec![format!("What the user worked on in the last {days} day{}. This is all there is, so answer from it, without looking further. Name the biggest first.", s(days as usize))];
+    if !asked.is_empty() { out.push(asked); }
     if !files.is_empty() {
         let mut t = String::from("Files the user had open, the last one first:");
         let mut day = String::new();
@@ -163,8 +164,9 @@ pub fn done(h: &mut Hands, a: &Args) -> String {
     let from = crate::pc::unix() - days * 86_400;
     let mut files: Vec<_> = h.shell.recent().into_iter().filter(|(p, t)| *t >= from && !closed(p) && p.extension().is_some()).collect();
     files.sort_by(|a, b| b.1.cmp(&a.1));
-    let near = files.iter().filter_map(|f| project(&f.0)).chain(editors()).collect();
-    let r = tell(days, &files, logs(repos(near), from));
+    let (asked, places) = crate::t3::asked(from);
+    let near = places.into_iter().chain(files.iter().filter_map(|f| project(&f.0)).chain(editors())).collect();
+    let r = tell(days, &files, logs(repos(near), from), asked);
     swap(&r, r"[\x00-\x08\x0b-\x1f]", "")
 }
 
@@ -189,9 +191,9 @@ mod tests {
         assert_eq!(repos(vec![d.clone(), d.clone()]).iter().filter(|p| **p == d).count(), 1);
         let l = logs(vec![d.clone(), d.clone(), d.join("none")], from);
         assert!(l.len() == 2 && l[0].name == "shop");
-        let t = tell(2, &[(home().join("Rent.docx"), crate::pc::unix())], l);
+        let t = tell(2, &[(home().join("Rent.docx"), crate::pc::unix())], l, String::new());
         assert!(t.contains("- shop, 1 commit: [2") && t.contains("] Pay by card\n") && t.contains("never say it was: shop: Ann 1.") && t.contains("Rent.docx") && !t.contains("Her part"), "{t}");
-        assert!(tell(1, &[], vec![]).starts_with("Nothing found for the last 1 day:"));
+        assert!(tell(1, &[], vec![], String::new()).starts_with("Nothing found for the last 1 day:"));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -280,7 +280,7 @@ impl Drop for Phone {
     }
 }
 fn dex() -> Answer<Vec<u8>> {
-    let data = b64_decode(include_str!(concat!(env!("OUT_DIR"), "/reader.txt")))?;
+    let data = b64_decode(include_str!("mac/reader.txt"))?;
     let mut out = vec![];
     flate2::read::DeflateDecoder::new(&data[..]).read_to_end(&mut out).map_err(|e| e.to_string())?;
     Ok(out)

@@ -53,7 +53,9 @@ fn sizes(m: &Mind) -> &'static Sizes {
 pub fn kit(m: &Mind, c: &Config) -> Vec<&'static Tool> {
     let s = slim(m);
     let (up, others) = (switch::stronger(m, c).is_some(), switch::several(c));
-    tools::ALL.iter().filter(|t| (t.slim || !s) && (t.name != "blender" || crate::blender::program().is_some()) && (t.name != "test_app" || crate::android::sdk().is_some()) && (up || t.name != "stronger_brain") && (others || t.name != "switch_brain")).chain(crate::links::tools()).collect()
+    let t3 = crate::t3::here();
+    let agents = crate::t3::installed();
+    tools::ALL.iter().filter(|t| (t.name != "blender" || crate::blender::program().is_some()) && (t.name != "test_app" || crate::android::sdk().is_some()) && (agents || t.name != "agents") && (t3 || t.name != "code_task") && (t.slim || !s) && (up || t.name != "stronger_brain") && (others || t.name != "switch_brain")).chain(crate::links::tools()).collect()
 }
 fn think(m: &Mind) -> String {
     std::env::var("RONIN_THINK").ok().filter(|_| testing()).unwrap_or(if slim(m) { "none" } else { "low" }.into())
@@ -103,6 +105,7 @@ pub fn system(m: &Mind) -> String {
     let tail = if mem.is_empty() { String::new() } else { format!("\nWhat you remember about the user:\n{}", last(mem, if slim(m) { 600 } else { 4000 })) };
     let known = crate::terms::note();
     let tail = if known.is_empty() || slim(m) { tail } else { format!("{tail}\n{known}") };
+    let tail = if !slim(m) && crate::t3::here() { format!("{tail}\nWork on one of the user's projects in T3 Code, and anything big, goes to code_task unless the user tells you to do it yourself. The app asks which project and thread, so never ask that. Do small scripts and individual files yourself. Use agents to see how the work is going.") } else { tail };
     if slim(m) {
         return format!("You are Ronin, an assistant on the user's Windows PC. Answer in one or two short plain sentences.
 Use a tool when the user wants something done or when you need to know something; never say you did it unless a tool result says so.

@@ -14,7 +14,8 @@ use std::{
     sync::Mutex,
 };
 
-pub const ABOUT: &str = include_str!(concat!(env!("OUT_DIR"), "/blender.txt"));
+/// The same words the Mac app has for it.
+pub const ABOUT: &str = include_str!("mac/blender.md");
 static OPEN: Mutex<Option<Reader>> = Mutex::new(None);
 
 pub fn program() -> Option<PathBuf> {
@@ -36,7 +37,7 @@ pub fn program() -> Option<PathBuf> {
 
 /// Share the Python checker, scene tools and measurements with the Mac.
 fn script() -> String {
-    let source = include_str!("../../app/blender/bridge.py");
+    let source = include_str!("mac/blender.py");
     let (start, rest) = source.split_once("def serve():").unwrap();
     let (_, end) = rest.split_once("def tick():").unwrap();
     format!("{start}{}def tick():{end}", include_str!("bridge.py"))
@@ -257,6 +258,16 @@ fn picture(_: &Value, _: &Path) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::reader::tests::hands;
+    /// What both apps share lies here a second time, for the Windows build machine lays out only this folder.
+    #[test]
+    fn the_copies_from_the_mac_are_the_same() {
+        let mac = |p: &str| fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../app").join(p)).ok();
+        let Some(bridge) = mac("blender/bridge.py") else { return };
+        assert!(bridge == include_str!("mac/blender.py"), "copy app/blender/bridge.py to src/mac/blender.py");
+        assert!(mac("packs/blender.md").unwrap().split_once("# blender").unwrap().1.trim() == ABOUT, "copy the text of app/packs/blender.md to src/mac/blender.md");
+        let phone = mac("Sources/Phone.swift").unwrap();
+        assert!(phone.split_once("static let reader = \"").unwrap().1.split('"').next().unwrap() == include_str!("mac/reader.txt"), "copy the reader in Phone.swift to src/mac/reader.txt");
+    }
     #[test]
     fn no_files_unless_asked_and_agreed() {
         let (mut h, questions) = hands(false);

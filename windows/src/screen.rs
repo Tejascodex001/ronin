@@ -267,7 +267,12 @@ fn slow(e: &str) -> bool {
     ["not responding", "took too long", "still busy"].iter().any(|w| e.contains(w))
 }
 fn once(h: &mut Hands, id: u64) -> Result<Option<Seen>, String> {
+    // A new window in front after a click might belong to another app.
+    if h.guest.is_some() && !windows(h)?.iter().any(|w| w.id == id && !w.locked && h.apps.contains(&format!("{}:{}", w.exe, w.app))) {
+        return Err("Look at the new window first so the user can allow it.".into());
+    }
     let mut look = h.desk()?.look(id)?;
+    if h.guest.is_some() && !h.apps.contains(&format!("{}:{}", look.win.exe, look.win.app)) { return Err(NO.into()) }
     if silent(&look) {
         // A window that can't be read this way stays as it is.
         for (t, at) in h.desk()?.words(id).unwrap_or_default() {
@@ -290,6 +295,13 @@ pub fn look(h: &mut Hands, a: &Args) -> String {
     };
     if w.locked {
         return format!("{} runs as administrator, so Windows lets me neither read nor work it.", w.app);
+    }
+    if let Some(who) = &h.guest {
+        let key = format!("{}:{}", w.exe, w.app);
+        if w.exe.is_empty() || !h.apps.contains(&key) {
+            if !h.front.confirm(&format!("Let {who} use {}?", w.app), &format!("It will see this app and can work in it. {}", w.title), true) || stopped(h) { return NO.into() }
+            h.apps.insert(key);
+        }
     }
     if w.minimised {
         if let Err(e) = h.desk().and_then(|d| d.front(w.id)) {
@@ -392,11 +404,11 @@ fn after(h: &mut Hands, id: u64, did: &str) -> String {
     format!("{did}{news}")
 }
 fn hold(h: &mut Hands, title: &str, detail: &str, key: &str) -> bool {
-    if h.screen.yes.contains(key) {
+    if h.guest.is_none() && h.screen.yes.contains(key) {
         return true;
     }
     let ok = h.front.confirm(title, detail, true);
-    if ok && !grave(key) {
+    if ok && h.guest.is_none() && !grave(key) {
         h.screen.yes.insert(key.to_string());
     }
     ok
@@ -404,6 +416,9 @@ fn hold(h: &mut Hands, title: &str, detail: &str, key: &str) -> bool {
 fn window(h: &Hands) -> Result<(u64, Win), String> {
     let id = h.screen.now.ok_or(NONE)?;
     let w = h.screen.seen.get(&id).ok_or(NONE)?.look.win.clone();
+    if h.guest.is_some() && (w.exe.is_empty() || has(&w.exe, r"t3[ -]?(code|tools)") || has(&w.app, r"^t3 code\b")) {
+        return Err("Only the user talks to the agents there.".into());
+    }
     if let Some(no) = closed(&w) {
         return Err(no.into());
     }
@@ -502,7 +517,7 @@ fn click(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     if person(&i.name) {
         return Err(FOR_USER.into());
     }
-    if how != Press::Right && risky(h, &w, &i) {
+    if h.guest.is_some() || how != Press::Right && risky(h, &w, &i) {
         let n = if i.name.is_empty() { "a button without a name".into() } else { format!("\"{}\"", first(&i.name, 80)) };
         let filled = filled(&h.screen.seen[&id]);
         if !hold(h, &format!("Press {n} in {}?", w.app), &format!("{}{filled}", w.title), &format!("{} {}", w.exe, i.name)) {
@@ -545,6 +560,7 @@ fn type_in(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     if i.as_ref().is_some_and(|i| i.password) || i.is_none() && s.look.items.iter().any(|i| i.password && i.focused) {
         return Err(SECRET.into());
     }
+    if h.guest.is_some() && !hold(h, &format!("Type this in {}?", w.app), &text, "") { return Err(NO.into()) }
     let into = i.as_ref().map_or(String::new(), |i| if i.name.is_empty() { String::new() } else { format!(" in \"{}\"", first(&i.name, 50)) });
     h.front.step(&format!("Writing{into}"));
     let did = match &i {
@@ -560,7 +576,7 @@ fn type_in(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
         }
         _ => {
             // Typed as keys, a new line is an Enter, and in a chat that sends.
-            if text.contains('\n') && !editor(&w) && !hold(h, &format!("Type several lines in {}?", w.app), &format!("In some programs Enter sends what is written.\n\n{}", first(&text, 1500)), &format!("send {}", w.exe)) {
+            if h.guest.is_none() && text.contains('\n') && !editor(&w) && !hold(h, &format!("Type several lines in {}?", w.app), &format!("In some programs Enter sends what is written.\n\n{}", first(&text, 1500)), &format!("send {}", w.exe)) {
                 return Err(NO.into());
             }
             calm(h)?;
@@ -729,6 +745,10 @@ fn point_out(h: &mut Hands, a: &Args) -> Result<String, String> {
     Ok("It is circled on the screen now, for eight seconds. Tell the user in a few words what they see there.".into())
 }
 pub fn act(h: &mut Hands, name: &str, a: &Args) -> String {
+    if h.guest.is_some() {
+        let Some(w) = h.screen.now().map(|s| s.look.win.clone()) else { return NONE.into() };
+        if !windows(h).is_ok_and(|l| l.iter().any(|now| now.id == w.id && now.exe == w.exe && now.app == w.app && !now.locked)) { return NONE.into() }
+    }
     let r = match name {
         "point_out" => point_out(h, a),
         "click" => click(h, a, false),

@@ -184,6 +184,7 @@ impl Stage {
         *self.asks.slot.lock().unwrap() = None;
         // Also when it was answered: that may have been on the phone.
         self.send(Event::Over(id));
+        let title = if self.crew.is_none() && self.side.is_none() { "Guest question" } else if title.starts_with("Which thread in ") { "Which thread?" } else { &title };
         trail::add(&format!("  asked: {title} -> {}", match n { Some(0) => "no".into(), Some(1) => "yes, or the first".into(), Some(n) => format!("number {n}"), None => "stopped".to_string() }));
         n
     }
@@ -504,10 +505,32 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
         .name("orders".into())
         .stack_size(256 << 10)
         .spawn(move || {
+            let mut door = None;
+            let lend = |door: &mut Option<crate::lend::Door>| {
+                if !config().lend { *door = None; return }
+                if door.is_some() { return }
+                let (c, s, k) = (crew.clone(), shared.clone(), keeper.clone());
+                let busy = Arc::new(move || s.busy.load(SeqCst) || k.at().is_some() || !c.running().is_empty());
+                let c = crew.clone();
+                let make = Arc::new(move |stop: Stop| {
+                    let front = Arc::new(Stage { events: Mutex::new(c.events.lock().unwrap().clone()), asks: c.asks.clone(), stop: stop.clone(), crew: None, side: None, plans: None, alone: false });
+                    let mut h = Hands::new(stop, c.shell.clone(), front, config(), c.make.clone());
+                    h.turn = c.turn.clone();
+                    h
+                });
+                match crate::lend::Door::open(crew.shell.clone(), make, busy) {
+                    Ok(d) => *door = Some(d),
+                    Err(_) => trail::add("Could not open the local connection for agents."),
+                }
+            };
+            lend(&mut door);
             let mut leave = Stop::default();
             let mut code = None::<std::sync::mpsc::Sender<String>>;
             let (mut part, mut links) = (Stop::default(), 0);
             while let Ok(o) = inbox.recv() {
+                if matches!(o, Order::Ask(_) | Order::Stop | Order::New | Order::Halt(0) | Order::Quit) {
+                    if let Some(d) = &door { d.halt(matches!(o, Order::Stop | Order::Halt(0))) }
+                }
                 match o {
                     Order::Ask(t) if t.trim().is_empty() => {}
                     Order::Ask(t) => {
@@ -575,7 +598,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                             let _ = jobs.send(Job::Wake);
                         }
                     }
-                    Order::Reload => shared.reload.store(true, SeqCst),
+                    Order::Reload => { lend(&mut door); shared.reload.store(true, SeqCst) }
                     Order::Check { mind, key, how } => {
                         let (stage, shell) = (stage.clone(), shell.clone());
                         let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {

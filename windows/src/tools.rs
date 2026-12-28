@@ -124,7 +124,9 @@ pub const ALL: &[Tool] = tools! {
     big "start_research" "Begin deep research on a topic or question. Returns the steps to follow." ["question" "string" "What to find out" true, "parts" "string" "The 3 to 7 smaller questions that together answer it fully, separated by |. Think of what the user would ask next: how it works, numbers, costs, dates, choices, problems, what experts disagree on" true]
     big "gather" "Run several web searches at once and read the best pages and PDFs at the same time. Returns what they say. Much faster than web_search and read_page one by one." ["searches" "string" "3 to 6 different, specific searches, separated by |" true]
     big "save_report" "Save a research report and open it for the user." ["title" "string" "Short title" true, "markdown" "string" "The report in Markdown, or its next piece" true, "more" "boolean" "true when more pieces of this report follow. Leave out on the last one" false]
-    big "recent_work" "What the user worked on in the last days, in one go: the files they had open, and the commits under their own name in all their projects. For \"what did I do yesterday\", a stand-up, a weekly report, or a file they had open lately and can't find." ["days" "integer" "How many days back, 1 to 31, today included. 2 when they say nothing" false]
+    big "code_task" "Hand a coding job to an agent in T3 Code. The user picks the project and thread. Returns once sent, not when done." ["task" "string" "The whole job" true, "project" "string" "Likely project" false, "who" "string" "Only if the user named an agent" false]
+    big "agents" "Coding agents. list shows who waits, runs or failed. week counts work by project. worked gives threads and commits. read shows messages, commands and errors. reply asks the user first." ["action" "string" "list, week, worked, read or reply" true, "which" "string" "Number in the last list, name or project. For read, leave out for the jobs you handed over last" false, "text" "string" "For reply: the exact text" false, "days" "integer" "For worked: how many days back" false]
+    big "recent_work" "What the user worked on in the last days, in one go: what they asked in T3 Code, the files they had open, and the commits under their own name in all their projects. For \"what did I do yesterday\", a stand-up, a weekly report, or a file they had open lately and can't find." ["days" "integer" "How many days back, 1 to 31, today included. 2 when they say nothing" false]
     big "tabs" "The tabs of the user's browser, and of Explorer, Notepad and Terminal windows: list them, go to one, or close some. Always use this for tabs, not keys or clicks. It asks the user itself before it closes one." ["action" "string" "list, go or close" true, "which" "string" "For go and close: words of its name, its number in the list, or this" false, "all" "boolean" "For close: all that fit, when the user wants that" false]
     big "calendar_events" "Read the user's calendar: each event with its number, start, end, place, guests and meeting link, and what is still free each day. Look here before you say when the user has time." ["start" "string" "First day, YYYY-MM-DD; today if left out" false, "days" "integer" "Number of days, 1 to 31" false, "find" "string" "Only events with these words, such as a name" false]
     big "add_event" "Put an event on the user's calendar. Invites nobody. Tells you when something else is at that time already." ["title" "string" "Event name" true, "start" "string" "YYYY-MM-DD HH:MM, local time. Only the day for a whole day" true, "minutes" "integer" "Length in minutes. Leave out for one hour" false, "place" "string" "Where" false, "notes" "string" "What belongs to it, such as a link" false, "repeats" "string" "daily, weekly, monthly or yearly, when it comes back" false]
@@ -198,6 +200,9 @@ pub enum Next {
 }
 pub type Maker = Arc<dyn Fn(&Stop) -> Res<Box<dyn Desk>> + Send + Sync>;
 pub struct Hands {
+    pub agents: Vec<String>,
+    pub guest: Option<String>,
+    pub apps: HashSet<String>,
     pub stop: Stop,
     pub shell: Arc<dyn Shell>,
     pub front: Arc<dyn Front>,
@@ -240,7 +245,7 @@ pub struct Hands {
 }
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
-        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), android: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
+        Hands { guest: None, apps: HashSet::new(), agents: vec![], stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), android: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// You want to be asked before every change.
     pub fn careful(&self) -> bool {
@@ -327,7 +332,7 @@ fn link(a: &Args) -> Result<Url, String> {
     Url::parse(&t).ok().filter(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| h.contains('.') || h == "localhost" || h.starts_with('['))).ok_or("That is no link to a web page.".into())
 }
 /// These read something of yours, or a stranger's words on your screen.
-const YOURS: &[&str] = &["connections", "use_connection", "calendar_events", "change_event", "reminders", "find_contact", "tabs", "recent_work", "read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
+const YOURS: &[&str] = &["agents", "code_task", "connections", "use_connection", "calendar_events", "change_event", "reminders", "find_contact", "tabs", "recent_work", "read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 const WINDOWS: &[&str] = &["tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 /// These need the mouse, the keyboard or the window in front, so only one job at a time does them.
 const HANDS: &[&str] = &["blender", "tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "quit_app", "arrange_window"];
@@ -360,6 +365,11 @@ pub(crate) fn hits(r: &str) -> Vec<web::Hit> {
 }
 pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
     let t0 = std::time::Instant::now();
+    if h.guest.is_some() {
+        // Guest calls are private. No trail, learned steps or other tools.
+        if !crate::lend::LENT.contains(&name) { return "That tool isn't available.".into() }
+        return h.step(|h| if h.stop.load(std::sync::atomic::Ordering::SeqCst) { NO.into() } else { act(h, name, a, false) }).unwrap_or_else(|| NO.into());
+    }
     if let Some(t) = tool(name) {
         if let Some(n) = t.needs.iter().find(|n| n.3 && a.0.get(n.0).is_none_or(Value::is_null)) {
             let r = format!("Nothing was done: {name} needs \"{}\" ({}).", n.0, n.2);
@@ -723,6 +733,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         "start_research" => crate::research::start(h, a),
         "gather" => crate::research::gather(h, a),
         "save_report" => crate::research::save(h, a),
+        "agents" | "code_task" => crate::t3::call(h, name, a),
         "recent_work" => crate::work::done(h, a),
         "tabs" => crate::tabs::act(h, a),
         "connections" => crate::links::find(h, a),

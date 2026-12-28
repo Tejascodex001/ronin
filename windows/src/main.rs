@@ -25,6 +25,7 @@ mod index;
 mod guard;
 mod hidden;
 mod learn;
+mod lend;
 mod links;
 mod local;
 mod login;
@@ -57,6 +58,7 @@ mod side;
 mod sound;
 mod switch;
 mod tabs;
+mod t3;
 mod talk;
 mod terms;
 mod text;
@@ -70,6 +72,14 @@ mod wire;
 mod work;
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        if lend::pipe(&win::WinShell::new()).is_err() {
+            eprintln!("Open Ronin and turn on Other agents in Settings.");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--read-paper") {
         std::process::exit(papers::child(&[]));
     }

@@ -45,7 +45,7 @@ pub(crate) fn digest(key: Option<&[u8; 32]>, data: &[u8]) -> io::Result<[u8; 32]
     let inner = Sha256::new().chain_update(pad(0x36)).chain_update(data).finalize();
     Ok(Sha256::new().chain_update(pad(0x5c)).chain_update(inner).finalize().into())
 }
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | std::hint::black_box(x ^ y)) == 0
 }
 fn now() -> u64 {
