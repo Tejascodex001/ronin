@@ -1,6 +1,8 @@
 //! The menus: what is scheduled, what he remembers, and the quick switches at his icon. They cost nothing until they are opened, and a screen reader knows menus.
 use super::*;
 use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+use crate::engine::Linking;
+use crate::links::{self, known::{How, Known}};
 use crate::plan::Line;
 use crate::{near::Found, tools, trail};
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,6 +57,12 @@ pub(super) enum Do {
     Ways,
     Plan(Act, Line),
     Take(Found, String),
+    /// Connect this service, or with None one that is not in the list.
+    Service(Option<&'static Known>),
+    Again(String, String),
+    Off(String, String),
+    /// The tools of it that you said no to may ask again.
+    Allow(String),
 }
 /// A menu on the way to be shown. Each line that does something keeps what that is.
 struct Menu<'a>(HMENU, &'a RefCell<Vec<Do>>);
@@ -173,7 +181,41 @@ fn talk(m: &Menu, p: &Panel) {
         m.add(&format!("Get his hearing ({})", crate::ear::size()), Do::Hear);
     }
 }
+fn services(m: &Menu) {
+    let l = links::items();
+    if l.is_empty() {
+        m.say("With a connection he works faster in that app than by clicking. None is needed.");
+    }
+    for i in &l {
+        m.under(&if i.sign { format!("{} (sign in again)", i.name) } else { i.name.clone() }, |s| {
+            s.say(&format!("{}, {}", i.place, i.can()));
+            if i.sign {
+                s.add("Sign in again", Do::Again(i.id.clone(), i.name.clone()));
+            }
+            if !i.refused.is_empty() {
+                s.add("Ask me again about tools I refused", Do::Allow(i.id.clone()));
+            }
+            s.add("Disconnect…", Do::Off(i.id.clone(), i.name.clone()));
+        });
+    }
+    m.line();
+    // What is connected already isn't offered again.
+    let offer = |m: &Menu, click: bool| links::known::ALL.iter().filter(|k| (k.how == How::Click) == click && !l.iter().any(|i| i.kind == k.id)).for_each(|k| m.add(&format!("{}{}\t{}", shown(k.name), if click { "" } else { "…" }, shown(k.about)), Do::Service(Some(k))));
+    m.under("Connect with one click", |s| offer(s, true));
+    m.under("Connect with a little setup", |s| offer(s, false));
+    m.add("Connect another service…", Do::Service(None));
+}
 impl Panel {
+    /// Connects a service: at once when signing in is all there is to it, or by way of a window that tells what to do.
+    pub(super) fn service(&mut self, k: Option<&'static Known>) {
+        if let Some(k) = k.filter(|k| k.how == How::Click) {
+            self.send(Order::Link(Linking::Add(Box::new(links::Wish::of(k)))));
+            return self.open();
+        }
+        if let Err(e) = super::service::show(k, self.orders.clone()) {
+            self.tell(&e)
+        }
+    }
     /// The phone's line, as the settings say. While it is on and you want so, the PC doesn't go to sleep by itself.
     pub(super) fn phone(&mut self) {
         if let Err(e) = self.phones.turn(self.config.phone, &if DEMO.load(Ordering::Relaxed) { std::env::temp_dir().join(format!("ronin-demo-{}", std::process::id())) } else { crate::config::dir() }) {
@@ -247,6 +289,7 @@ impl Panel {
             m.under("Talk to him", |s| talk(s, p));
             m.under("Schedule", |s| plans(s, p.plans.as_ref()));
             m.under("What he remembers", memories);
+            m.under("Connections", services);
             m.under("Phone", |s| phone(s, p));
             m.add("What he did", Do::Log);
             m.line();
@@ -366,6 +409,18 @@ impl Panel {
                 }
             }
             Do::Take(f, model) => self.take(f, &model),
+            Do::Service(k) => self.service(k),
+            Do::Again(id, name) => {
+                self.send(Order::Link(Linking::Again(id, name)));
+                self.open()
+            }
+            Do::Off(id, name) => {
+                if self.ask(&format!("Disconnect {name}? Its sign-in is deleted from this PC.")) {
+                    self.send(Order::Link(Linking::Remove(id, name)));
+                    self.open()
+                }
+            }
+            Do::Allow(id) => links::allow(&id),
             Do::Plan(act, l) => {
                 let Some(k) = self.plans.clone() else { return };
                 match act {

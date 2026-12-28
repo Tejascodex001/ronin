@@ -448,6 +448,14 @@ impl Desk for WinDesk {
     fn front(&mut self, id: u64) -> Res<()> {
         input::bring(check(id)?)
     }
+    fn mine(&mut self) -> Option<u64> {
+        let h = unsafe { GetForegroundWindow() };
+        (!h.is_invalid() && pid(h) == std::process::id()).then_some(h.0 as u64)
+    }
+    fn again(&mut self, own: u64) -> bool {
+        let h = hwnd(own);
+        pid(h) == std::process::id() && input::bring(h).is_ok()
+    }
     fn tabs(&mut self, id: u64) -> Res<Vec<Tab>> {
         self.call(Duration::from_millis(2500), move |a| Ok(a.tabs(id)?.into_iter().map(|t| t.0).collect()))
     }

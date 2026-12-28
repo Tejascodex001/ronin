@@ -166,6 +166,14 @@ pub trait Desk {
     }
     fn drag(&mut self, win: u64, from: (i32, i32), to: (i32, i32)) -> Res<()>;
     fn front(&mut self, win: u64) -> Res<()>;
+    /// Ronin's own window, when that is in front. `windows` never names it.
+    fn mine(&mut self) -> Option<u64> {
+        None
+    }
+    /// Brings that one forward again.
+    fn again(&mut self, _own: u64) -> bool {
+        false
+    }
     /// Its tabs from left to right, none when it has none.
     fn tabs(&mut self, _win: u64) -> Res<Vec<Tab>> {
         Ok(vec![])

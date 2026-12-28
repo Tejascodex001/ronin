@@ -60,7 +60,7 @@ pub fn run() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |n: &str| args.iter().any(|a| a == n);
     let value = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
-    if !["--said", "--tool", "--guard", "--ask", "--ask-many", "--quick", "--check", "--show-config", "--get-brain", "--drop-brain", "--get-hearing", "--hear", "--local-prompt"].iter().any(|n| has(n)) {
+    if !["--said", "--tool", "--guard", "--ask", "--ask-many", "--quick", "--check", "--show-config", "--get-brain", "--drop-brain", "--get-hearing", "--hear", "--local-prompt", "--connect", "--again", "--disconnect", "--allow", "--tools"].iter().any(|n| has(n)) {
         return false;
     }
     config::test();
@@ -120,6 +120,31 @@ pub fn run() -> bool {
     if let Some(s) = value("--said") {
         h.hear(&s);
     }
+    crate::links::pace(value("--rest").and_then(|n| n.parse().ok()), value("--wait").and_then(|n| n.parse().ok()));
+    // The connected services, against the pretend ones of bench/links.py.
+    for (i, x) in args.iter().enumerate() {
+        use crate::links;
+        let v = args.get(i + 1).map_or("", String::as_str);
+        let said = match x.as_str() {
+            "--connect" => links::add(&links::Wish::from(&serde_json::from_str(v).unwrap_or_default()), &h.shell, &h.stop).map(|i| format!("connected: {} at {}, {}", i.name, i.place, i.can())).map_err(|e| e.to_string()),
+            "--again" => links::again(&links::id(v), &h.shell, &h.stop).map(|_| "signed in again".into()).map_err(|e| e.to_string()),
+            "--disconnect" => links::remove(&links::id(v), &h.shell),
+            "--allow" => {
+                links::allow(&links::id(v));
+                Ok("allowed".into())
+            }
+            "--tools" => Ok(format!("tools: {}", crate::brain::kit(&Default::default(), &Config::default()).iter().map(|t| t.name).collect::<Vec<_>>().join(" "))),
+            _ => continue,
+        };
+        println!("{}", said.unwrap_or_else(|e| format!("trouble: {e}")));
+    }
+    if let Some(n) = value("--stop-after").and_then(|n| n.parse().ok()) {
+        let stop = h.stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs_f64(n));
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
     let cut = value("--cut").and_then(|c| c.parse().ok()).unwrap_or(400);
     for i in (0..args.len()).filter(|&i| args[i] == "--tool" && i + 2 < args.len()) {
         let Ok(v) = serde_json::from_str(&args[i + 2]) else {
@@ -136,6 +161,10 @@ pub fn run() -> bool {
         println!("{} -> {}  ({:.2?})", args[i + 1], first(&r, 200), t.elapsed());
     }
     if !["--ask", "--ask-many", "--check", "--show-config"].iter().any(|n| has(n)) {
+        if let Some(n) = value("--stay").and_then(|n| n.parse().ok()) {
+            std::thread::sleep(std::time::Duration::from_secs_f64(n));
+        }
+        crate::links::quit();
         return true;
     }
     let read = |n: &str| value(n).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok());

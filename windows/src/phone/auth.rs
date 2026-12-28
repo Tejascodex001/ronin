@@ -2,7 +2,7 @@ use super::*;
 #[cfg(windows)]
 use windows::Win32::Security::Cryptography::*;
 
-pub(super) fn random<const N: usize>() -> io::Result<[u8; N]> {
+pub(crate) fn random<const N: usize>() -> io::Result<[u8; N]> {
     let mut data = [0; N];
     #[cfg(windows)]
     unsafe {
@@ -12,7 +12,7 @@ pub(super) fn random<const N: usize>() -> io::Result<[u8; N]> {
     fs::File::open("/dev/urandom")?.read_exact(&mut data)?;
     Ok(data)
 }
-pub(super) fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -21,7 +21,7 @@ pub(super) fn hex(bytes: &[u8]) -> String {
     s
 }
 #[cfg(windows)]
-pub(super) fn digest(key: Option<&[u8; 32]>, data: &[u8]) -> io::Result<[u8; 32]> {
+pub(crate) fn digest(key: Option<&[u8; 32]>, data: &[u8]) -> io::Result<[u8; 32]> {
     let mut out = [0; 32];
     let alg = if key.is_some() { BCRYPT_HMAC_SHA256_ALG_HANDLE } else { BCRYPT_SHA256_ALG_HANDLE };
     unsafe {
@@ -30,7 +30,7 @@ pub(super) fn digest(key: Option<&[u8; 32]>, data: &[u8]) -> io::Result<[u8; 32]
     Ok(out)
 }
 #[cfg(unix)]
-pub(super) fn digest(key: Option<&[u8; 32]>, data: &[u8]) -> io::Result<[u8; 32]> {
+pub(crate) fn digest(key: Option<&[u8; 32]>, data: &[u8]) -> io::Result<[u8; 32]> {
     use sha2::{Digest, Sha256};
     let Some(key) = key else {
         return Ok(Sha256::digest(data).into());

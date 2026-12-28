@@ -132,7 +132,7 @@ pub const ALL: &[Tool] = tools! {
     big "find_contact" "Look up a person in the user's contacts: mail addresses, phone numbers, company. Use it before you write to somebody, and never guess an address." ["name" "string" "The name, or part of it" true]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
-    ALL.iter().find(|t| t.name == name)
+    ALL.iter().find(|t| t.name == name).or_else(|| crate::links::tools().into_iter().find(|t| t.name == name))
 }
 
 /// What the tools need of the user: the panel, or a line in a test.
@@ -321,7 +321,7 @@ fn link(a: &Args) -> Result<Url, String> {
     Url::parse(&t).ok().filter(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| h.contains('.') || h == "localhost" || h.starts_with('['))).ok_or("That is no link to a web page.".into())
 }
 /// These read something of yours, or a stranger's words on your screen.
-const YOURS: &[&str] = &["calendar_events", "change_event", "reminders", "find_contact", "tabs", "recent_work", "read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
+const YOURS: &[&str] = &["connections", "use_connection", "calendar_events", "change_event", "reminders", "find_contact", "tabs", "recent_work", "read_file", "read_document", "search_files", "list_folder", "find_files", "find_duplicates", "notes_todo", "notes_done", "run_command", "local_server", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 const WINDOWS: &[&str] = &["tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "wait_for_user"];
 /// These need the mouse, the keyboard or the window in front, so only one job at a time does them.
 const HANDS: &[&str] = &["tabs", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "point_out", "open_app", "quit_app", "arrange_window"];
@@ -706,6 +706,8 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         "save_report" => crate::research::save(h, a),
         "recent_work" => crate::work::done(h, a),
         "tabs" => crate::tabs::act(h, a),
+        "connections" => crate::links::find(h, a),
+        "use_connection" => crate::links::act(h, a),
         "calendar_events" => crate::day::read(h, a),
         "add_event" => crate::day::add(h, a),
         "change_event" => crate::day::change(h, a),

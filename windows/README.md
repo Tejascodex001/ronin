@@ -79,6 +79,18 @@ The link stays in Windows' password store and no AI sees it. With a link he can
 only read; a new event opens filled in and you press Save.
 **Forget my calendar** removes it.
 
+## Connected services
+
+Right-click Ronin's icon, **Connections**, or say "connect Notion". With a
+connection he works faster in that app than by clicking; none is needed.
+Notion, Todoist, Linear, Jira and others need one click: you sign in on their
+own page and choose what he may do. Gmail, Google Drive, Slack, Asana, GitHub
+and Zapier need a little setup once, and a window tells you how. You can also
+add any service that speaks MCP, or a program on this PC that does.
+What he sends, changes or deletes there he asks you first. Sign-ins stay in
+Windows' Credential Manager and go only to the service they belong to.
+**Disconnect** cancels the sign-in and deletes it.
+
 ## What did I do yesterday?
 
 Ask **what did I work on this week?** and he tells it from the files you had

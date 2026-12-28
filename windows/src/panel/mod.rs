@@ -39,6 +39,7 @@ mod first;
 mod geometry;
 mod hearing;
 mod menus;
+mod service;
 mod settings;
 mod words;
 const CLASS: PCWSTR = w!("RoninPanel");
@@ -938,7 +939,7 @@ impl Panel {
             Event::Idle => {
                 // A question that is still open belongs to a job beside this one.
                 body_changed = false;
-                layout = self.working && self.question.is_none();
+                layout = self.working && self.question.as_ref().is_none_or(Question::own);
                 self.working = false;
                 self.listen();
                 step_changed = self.step == "Working";
@@ -1054,6 +1055,9 @@ impl Panel {
                 if let Some(on) = crate::said::live(&ask) {
                     set(ctrl(h, ASK), "");
                     self.live(on);
+                } else if let Some(k) = crate::links::known::asked(&ask).filter(|k| !crate::links::items().iter().any(|i| i.kind == k.id)) {
+                    set(ctrl(h, ASK), "");
+                    self.service(Some(k));
                 } else if !ask.trim().is_empty() || !self.about.is_empty() {
                     let ask = self.with_files(ask);
                     set(ctrl(h, ASK), "");
@@ -1349,6 +1353,13 @@ pub fn run(link: Link) -> Res<()> {
                     }
                     _ => {}
                 }
+            }
+            if service::owns(msg.hwnd) {
+                if !service::key(&msg) {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                continue;
             }
             if connect::owns(msg.hwnd) {
                 if m == WM_KEYDOWN && msg.wParam.0 == 27 {

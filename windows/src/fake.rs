@@ -16,6 +16,12 @@ pub struct TestShell {
     /// What the index answers, whatever it is asked.
     pub index: Option<String>,
 }
+impl TestShell {
+    /// In a trial the keys lie in a file, so that the next run finds them.
+    fn kept() -> Option<std::path::PathBuf> {
+        config::trial().filter(|_| std::env::var_os("RONIN_KEYS").is_some()).map(|t| t.join("keys.json"))
+    }
+}
 impl Shell for TestShell {
     fn open_url(&self, url: &str) -> Res<()> {
         println!("  opened: {url}");
@@ -72,14 +78,23 @@ impl Shell for TestShell {
     }
     fn key(&self, name: &str) -> Option<String> {
         // For a try on a real calendar.
+        if let Some(f) = Self::kept() {
+            return std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<HashMap<String, String>>(&t).ok()).and_then(|m| m.get(name).cloned());
+        }
         self.keys.lock().unwrap().get(name).cloned().or_else(|| std::env::var("RONIN_CALENDAR").ok().filter(|_| name == "calendar"))
     }
     fn set_key(&self, name: &str, key: Option<&str>) -> Res<()> {
         let mut k = self.keys.lock().unwrap();
+        if let Some(t) = Self::kept().and_then(|f| std::fs::read_to_string(f).ok()) {
+            *k = serde_json::from_str(&t).unwrap_or_default();
+        }
         match key {
             Some(v) => k.insert(name.into(), v.into()),
             None => k.remove(name),
         };
+        if let Some(f) = Self::kept() {
+            let _ = std::fs::write(f, serde_json::json!(*k).to_string());
+        }
         Ok(())
     }
 }

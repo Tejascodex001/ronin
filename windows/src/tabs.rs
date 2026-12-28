@@ -151,7 +151,9 @@ pub fn act(h: &mut Hands, a: &Args) -> String {
 }
 /// Opens a page, and leaves in front what is in front: the window, and in a browser the tab too.
 pub fn behind(h: &mut Hands, open: &dyn Fn() -> Result<(), String>) -> Result<&'static str, String> {
-    let was = screen::windows(h)?.into_iter().find(|w| w.front);
+    // You may have asked in Ronin's own window. Then it stays in front, and behind it what you saw there.
+    let mine = h.desk()?.mine();
+    let was = h.desk()?.windows()?.into_iter().find(|w| w.front || mine.is_some() && !w.minimised);
     let tabs = |h: &mut Hands, w: &Win| h.desk().and_then(|d| d.tabs(w.id)).unwrap_or_default();
     let Some(w) = was else { return open().map(|_| "The page is open in the browser.") };
     let own = if browser(&w.exe) { tabs(h, &w) } else { vec![] };
@@ -162,8 +164,8 @@ pub fn behind(h: &mut Hands, open: &dyn Fn() -> Result<(), String>) -> Result<&'
     // The browser comes forward a moment later, and some do it twice.
     while start.elapsed() < Duration::from_secs(6) && settled.is_none_or(|s| s.elapsed() < Duration::from_millis(700)) {
         std::thread::sleep(Duration::from_millis(60));
-        if screen::windows(h)?.iter().any(|x| x.front && x.id != w.id) {
-            back = h.desk()?.front(w.id).is_ok();
+        if h.desk()?.windows()?.iter().any(|x| x.front && (mine.is_some() || x.id != w.id)) {
+            back = h.desk()?.front(w.id).is_ok() && mine.is_none_or(|m| h.desk().is_ok_and(|d| d.again(m)));
             settled = Some(Instant::now());
         }
         if let Some(n) = seen {

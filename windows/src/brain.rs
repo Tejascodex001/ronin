@@ -52,7 +52,7 @@ fn sizes(m: &Mind) -> &'static Sizes {
 pub fn kit(m: &Mind, c: &Config) -> Vec<&'static Tool> {
     let s = slim(m);
     let (up, others) = (switch::stronger(m, c).is_some(), switch::several(c));
-    tools::ALL.iter().filter(|t| (t.slim || !s) && (up || t.name != "stronger_brain") && (others || t.name != "switch_brain")).collect()
+    tools::ALL.iter().filter(|t| (t.slim || !s) && (up || t.name != "stronger_brain") && (others || t.name != "switch_brain")).chain(crate::links::tools()).collect()
 }
 fn think(m: &Mind) -> String {
     std::env::var("RONIN_THINK").ok().filter(|_| testing()).unwrap_or(if slim(m) { "none" } else { "low" }.into())

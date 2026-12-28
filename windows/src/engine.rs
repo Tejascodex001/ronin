@@ -40,11 +40,20 @@ pub enum Order {
     Near,
     /// Get the brain that runs on this computer; `Event::Fetched` tells how far it is.
     Fetch,
+    /// Connect a service, sign in to it again or take it off. Shows as a job beside the others.
+    Link(Linking),
     /// Leave off getting it. What is here so far stays for the next time.
     Unfetch,
     /// Take it off the computer again.
     Drop,
     Quit,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum Linking {
+    Add(Box<crate::links::Wish>),
+    /// The number of the connection, and its name.
+    Again(String, String),
+    Remove(String, String),
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -350,6 +359,27 @@ pub fn start(shell: Arc<dyn Shell>, make: Maker) -> Res<Link> {
 pub fn keeper(shell: Arc<dyn Shell>, file: std::path::PathBuf) -> Res<Arc<Keeper>> {
     begin(shell, Arc::new(|_| Err("Only a demo.".into())), Config::default, file)?.plans.ok_or("No schedule.".into())
 }
+/// Works on a connection while everything else goes on.
+fn link(id: u64, what: Linking, stage: &Stage, shell: &Arc<dyn Shell>, stop: &Stop) {
+    use crate::links;
+    let name = match &what {
+        Linking::Add(w) if w.name.trim().is_empty() => "A service".into(),
+        Linking::Add(w) => w.name.clone(),
+        Linking::Again(_, n) | Linking::Remove(_, n) => n.clone(),
+    };
+    let tell = |state, text: String| stage.send(Event::Side { id, title: name.clone(), state, text });
+    tell(State::Working, if matches!(what, Linking::Remove(..)) { "Disconnecting" } else { "Connecting. If your browser opens, sign in there" }.into());
+    let r = match &what {
+        Linking::Add(w) => links::add(w, shell, stop).map(|i| format!("{} is connected. It can do {}: ask for something in it.", i.name, i.can().replace("tool", "thing"))),
+        Linking::Again(i, n) => links::again(i, shell, stop).map(|_| format!("{n} is signed in again.")),
+        Linking::Remove(i, _) => links::remove(i, shell).map_err(links::Snag::Text),
+    };
+    match r {
+        Ok(t) => tell(State::Done, t),
+        Err(links::Snag::Stopped) => tell(State::Stopped, "Stopped. Nothing was changed.".into()),
+        Err(e) => tell(State::Failed, e.to_string()),
+    }
+}
 fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::path::PathBuf) -> Res<Link> {
     let (orders, inbox) = channel::<Order>();
     let (tx, events) = channel();
@@ -421,6 +451,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
         .stack_size(256 << 10)
         .spawn(move || {
             let mut leave = Stop::default();
+            let (mut part, mut links) = (Stop::default(), 0);
             while let Ok(o) = inbox.recv() {
                 match o {
                     Order::Ask(t) if t.trim().is_empty() => {}
@@ -468,6 +499,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                             trail::add("STOP");
                             keeper.halt();
                             crew.halt(None);
+                            part.store(true, SeqCst);
                         }
                         let mut l = nudges.lock().unwrap();
                         l.clear();
@@ -543,6 +575,15 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                                 login::tidy(&Config::load().minds);
                             }
                         });
+                    }
+                    Order::Link(what) => {
+                        if part.load(SeqCst) {
+                            part = Stop::default();
+                        }
+                        links += 1;
+                        // Far from the numbers of the side jobs.
+                        let (id, stage, part, shell) = ((1 << 40) + links, stage.clone(), part.clone(), shell.clone());
+                        let _ = std::thread::Builder::new().name("link".into()).spawn(move || link(id, what, &stage, &shell, &part));
                     }
                     Order::Unfetch => leave.store(true, SeqCst),
                     Order::Drop => {

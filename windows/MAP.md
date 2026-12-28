@@ -112,7 +112,7 @@ Read from the code of both apps on 28 December 2026.
 | Lend his eyes and hands to other agents | Missing | Medium |
 | What you worked on in the last days | Has | Files Windows remembers as opened, and your own commits. What you asked in T3 Code is missing |
 | Build in Blender | Missing | Medium; Blender's own side is the same on Windows |
-| Connected services: Notion, Gmail, Slack and more | Missing | Large, and it opens many doors at once, a Google calendar too |
+| Connected services: Notion, Gmail, Slack and more | Has | In the menu of his icon, Connections, or say "connect Notion". The same list as on the Mac, any other service that speaks MCP, and programs on this PC. Sign-ins lie in the Credential Manager. On the Mac such a program runs behind a wall; here it can read your files, and the window says so |
 
 ## Brains
 

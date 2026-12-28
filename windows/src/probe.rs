@@ -761,6 +761,8 @@ pub fn run() -> Res<()> {
         Ok(())
     });
     test("Outlook's calendar and contacts", &mut crate::outlook::proof);
+    test("a long sign-in in the Credential Manager", &mut || crate::links::proof(&WinShell::new()));
+    test("connected services", &mut services);
     test("files opened lately", &mut || {
         use windows::{core::HSTRING, Win32::UI::Shell::{SHAddToRecentDocs, SHARD_PATHW}};
         let f = crate::paths::known("Documents").join(format!("Miete über {}.txt", std::process::id()));
@@ -963,6 +965,35 @@ fn shown(d: &mut WinDesk) -> Res<(Program, u64)> {
     pause(400);
     Ok((app, id))
 }
+/// The connections against pretend services, with a sign-in, a program and all that can go wrong.
+fn services() -> Res<()> {
+    let f = std::path::Path::new("bench/links.py");
+    if !f.exists() {
+        println!("the pretend services are not here");
+        return Ok(());
+    }
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let o = std::process::Command::new("python").arg(f).arg(me).output().map_err(|e| format!("No Python here: {e}"))?;
+    let t = String::from_utf8_lossy(&o.stdout).into_owned();
+    t.lines().filter(|l| !l.starts_with("ok ")).for_each(|l| println!("services: {l}"));
+    ensure(o.status.success(), &format!("Some failed. {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")))
+}
+/// The window for a service that needs a little setup.
+fn service(d: &mut WinDesk, id: u64) -> Res<()> {
+    let l = d.look(id)?;
+    d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, "connect my Slack", true)?;
+    d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
+    let w = find(d, "Connect Slack")?;
+    pause(200);
+    let l = d.look(w)?;
+    ensure(l.items.iter().any(|i| i.password && i.name == "Client secret") && l.items.iter().any(|i| i.focused && i.name == "Client ID"), "The fields for the service are not there.")?;
+    item(&l, |i| i.name == "Copy the text")?;
+    std::fs::write("panel-service.png", d.picture(w, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
+    d.keys(w, "esc")?;
+    pause(200);
+    ensure(!d.windows()?.iter().any(|x| x.id == w), "Esc did not close it.")?;
+    d.front(id)
+}
 /// What a new user sees: no brain yet, so the panel asks for one and leads there.
 fn first(d: &mut WinDesk, id: u64) -> Res<()> {
     let ask = |d: &mut WinDesk| -> Res<()> {
@@ -1056,6 +1087,7 @@ fn panel(d: &mut WinDesk) -> Res<()> {
     }
     ensure(answer(id)?.trim() == "Number 2 it is.", &format!("The list gave: {}", answer(id)?))?;
     first(d, id)?;
+    service(d, id)?;
     about(d, id)?;
     // Two jobs at once: he can still be told things, and Stop stays for as long as one of them runs.
     let wait = |has: &str| -> Res<()> {

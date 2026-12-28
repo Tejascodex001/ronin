@@ -19,7 +19,7 @@ mod mirror;
 mod net;
 pub use auth::Device;
 pub use mirror::{link, reach, spaced, Mirror};
-use auth::{hex, random};
+pub(crate) use auth::{digest, hex, random};
 
 pub trait Host: Send + Sync {
     fn snapshot(&self) -> Snapshot;

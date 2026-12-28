@@ -624,7 +624,7 @@ fn key(m: &Mind, a: &Ask) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     a.system.hash(&mut h);
-    a.tools.iter().for_each(|t| t.name.hash(&mut h));
+    a.tools.iter().for_each(|t| (t.name, t.about).hash(&mut h));
     format!("{}|{}|{}|{}", m.kind, m.url, m.model, h.finish())
 }
 /// Starts the program while you still type. No question is asked, so it costs nothing.
