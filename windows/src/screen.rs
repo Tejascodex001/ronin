@@ -1,7 +1,7 @@
 //! Looking at windows and working in them. What the brain sees is a short list with numbers; a number stays with its control from look to look.
 //! After every act it is told only what is different now, so it needn't read the whole window again.
 use crate::desk::{Item, Look, Press, Rect, Sign, Way, Win};
-use crate::everyday;
+use crate::{everyday, eyes, sight};
 use crate::text::{first, has, letters, words, Args};
 use crate::tools::{failed, Hands, NO};
 use std::collections::HashMap;
@@ -180,6 +180,7 @@ pub struct Screen {
     turned: bool,
     /// The numbers on the screen.
     pub tags: crate::numbers::Tags,
+    pub sight: crate::sight::Sight,
 }
 impl Screen {
     /// The window he looked at last.
@@ -193,6 +194,7 @@ impl Screen {
     pub fn fresh(&mut self) {
         self.yes.clear();
         self.turned = false;
+        self.sight.given = None;
     }
     pub fn forget(&mut self) {
         *self = Screen::default();
@@ -252,7 +254,7 @@ pub fn arrange(h: &mut Hands, a: &Args) -> String {
 }
 /// It names next to nothing, like a game or a window onto another computer. What Windows can read in its picture is all there is.
 fn silent(l: &Look) -> bool {
-    !l.cut && !l.win.locked && !l.items.iter().any(|i| i.writes || i.password || i.kind == "document") && l.items.iter().filter(|i| !i.name.trim().is_empty()).count() <= 10
+    !l.cut && !l.win.locked && !l.items.iter().any(|i| i.writes || i.password || i.kind == "document") && l.items.iter().filter(|i| i.kind != WORD && !i.name.trim().is_empty()).count() <= 10
 }
 fn add_word(l: &mut Look, t: String, at: Rect) {
     let (x, y) = (at.0 + at.2 / 2, at.1 + at.3 / 2);
@@ -340,17 +342,30 @@ pub fn look(h: &mut Hands, a: &Args) -> String {
     let room = h.room;
     let s = &h.screen.seen[&w.id];
     let find = a.text("find");
+    // Slack, Blender and the like name nothing: then the picture is all there is.
+    let thin = find.is_empty() && !s.look.win.minimised && silent(&s.look);
     let mut t = if find.is_empty() { s.text(room) } else { found(s, &find) };
     // What the screen says about links is known to him now.
     let been = s.look.url.clone();
     if let Some(u) = been {
         h.know(&u);
     }
-    if a.yes("picture") && h.eyes {
-        match h.desk().and_then(|d| d.picture(w.id, 1280)) {
+    if (a.yes("picture") || thin) && (h.eyes || eyes::ready()) {
+        match sight::shot(h, w.id) {
             Ok(p) => {
-                h.picture = Some(p);
-                t += "\nThe picture comes with the next message.";
+                if h.eyes {
+                    // The very same picture again tells him nothing, and each look costs the user several seconds.
+                    if find.is_empty() && h.screen.sight.given.as_ref() == Some(&p) && eyes::ready() {
+                        return sight::SAME.into();
+                    }
+                    h.screen.sight.given = Some(p.clone());
+                }
+                eyes::ahead(&p);
+                let (before, behind) = sight::hint(h, &p);
+                t = format!("{before}{t}{behind}");
+                if h.eyes {
+                    h.picture = Some(p);
+                }
             }
             Err(e) => t += &format!("\nNo picture: {e}"),
         }
@@ -361,13 +376,35 @@ fn found(s: &Seen, find: &str) -> String {
     let w = words(find);
     let hits: Vec<usize> = (0..s.lines.len()).filter(|&k| { let l = s.lines[k].to_lowercase(); w.iter().all(|w| l.contains(w.as_str())) }).take(40).collect();
     if hits.is_empty() {
-        return format!("{}\nNothing in it matches \"{find}\". Look without find to see everything.", s.head());
+        let eye = if eyes::ready() { format!(" If it is an icon or in a picture, don't search: use it right away by its name in `what`, as in click {{\"what\":\"{}\"}}. It is found by its looks.", first(find, 60)) } else { String::new() };
+        return format!("{}\nNothing in it matches \"{find}\". Look without find to see everything.{eye}", s.head());
     }
     let near: std::collections::BTreeSet<usize> = hits.iter().flat_map(|&k| k.saturating_sub(1)..(k + 2).min(s.lines.len())).collect();
     format!("{}\n{}", s.head(), near.into_iter().map(|k| first(&s.lines[k], 400)).collect::<Vec<_>>().join("\n"))
 }
-/// What is different after an act. A new window or page is told whole, otherwise only the new lines.
 fn after(h: &mut Hands, id: u64, did: &str) -> String {
+    if !std::mem::take(&mut h.screen.sight.looked) {
+        return told(h, id, did);
+    }
+    // Worked by looks: the list says nothing there, so the answer brings a new picture.
+    let mut now = sight::after(h, id);
+    let note = if h.eyes && now.is_some() { " The picture that comes with this shows the window as it is now, so there is no need to look again: check in it that the right thing happened, and go on." } else { "" };
+    let t = told(h, id, &format!("{did}{note}"));
+    if let Some(to) = h.screen.now.filter(|to| *to != id) {
+        now = sight::shot(h, to).ok()
+    }
+    if let Some(p) = now {
+        eyes::ahead(&p);
+        if h.eyes {
+            h.screen.sight.given = Some(p.clone());
+            h.picture = Some(p)
+        }
+    }
+    t.strip_suffix(ALIKE).map(String::from).unwrap_or(t)
+}
+const ALIKE: &str = " Nothing in the window looks different.";
+/// What is different after an act. A new window or page is told whole, otherwise only the new lines.
+fn told(h: &mut Hands, id: u64, did: &str) -> String {
     // Most programs are done at once; slow ones get a second look, when nothing has changed yet.
     let mut news = String::new();
     let t0 = std::time::Instant::now();
@@ -423,7 +460,7 @@ fn after(h: &mut Hands, id: u64, did: &str) -> String {
         break;
     }
     if news.is_empty() {
-        news = " Nothing in the window looks different.".into();
+        news = ALIKE.into();
     }
     format!("{did}{news}")
 }
@@ -451,10 +488,6 @@ fn window(h: &Hands) -> Result<(u64, Win), String> {
 /// A number is taken as it is: cut down to fewer bits it could stand for another thing.
 fn numbered(s: &Seen, n: i64) -> Option<Item> {
     s.item(u32::try_from(n).ok()?).cloned()
-}
-/// The smallest thing at a spot in the picture.
-fn at_spot(s: &Seen, x: i64, y: i64) -> Option<Item> {
-    s.look.items.iter().filter(|i| { let (l, t, ww, hh) = i.at; x >= l as i64 && y >= t as i64 && x < l as i64 + ww as i64 && y < t as i64 + hh as i64 }).min_by_key(|i| i.at.2 as i64 * i.at.3 as i64).cloned()
 }
 fn item(h: &Hands, id: u64, n: i64) -> Result<Item, String> {
     numbered(&h.screen.seen[&id], n).ok_or(format!("There is no number {n} in this window now. Look again."))
@@ -524,21 +557,7 @@ fn click(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
         _ => Press::Once,
     };
     let Some(n) = a.int("item") else {
-        // A spot in the picture: only when there is no number for it.
-        let (Some(x), Some(y)) = (a.int("x"), a.int("y")) else { return Err("Give the number of the thing to press.".into()) };
-        let s = &h.screen.seen[&id];
-        let under = at_spot(s, x, y);
-        if under.as_ref().is_some_and(|u| person(&u.name)) {
-            return Err(FOR_USER.into());
-        }
-        let what = under.as_ref().map_or(String::new(), |u| u.name.clone());
-        if !hold(h, &format!("Press at this spot in {}?", w.app), &format!("{}\n{}", w.title, if what.is_empty() { "I can't read what is there." } else { &what }), &format!("spot {} {} {x} {y}", w.exe, w.title)) {
-            return Err(NO.into());
-        }
-        calm(h)?;
-        h.desk()?.press_at(id, x as i32, y as i32, how)?;
-        let did = format!("Pressed at {x}, {y}.");
-        return Ok(if quiet { did } else { after(h, id, &did) });
+        return tap(h, a, id, &w, how, quiet);
     };
     let i = item(h, id, n)?;
     if person(&i.name) {
@@ -560,6 +579,48 @@ fn click(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     lead(h, id, &i)?;
     touch(h, id, &i, how)?;
     let did = format!("Pressed {} \"{}\".", i.kind, first(&i.name, 80));
+    Ok(if quiet { did } else { after(h, id, &did) })
+}
+/// Something without a number: a spot in the picture, or what it looks like.
+fn tap(h: &mut Hands, a: &Args, id: u64, w: &Win, how: Press, quiet: bool) -> Result<String, String> {
+    let thing = a.text("what");
+    let at = if let (Some(x), Some(y)) = (a.int("x"), a.int("y")) {
+        if !h.aims {
+            return Err(format!("Nothing was clicked: x and y don't work for you. {}", if eyes::ready() { "Say what it looks like instead, as in {\"what\":\"the eye icon beside Boat\"}, and it is found for you." } else { "Use a number; a picture also gives numbers for the words in it." }));
+        }
+        sight::spot(h, id, x, y)?
+    } else if thing.is_empty() {
+        return Err("Give the number of what to click, or say in `what` what it looks like.".into());
+    } else {
+        sight::aim(h, id, &thing)?
+    };
+    let i = sight::under(&h.screen.seen[&id].look, at);
+    if i.as_ref().is_some_and(|i| i.password) && !h.free() {
+        return Err(SECRET.into());
+    }
+    if i.as_ref().is_some_and(|i| person(&i.name)) || person(&thing) {
+        return Err(FOR_USER.into());
+    }
+    let own = i.as_ref().map_or(String::new(), |i| i.name.trim().to_string());
+    let name = if own.is_empty() { thing.clone() } else { own.clone() };
+    if crate::overdrive::no_tap(&format!("{own} {thing}"), w) && h.free() {
+        return Err(crate::overdrive::NO_TAP.into());
+    }
+    let code = coder(w) && !h.free();
+    let said = if name.is_empty() { "here".into() } else { format!("\"{}\"", first(&name, 80)) };
+    // What it is called he only has from his own words when nothing there has a name.
+    if h.guest.is_some() || code || own.is_empty() || serious(&thing) || i.as_ref().is_some_and(|i| risky(h, w, i)) {
+        let detail = if own.is_empty() { format!("I can't read what this button is called{}.", if thing.is_empty() { "" } else { ", I found it by its looks" }) } else { w.title.clone() };
+        let title = format!("Press {said} in {}?", w.app);
+        if !if code { h.must(&title, &detail, true) } else { hold(h, &title, &detail, &format!("spot {} {name} {}", w.exe, if thing.is_empty() { format!("{at:?}") } else { String::new() })) } {
+            return Err(NO.into());
+        }
+    }
+    h.front.step(&format!("Pressing {}", if name.is_empty() { "the screen" } else { first(&name, 50) }));
+    lead(h, id, &Item { name: name.clone(), at: i.filter(|i| i.at.2 < 300 && i.at.3 < 120).map_or((at.0 - 16, at.1 - 16, 32, 32), |i| i.at), ..Default::default() })?;
+    calm(h)?;
+    h.desk()?.press_at(id, at.0, at.1, how)?;
+    let did = if name.is_empty() { "Pressed there.".into() } else { format!("Pressed {said}.") };
     Ok(if quiet { did } else { after(h, id, &did) })
 }
 /// What stands in the fields, so you see what would be sent.
@@ -624,6 +685,22 @@ fn type_in(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
                 format!("Written{into}, but it says there now: \"{}\". Check it.", first(&now, 300))
             }
         }
+        // Programs such as Blender draw their whole window themselves, so nobody can tell from outside whether a box has the cursor. There the letters go in right after a click or a key of his own in that window, which should have opened the box, and the picture that comes back shows it.
+        None if eyes::ready() && focused(h, id).is_none() && !h.screen.seen[&id].look.items.iter().any(|i| i.writes) => {
+            if !h.screen.sight.poked.is_some_and(|p| p.0 == id && p.1.elapsed().as_secs() < 60) {
+                return Err(format!("Nothing was typed: {} draws its own window, so I can't tell whether a box has the cursor. First click the box by its looks, or press the key that opens it, then type.", w.app));
+            }
+            if text.contains('\n') || letters(&text) > 200 {
+                return Err("Nothing was typed: here only one short line at a time works. Press enter as a step of its own.".into());
+            }
+            if h.guest.is_none() && !coder(&w) && !h.ask(&format!("Type this in {}?", w.app), &text, true) {
+                return Err(NO.into());
+            }
+            calm(h)?;
+            h.desk()?.type_text(id, &text)?;
+            h.screen.sight.looked = true;
+            "The letters were sent. Check in the picture that they are in the box.".into()
+        }
         _ => {
             // Typed as keys, a new line is an Enter, and in a chat that sends.
             if h.guest.is_none() && text.contains('\n') && !editor(&w) && !hold(h, &format!("Type several lines in {}?", w.app), &format!("In some programs Enter sends what is written.\n\n{}", first(&text, 1500)), &format!("send {}", w.exe)) {
@@ -673,6 +750,7 @@ fn keys(h: &mut Hands, k: &str, quiet: bool) -> Result<String, String> {
     h.front.step(&format!("Pressing {k}"));
     calm(h)?;
     h.desk()?.keys(id, &k)?;
+    h.screen.sight.poked = Some((id, Instant::now()));
     let did = format!("Pressed {k}.");
     Ok(if quiet { did } else { after(h, id, &did) })
 }
@@ -721,15 +799,39 @@ fn scroll(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
 }
 fn drag(h: &mut Hands, a: &Args) -> Result<String, String> {
     let (id, w) = window(h)?;
-    let (Some(f), Some(t)) = (a.int("from"), a.int("to")) else { return Err("Give the numbers of what to drag and where to.".into()) };
-    let (f, t) = (item(h, id, f)?, item(h, id, t)?);
-    let names = format!("{} to {}", first(&f.name, 60), first(&t.name, 60));
+    let mut spot = |n: &str| -> Result<((i32, i32), String), String> {
+        if let Some(k) = a.int(n) {
+            let i = item(h, id, k)?;
+            return Ok(((i.at.0 + i.at.2 / 2, i.at.1 + i.at.3 / 2), i.name));
+        }
+        let what = a.text(&format!("{n}_what"));
+        if !what.is_empty() {
+            let p = sight::find(h, id, &what)?;
+            let own = sight::under(&h.screen.seen[&id].look, p);
+            return Ok((p, own.map(|i| i.name).filter(|n| !n.trim().is_empty()).unwrap_or(what)));
+        }
+        match (a.int(&format!("{n}_x")), a.int(&format!("{n}_y"))) {
+            (Some(x), Some(y)) if h.aims => Ok((sight::spot(h, id, x, y)?, String::new())),
+            _ => Err("Give the numbers to drag from and to.".into()),
+        }
+    };
+    let (f, mut t) = (spot("from")?, spot("to")?);
+    // A slider or a clip moves by a distance: only the way he names counts, the other one stays.
+    match a.text("along").to_lowercase().as_str() {
+        "across" => t.0 .1 = f.0 .1,
+        "down" => t.0 .0 = f.0 .0,
+        _ => {}
+    }
+    if person(&f.1) || person(&t.1) {
+        return Err(FOR_USER.into());
+    }
+    let names = [&f.1, &t.1].into_iter().filter(|n| !n.trim().is_empty()).map(|n| first(n, 60)).collect::<Vec<_>>().join(" to ");
+    let names = if names.is_empty() { "this".into() } else { names };
     if (w.exe == "explorer.exe" || serious(&names) || h.careful()) && !hold(h, &format!("Drag {names} in {}?", w.app), &w.title, &format!("move {names}")) {
         return Err(NO.into());
     }
-    let mid = |i: &Item| (i.at.0 + i.at.2 / 2, i.at.1 + i.at.3 / 2);
     calm(h)?;
-    h.desk()?.drag(id, mid(&f), mid(&t))?;
+    h.desk()?.drag(id, f.0, t.0)?;
     Ok(after(h, id, &format!("Dragged {names}.")))
 }
 fn steps(h: &mut Hands, a: &Args) -> Result<String, String> {
@@ -738,6 +840,11 @@ fn steps(h: &mut Hands, a: &Args) -> Result<String, String> {
         return Err("Give the steps.".into());
     }
     let (mut said, n) = (vec![], l.len().min(20));
+    let sought: Vec<String> = l.iter().take(20).cloned().map(Args).filter(|s| ["click", "press"].contains(&&s.text("do").to_lowercase()[..]) && s.int("item").is_none()).map(|s| s.text("what")).filter(|w| !w.is_empty()).collect();
+    if let Some(id) = h.screen.now.filter(|_| sought.len() > 1) {
+        window(h)?;
+        sight::ahead(h, id, &sought);
+    }
     for (k, s) in l.into_iter().take(20).enumerate() {
         if stopped(h) {
             return Err("Stopped.".into());
@@ -796,9 +903,19 @@ fn point_out(h: &mut Hands, a: &Args) -> Result<String, String> {
     again(h, id)?;
     let mut l = vec![];
     for m in marks.into_iter().take(6).map(Args) {
-        let i = item(h, id, m.int("item").ok_or("Each mark needs the number of an item.")?)?;
-        l.push((i.at, first(&m.text("label"), 40).to_string()));
+        let (label, what) = (m.text("label"), m.text("what"));
+        let at = match m.int("item") {
+            Some(n) => item(h, id, n)?.at,
+            None if what.is_empty() => return Err("Give the number of an item in the last list, or say in `what` what it looks like.".into()),
+            // Found by its looks: a ring around the spot, or around the thing itself when the window says how big it is.
+            None => {
+                let p = sight::find(h, id, &what)?;
+                sight::under(&h.screen.seen[&id].look, p).map(|i| i.at).filter(|a| a.2 < 300 && a.3 < 120).unwrap_or((p.0 - 16, p.1 - 16, 32, 32))
+            }
+        };
+        l.push((at, first(if label.is_empty() { &what } else { &label }, 40).to_string()));
     }
+    h.screen.sight.looked = false;
     h.desk()?.sign(id, Sign::Rings(l));
     Ok("It is circled on the screen now, for eight seconds. Tell the user in a few words what they see there.".into())
 }
@@ -814,7 +931,11 @@ pub fn act(h: &mut Hands, name: &str, a: &Args) -> String {
         "press_key" => keys(h, &a.text("keys"), false),
         "scroll" => scroll(h, a, false),
         "drag" => drag(h, a),
-        _ => steps(h, a),
+        _ => {
+            let r = steps(h, a);
+            h.screen.sight.done();
+            r
+        }
     };
     let r = r.unwrap_or_else(crate::tools::failed);
     if h.screen.now.and_then(|id| h.screen.seen.get(&id)).is_some_and(|s| s.look.items.iter().any(|i| person(&i.name))) && !r.contains(FOR_USER) {
@@ -961,6 +1082,30 @@ mod tests {
         let r = go("type_text", serde_json::json!({"item": 2, "text": "a"}));
         assert!(!r.contains("Wrote"), "{r}");
     }
+    /// The pointing model is only played here: it says where, and all rules stay as they are.
+    #[test]
+    fn things_without_a_name_are_found_by_their_looks() {
+        eyes::PRETEND.set(Some(|w| Some(if w.contains("start") { (0.35, 0.37) } else { (0.9, 0.9) })));
+        let mut h = Hands::new(Default::default(), std::sync::Arc::new(crate::fake::TestShell::default()), std::sync::Arc::new(crate::cli::Lines { yes: false }), Default::default(), std::sync::Arc::new(|_| Ok(Box::new(crate::fake::TestDesk::silent()))));
+        let go = |h: &mut Hands, n: &str, a: serde_json::Value| crate::tools::call(h, n, &Args(a));
+        let r = go(&mut h, "look_at_screen", serde_json::json!({}));
+        assert!(r.contains("sharp eyes finds them") && r.contains("Start game") && h.picture.take().is_some(), "{r}");
+        assert_eq!(go(&mut h, "look_at_screen", serde_json::json!({})), sight::SAME);
+        let r = go(&mut h, "click", serde_json::json!({"what": "the start sign"}));
+        assert!(r.contains("Pressed \"Start game\".") && r.contains("The picture that comes with this") && r.contains("Level 1") && h.picture.take().is_some(), "{r}");
+        // The window changed then, so a second time is no accident.
+        assert!(go(&mut h, "click", serde_json::json!({"what": "the start sign"})).contains("the spot you clicked just before"));
+        // Nothing there has a name: only with a Yes, and nobody gives one.
+        assert!(!go(&mut h, "click", serde_json::json!({"what": "the red dot"})).contains("Pressed"));
+        // A menu entry is words, and these can be read or not.
+        assert!(go(&mut h, "click", serde_json::json!({"what": "the Shade Smooth option in the menu"})).contains("\"Shade Smooth\" stands nowhere"));
+        assert!(go(&mut h, "do_steps", serde_json::json!({"steps": [{"do": "click", "what": "the Level 1 entry"}, {"do": "press", "keys": "f3"}]})).contains("Pressed \"Level 1\"."));
+        assert!(go(&mut h, "click", serde_json::json!({"x": 1, "y": 1})).contains("x and y don't work for you"));
+        eyes::PRETEND.set(None);
+        assert!(go(&mut h, "click", serde_json::json!({"what": "the start sign"})).contains("I can't find things by their looks"));
+        assert_eq!(sight::entry("the Shade Smooth option in the menu").as_deref(), Some("Shade Smooth"));
+        assert_eq!((sight::entry("the brush tool"), sight::entry("\"Save as\" menu item").as_deref()), (None, Some("Save as")));
+    }
     #[test]
     fn explorer_protocols_are_not_drive_paths() {
         let w = Win { exe: "EXPLORER.EXE".into(), ..Default::default() };
@@ -986,8 +1131,7 @@ mod tests {
         let mut i = it("button", "I'm not a robot");
         i.at = (i32::MAX - 5, 0, 10, 10);
         let s = Seen::new(Look { items: vec![i], ..Default::default() }, None);
-        assert_eq!(at_spot(&s, i32::MAX as i64, 5).unwrap().name, "I'm not a robot");
-        assert!(at_spot(&s, 5, 5).is_none() && at_spot(&s, i64::MIN, i64::MAX).is_none());
+        assert!(sight::under(&s.look, (i32::MAX, 5)).unwrap().name == "I'm not a robot" && sight::under(&s.look, (5, 5)).is_none());
         assert!(numbered(&s, 1).is_some() && numbered(&s, 1 + (1 << 32)).is_none() && numbered(&s, -1).is_none() && numbered(&s, 0).is_none());
     }
     #[test]

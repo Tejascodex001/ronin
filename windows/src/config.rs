@@ -15,6 +15,12 @@ pub struct Mind {
     pub ask: Asks,
     /// It stays in the list, but nobody asks it.
     pub off: bool,
+    /// Whether it can see pictures. None: he finds out.
+    pub eyes: Option<bool>,
+    /// It may click by pointing at a picture.
+    pub aims: bool,
+    /// Whether the server is yours. None: its address tells. Only changes how he tells you where your words go.
+    pub own: Option<bool>,
 }
 /// When he asks for a Yes while this brain answers.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -132,7 +138,7 @@ impl Config {
         let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").trim().to_string();
         let minds = v["minds"].as_array().map_or(vec![], |a| {
             a.iter()
-                .map(|m| Mind { name: s(m, "name"), url: s(m, "url"), model: s(m, "model"), kind: Some(s(m, "kind")).filter(|k| ["anthropic", "claude", "chatgpt"].contains(&k.as_str())).unwrap_or("openai".into()), ask: Asks::ALL.into_iter().find(|a| m["ask"] == a.id()).unwrap_or(if m["careful"] == true || v["careful"] == true { Asks::Always } else { Asks::Serious }), off: m["on"] == false })
+                .map(|m| Mind { name: s(m, "name"), url: s(m, "url"), model: s(m, "model"), kind: Some(s(m, "kind")).filter(|k| ["anthropic", "claude", "chatgpt"].contains(&k.as_str())).unwrap_or("openai".into()), ask: Asks::ALL.into_iter().find(|a| m["ask"] == a.id()).unwrap_or(if m["careful"] == true || v["careful"] == true { Asks::Always } else { Asks::Serious }), off: m["on"] == false, eyes: m["eyes"].as_bool(), aims: m["aims"].as_bool().unwrap_or(["anthropic", "claude"].contains(&m["kind"].as_str().unwrap_or(""))), own: m["own"].as_bool() })
                 .filter(|m| !m.name.is_empty() && !m.url.is_empty())
                 .collect()
         });
@@ -147,7 +153,7 @@ impl Config {
         Config { small, lend: v["lend"] == true, overdrive: v["overdrive"] == true, coder: v["coder"].as_str().map_or(d.coder, String::from), coder_model: v["coderModel"].as_str().map_or(d.coder_model, String::from), minds, coding: who("coding"), long: who("long"), phone: v["phone"] == true, awake: v["awake"] == true, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true && v["minds"].as_array().is_none_or(Vec::is_empty), speak: v["speak"] == true, startup: v["startup"] == true, steps: v["steps"] != false, pointer: v["pointer"].as_f64().map_or(if v["pointer"] == false { 0.0 } else { 1.0 }, |n| n.clamp(0.0, 4.0) as f32), spot: v["spot"][0].as_i64().zip(v["spot"][1].as_i64()).map(|(x, y)| (x as i32, y as i32)), listen: v["listen"] == true, welcomed: v["welcomed"].as_bool().unwrap_or(v["minds"].as_array().is_some_and(|l| !l.is_empty())) }
     }
     pub fn json(&self) -> Value {
-        let minds: Vec<Value> = self.minds.iter().map(|m| json!({"name": m.name, "url": m.url, "model": m.model, "kind": m.kind, "ask": m.ask.id(), "on": !m.off})).collect();
+        let minds: Vec<Value> = self.minds.iter().map(|m| json!({"name": m.name, "url": m.url, "model": m.model, "kind": m.kind, "ask": m.ask.id(), "on": !m.off, "eyes": m.eyes, "aims": m.aims, "own": m.own})).collect();
         let who = |s: &Strong| match s {
             Strong::Ask => Value::Null,
             Strong::Never => json!(false),

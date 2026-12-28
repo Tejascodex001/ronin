@@ -13,6 +13,7 @@ path = "src/main.rs"
 serde_json = { version = "1", features = ["preserve_order"] }
 fancy-regex = "0.22"
 flate2 = "1"
+image = {version="0.25", default-features=false, features=["png"]}
 crc32fast = "1"
 xmlparser = "0.13"
 url = "2"
@@ -23,7 +24,6 @@ ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
 # The picture a phone scans. No parts of its own.
 qrcodegen = "1.8"
 arboard = { version = "3", default-features = false }
-image = {version="0.25", default-features=false, features=["png"]}
 windows-core = "0.101"
 windows = { version = "0.101", features = [
   "Media_Ocr", "UI_Notifications", "Data_Xml_Dom", "Data_Pdf", "Graphics_Imaging", "Storage_Streams", "Globalization", "Foundation",

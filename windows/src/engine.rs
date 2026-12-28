@@ -52,6 +52,8 @@ pub enum Order {
     Drop,
     /// The quick model for everyday words; `Event::Small` tells how it goes.
     Small(crate::sense::Do),
+    /// Get the sharp eyes, or leave that off.
+    Eyes(bool),
     Quit,
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -103,6 +105,7 @@ pub enum Event {
     /// `done`: nothing more follows. `ok`: the brain is here and ready.
     Fetched { text: String, done: bool, ok: bool },
     Small(crate::sense::News),
+    Eyes(crate::eyes::News),
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum State {
@@ -532,7 +535,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
             lend(&mut door);
             let mut leave = Stop::default();
             // For the quick model: getting it, and trying one.
-            let (mut fetch, mut trial) = (Stop::default(), Stop::default());
+            let (mut fetch, mut trial, mut sharp) = (Stop::default(), Stop::default(), Stop::default());
             let mut code = None::<std::sync::mpsc::Sender<String>>;
             let (mut part, mut links) = (Stop::default(), 0);
             while let Ok(o) = inbox.recv() {
@@ -711,6 +714,18 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                             }
                         }
                     }
+                    Order::Eyes(get) => {
+                        use crate::eyes::{self, News};
+                        sharp.store(true, SeqCst);
+                        sharp = Stop::default();
+                        let (stage, stop) = (stage.clone(), sharp.clone());
+                        if get {
+                            let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
+                                let r = eyes::get(&stop, &|x| stage.send(Event::Eyes(News::Getting(x))));
+                                stage.send(Event::Eyes(News::Got(r.or_else(|e| if stop.load(SeqCst) { Ok(()) } else { Err(e) }))));
+                            });
+                        }
+                    }
                     Order::Drop => {
                         leave.store(true, SeqCst);
                         let stage = stage.clone();
@@ -728,7 +743,9 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                         fetch.store(true, SeqCst);
                         trial.store(true, SeqCst);
                         local::end();
+                        sharp.store(true, SeqCst);
                         crate::sense::quit();
+                        crate::eyes::quit();
                         crate::servers::end(None);
                         break;
                     }

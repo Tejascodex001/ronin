@@ -60,7 +60,7 @@ pub fn run() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |n: &str| args.iter().any(|a| a == n);
     let value = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
-    if !["--said", "--tool", "--guard", "--ask", "--ask-many", "--quick", "--check", "--show-config", "--get-brain", "--drop-brain", "--quick-model", "--get-hearing", "--hear", "--local-prompt", "--connect", "--again", "--disconnect", "--allow", "--tools"].iter().any(|n| has(n)) {
+    if !["--said", "--tool", "--guard", "--ask", "--ask-many", "--quick", "--check", "--show-config", "--get-brain", "--drop-brain", "--quick-model", "--eyes", "--get-hearing", "--hear", "--local-prompt", "--connect", "--again", "--disconnect", "--allow", "--tools"].iter().any(|n| has(n)) {
         return false;
     }
     config::test();
@@ -79,6 +79,20 @@ pub fn run() -> bool {
         println!("{:?}", crate::sense::get(&Default::default(), &|x| println!("  step: {:.0} %", x * 100.0)));
         let (right, wrong) = crate::sense::exam(&config::Small { from: "ours".into(), ..Default::default() }, &|t| println!("{t}"));
         println!("quick model: {right} of 94 right, {wrong} done wrong");
+        return true;
+    }
+    // Where things are in a picture: --eyes <picture> <words> <words>…
+    if let Some(p) = value("--eyes") {
+        let b = std::fs::read(&p).unwrap_or_default();
+        if !crate::eyes::ready() {
+            println!("getting them: {:?}", crate::eyes::get(&Default::default(), &|_| {}));
+        }
+        crate::eyes::ahead(&b);
+        for w in args.iter().skip_while(|a| **a != p).skip(1) {
+            let t = std::time::Instant::now();
+            println!("{w}: {:?} of {:?} after {:.1?}", crate::eyes::find(w, &b, &Default::default()), crate::sight::size(&b), t.elapsed());
+        }
+        crate::eyes::quit();
         return true;
     }
     if has("--get-hearing") {

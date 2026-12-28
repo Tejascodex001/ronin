@@ -7,6 +7,7 @@ use crate::engine::{Event, How as Look, Keeper, Linking, Order, State};
 use crate::links::{self, known::{How, Known}, Wish};
 use crate::near::Found;
 use crate::phone::{link, reach, spaced, Mirror, Phone};
+use crate::eyes;
 use crate::sense::{self, News};
 use crate::wire::Model;
 use crate::switch::{self, Job};
@@ -249,6 +250,10 @@ pub enum Act {
     QuickTry,
     QuickStop,
     QuickNoKey,
+    Eyes(Get),
+    Sees(Option<bool>),
+    Aims(bool),
+    Mine(bool),
 }
 /// What only the panel can do.
 #[derive(Clone, Debug, PartialEq)]
@@ -306,7 +311,7 @@ impl Company {
         COMPANIES.iter().find(|c| address::host(c.url) == h)
     }
     fn mind(&self) -> Mind {
-        Mind { name: self.name.into(), url: self.url.into(), kind: if self.name == "Anthropic" { "anthropic" } else { "openai" }.into(), ..Default::default() }
+        Mind { name: self.name.into(), url: self.url.into(), kind: if self.name == "Anthropic" { "anthropic" } else { "openai" }.into(), aims: self.name == "Anthropic", ..Default::default() }
     }
 }
 fn maker(m: &Mind) -> &str {
@@ -327,7 +332,7 @@ fn about(m: &Mind) -> String {
         _ if login::who(m).is_some() => "your login",
         _ if local::ours(m) => "on this PC",
         _ if quirks::here(m) => "on this PC",
-        _ if quirks::mine(m) => "your own server",
+        _ if quirks::yours(m) => "your own server",
         _ => "with a key",
     };
     format!("{model} · {place}")
@@ -337,7 +342,7 @@ fn goes(m: &Mind) -> String {
     match () {
         _ if local::ours(m) => "Everything stays on this PC: what you say, what is on the screen, and the thinking.".into(),
         _ if login::who(m).is_none() && quirks::here(m) => "Stays on this PC.".into(),
-        _ if login::who(m).is_none() && quirks::mine(m) => "What you say and what Ronin reads for you goes to your own server, and to no company.".into(),
+        _ if login::who(m).is_none() && quirks::yours(m) => "What you say and what Ronin reads for you goes to your own server, and to no company.".into(),
         _ if maker(m) == "OpenRouter" => "What you say and what Ronin reads for you goes to OpenRouter, which passes it on to the company that runs the model.".into(),
         _ if maker(m).is_empty() => format!("What you say and what Ronin reads for you goes to {}.", Some(address::host(&m.url)).filter(|h| !h.is_empty()).unwrap_or("that server".into())),
         _ => format!("What you say and what Ronin reads for you goes to {} under your account there.", maker(m)),
@@ -354,6 +359,9 @@ fn here(t: &str) -> String {
 }
 fn row(title: impl Into<String>, note: impl Into<String>) -> Row {
     Row { title: title.into(), note: note.into(), ..Default::default() }
+}
+fn going(t: &str, x: f64, stop: Act) -> Row {
+    row(t, "").with(Part::Bar(x)).with(button("Stop", stop))
 }
 fn quiet(t: impl Into<String>) -> Row {
     Row { title: t.into(), tone: Tone::Quiet, ..Default::default() }
@@ -458,6 +466,8 @@ pub struct Pages {
     program: bool,
     tie: Option<Tie>,
     quick: Quick,
+    /// How far the download of the sharp eyes is, and what went wrong with it.
+    eyes: (Option<f64>, String),
     /// Who can do a job in T3 Code. None: it isn't on this PC.
     pub workers: Option<Vec<Worker>>,
 }
@@ -466,7 +476,7 @@ impl Pages {
         let page = if config.welcomed { General } else { Start };
         Pages {
             page, config, rest: Rest::default(), plans: None, phones: None, demo: false, orders, shell, typed: HashMap::new(), step: Step::List, mind: Mind::default(), was: None, locked: false, models: vec![], word: None, busy: None, saving: false, more: false,
-            lights: HashMap::new(), found: None, looking: false, coming: None, note: String::new(), trouble: String::new(), code: None, fresh: None, wrong: String::new(), open: None, program: false, tie: None, quick: Quick::default(), workers: None,
+            lights: HashMap::new(), found: None, looking: false, coming: None, note: String::new(), trouble: String::new(), code: None, fresh: None, wrong: String::new(), open: None, program: false, tie: None, quick: Quick::default(), eyes: Default::default(), workers: None,
         }
     }
     pub fn list(&self) -> Vec<Page> {
@@ -563,6 +573,7 @@ impl Pages {
             l[0].rows.push(part("3. Coding", if w.is_empty() { "Not needed. With T3 Code he can hand big jobs to Claude, ChatGPT and others." } else { "Big jobs go to the programs you have in T3 Code." }.into(), !w.is_empty(), Coding));
         }
         l.push(self.everyday());
+        l.push(self.sharp());
         l.extend(self.own());
         l.push(self.ears());
         l.push(group("", vec![quiet(if none { "Without a brain he only does simple things.".to_string() } else { format!("Tap {} to open him.", keys(&self.config.hotkey)) }).with(Part::Main("Done".into(), Some(Act::Done)))], ""));
@@ -591,6 +602,7 @@ impl Pages {
             ], ""),
             group("Starting", starting, ""),
             self.everyday(),
+            self.sharp(),
             group("Files", files, ""),
         ];
         l.extend(self.own());
@@ -609,7 +621,6 @@ impl Pages {
         for (id, t) in [("ours", "Recommended: Ronin Quick, 640 MB, on this PC"), ("file", "A model file of my own"), ("server", "A server, mine or online"), ("off", "None")] {
             l.push(Row { left: vec![Part::Radio(from == id, t.into(), Act::Quick(id))], ..Row::default().joined() });
         }
-        let going = |t: &str, x: f64, stop: Act| row(t, "").with(Part::Bar(x)).with(button("Stop", stop));
         let tried = |l: &mut Vec<Row>| {
             if let Some(x) = q.trying {
                 return l.push(going("Trying it with sentences I know", x, Act::QuickStop));
@@ -663,6 +674,18 @@ impl Pages {
             _ => {}
         }
         group("Everyday words", l, "Nothing comes with Ronin: you decide. It may change the sound, the music, the screen light and which brain answers, nothing else. Everything it isn't sure about goes to the brain.")
+    }
+    /// The model that finds things by their looks. Yours to get or leave.
+    fn sharp(&self) -> Group {
+        let mut l = vec![match self.eyes.0 {
+            _ if eyes::here() && self.eyes.0.is_none() => Row { tone: Tone::Green, ..row("Ready", "Holo 3.1 4B, runs on this PC only.") }.mark(Mark::Done).with(button("Delete the files", Act::Eyes(Get::Drop))),
+            Some(x) => going("Getting it", x, Act::Eyes(Get::Leave)),
+            None => row("Holo 3.1 4B", "Free. Pictures of your windows stay on this PC.").with(button("Get it, 3.4 GB", Act::Eyes(Get::Get))),
+        }];
+        if !self.eyes.1.is_empty() {
+            l.push(red(&*self.eyes.1));
+        }
+        group("Sharp eyes", l, "Finds buttons that have no name: tools in a photo app, clips in a video, spots in a drawing. Takes about 4 GB of memory while he uses it, and gives it back after two quiet minutes. Without a graphics card he needs much longer for each look.")
     }
     fn try_quick(&mut self) {
         let c = self.config.small.clone();
@@ -1035,9 +1058,15 @@ impl Pages {
             privacy += " Keys are kept in the Credential Manager of Windows.";
         }
         let mut last = vec![row("Ask me before he acts", "").with(asks(m.ask, Act::Ask))];
-        if !own && !ours && service.is_none() {
+        if !ours {
             last.push(Row { fold: Some((self.more, Act::More(!self.more))), ..row("More", "") });
             if self.more {
+                let sees = [("Find out", None), ("Yes", Some(true)), ("No", Some(false))];
+                last.push(row("Can it see pictures?", "").joined().with(Part::Pick(sees.iter().find(|s| s.1 == m.eyes).map_or("", |s| s.0).into(), sees.iter().map(|s| (s.0.into(), Some(Act::Sees(s.1)))).collect())));
+                last.push(row("Let it click by pointing at a picture", "Only for models that hit the right spot. Without it, he clicks by name and number, which always works.").joined().on(m.aims, Act::Aims));
+            }
+            if self.more && !own && service.is_none() {
+                last.push(row("This is my own server", "Only changes how he tells you where your words go.").joined().on(quirks::yours(m), Act::Mine));
                 let claude = m.kind == "anthropic";
                 last.push(row("It speaks like", "").joined().with(Part::Pick(if claude { "Anthropic" } else { "OpenAI" }.into(), vec![("OpenAI".into(), Some(Act::Own2(false))), ("Anthropic".into(), Some(Act::Own2(true)))])));
             }
@@ -1394,6 +1423,15 @@ impl Pages {
                 (self.quick.part, self.quick.trouble) = (Some(0.0), String::new());
                 self.send(Order::Small(sense::Do::Get))
             }
+            Act::Eyes(Get::Get) => {
+                self.eyes = (Some(0.0), String::new());
+                self.send(Order::Eyes(true))
+            }
+            Act::Eyes(Get::Leave) => self.send(Order::Eyes(false)),
+            Act::Eyes(Get::Drop) => eyes::remove(),
+            Act::Sees(v) => self.mind.eyes = v,
+            Act::Aims(v) => self.mind.aims = v,
+            Act::Mine(v) => self.mind.own = Some(v),
             Act::QuickGet(Get::Leave) => self.send(Order::Small(sense::Do::Leave)),
             Act::QuickGet(Get::Drop) => {
                 sense::remove();
@@ -1640,6 +1678,8 @@ impl Pages {
                     }
                 }
             },
+            Event::Eyes(eyes::News::Getting(x)) => self.eyes.0 = Some(*x),
+            Event::Eyes(eyes::News::Got(r)) => self.eyes = (None, r.clone().err().unwrap_or_default()),
             Event::Changed => self.config = Config::load(),
             _ => return (false, d),
         }

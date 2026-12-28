@@ -1,6 +1,6 @@
 //! The quick model: a small model that guesses what a short sentence means when the fixed rules don't know it: "the screen hurts my eyes", "let the third Claude answer". Nothing comes with the app: everybody picks one, or none.
 //! It may only do things that are undone with one word: sound, music, screen light, and which brain answers. Everything else goes to the brain as always, and nothing about safety is decided here.
-use crate::{address, brain::Brain, config::{Mind, Small}, desk::{Res, Shell}, everyday::Level, fetch, local, quick, served::Served, text::{groups, has, safe, swap}, trail, wire::{self, Stop}};
+use crate::{address, brain::Brain, config::{Mind, Small}, desk::{Res, Shell}, everyday::Level, fetch, helper::{post, Helper}, local, quick, text::{groups, has, safe, swap}, trail, wire::Stop};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -60,100 +60,19 @@ pub fn ready(p: &Small) -> bool {
     }
 }
 
-// The helper: one program with one model in it.
+// The helper.
 
-struct Live {
-    served: Served,
-    file: PathBuf,
-    port: u16,
-    key: String,
-    used: Instant,
-    up: bool,
-}
-static LIVE: Mutex<Option<Live>> = Mutex::new(None);
+/// After ten quiet minutes it ends.
+static HELPER: Helper = Helper::new(600);
 /// One is being tried out, so none works.
 static TRYING: AtomicBool = AtomicBool::new(false);
-fn live() -> std::sync::MutexGuard<'static, Option<Live>> {
-    LIVE.lock().unwrap_or_else(|e| e.into_inner())
-}
 pub fn quit() {
-    *live() = None;
+    HELPER.quit()
 }
-/// After ten quiet minutes it ends and gives its memory back.
-fn start(f: &PathBuf) -> Res<()> {
-    let mut g = live();
-    if let Some(l) = g.as_mut().filter(|l| l.file == *f) {
-        if l.served.alive() {
-            l.used = Instant::now();
-            return Ok(());
-        }
-    }
-    *g = None;
-    let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
-    let key = local::secret();
-    let mut a: Vec<String> = ["-m", &f.to_string_lossy(), "--host", "127.0.0.1", "--port", &port.to_string(), "-b", "2048", "-ub", "512", "-np", "1", "-c", "4096", "--offline", "--no-ui", "--no-slots"].map(String::from).into();
+fn start(f: &std::path::Path) -> Res<()> {
+    let mut a: Vec<String> = ["-b", "2048", "-ub", "512", "-c", "4096"].map(String::from).into();
     a.extend(local::sums());
-    let served = Served::start(&local::server(), &a, &[("LLAMA_API_KEY", &key)])?;
-    *g = Some(Live { served, file: f.clone(), port, key: key.clone(), used: Instant::now(), up: false });
-    let _ = std::thread::Builder::new().stack_size(128 << 10).spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(20));
-        let mut g = live();
-        match g.as_ref() {
-            Some(l) if l.key == key && l.used.elapsed().as_secs() < 600 => {}
-            Some(l) if l.key == key => {
-                *g = None;
-                return;
-            }
-            _ => return,
-        }
-    });
-    Ok(())
-}
-fn awake(wait: f64, stop: &Stop) -> bool {
-    let t = Instant::now();
-    loop {
-        let (port, key) = {
-            let mut g = live();
-            let Some(l) = g.as_mut() else { return false };
-            if l.up {
-                return true;
-            }
-            if !l.served.alive() {
-                return false;
-            }
-            (l.port, l.key.clone())
-        };
-        if post(&format!("http://127.0.0.1:{port}/health"), None, &key, 1.0, stop).1["status"] == "ok" {
-            let mut g = live();
-            let Some(l) = g.as_mut().filter(|l| l.key == key) else { return false };
-            // Another program could have taken the port.
-            l.up = l.served.listens(port);
-            return l.up;
-        }
-        if t.elapsed().as_secs_f64() > wait || stop.load(SeqCst) {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(60));
-    }
-}
-/// 0 instead of a number: no answer came.
-fn post(to: &str, b: Option<&Value>, key: &str, wait: f64, stop: &Stop) -> (u16, Value) {
-    let a = wire::agent(stop, 0);
-    let (auth, wait) = (format!("Bearer {key}"), Some(Duration::from_secs_f64(wait)));
-    let r = match b {
-        Some(b) => {
-            let q = a.post(to).header("content-type", "application/json");
-            if key.is_empty() { q } else { q.header("authorization", auth) }.config().timeout_global(wait).build().send(b.to_string())
-        }
-        None => {
-            let q = a.get(to);
-            if key.is_empty() { q } else { q.header("authorization", auth) }.config().timeout_global(wait).build().call()
-        }
-    };
-    let Ok(r) = r else { return (0, Value::Null) };
-    let code = r.status().as_u16();
-    let t = r.into_body().into_with_config().limit(4_000_000).read_to_string();
-    t.map_or((0, Value::Null), |t| (code, serde_json::from_str(&t).unwrap_or_default()))
+    HELPER.start(&local::server(), f, a)
 }
 /// Where the questions go: the helper on this PC, or your server.
 struct To<'a> {
@@ -166,19 +85,13 @@ impl To<'_> {
         if file(self.pick).is_none() {
             return post(&format!("{}{path}", self.pick.url), b, self.key, wait, self.stop);
         }
-        let Some((port, key)) = live().as_mut().map(|l| {
-            l.used = Instant::now();
-            (l.port, l.key.clone())
-        }) else {
-            return (0, Value::Null);
-        };
-        post(&format!("http://127.0.0.1:{port}/v1{path}"), b, &key, wait, self.stop)
+        HELPER.send(&format!("/v1{path}"), b, wait, self.stop)
     }
     fn start(&self) -> bool {
         file(self.pick).is_none_or(|f| start(&f).map_err(|e| trail::add(&format!("  the small model didn't start: {e}"))).is_ok())
     }
     fn awake(&self, wait: f64) -> bool {
-        file(self.pick).is_none() || awake(wait, self.stop)
+        file(self.pick).is_none() || HELPER.awake(wait, self.stop)
     }
 }
 /// Starts the helper, so it is ready when you have finished speaking. What every question begins with is read then too.
@@ -188,7 +101,7 @@ pub fn wake(p: &Small, minds: &[Mind]) {
     }
     let (p, all) = (p.clone(), choices(minds));
     let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
-        let fresh = live().is_none();
+        let fresh = !HELPER.on();
         let to = To { pick: &p, key: "", stop: &Stop::default() };
         if to.start() && fresh && to.awake(90.0) {
             to.odds("hello", &all, 60.0);

@@ -809,7 +809,7 @@ impl Panel {
                     self.over();
                 }
             }
-            Event::Changed | Event::Near(_) | Event::Fetched { .. } | Event::Small(_) | Event::Checked { .. } => {}
+            Event::Changed | Event::Near(_) | Event::Fetched { .. } | Event::Small(_) | Event::Eyes(_) | Event::Checked { .. } => {}
         }
         self.watch();
         self.feel();

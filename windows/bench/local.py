@@ -39,6 +39,16 @@ bad += 'Ok(())' not in o
 # The quick model, with the sentences whose meaning is known.
 o = run('quick model', ['--quick-model'], wait=900)
 bad += not re.search(r'quick model: (8\d|9\d) of 94 right, 0 done wrong', o)
+# The sharp eyes are 3.4 GB, so they are fetched only for a commit that says so.
+if '[eyes]' in subprocess.run(['git', 'log', '-1', '--format=%B'], capture_output=True, text=True).stdout:
+    spots = {'the text tool': (5, 274, 32, 32), 'delete (the bin)': (208, 5, 32, 32), 'the lock of the layer Sky': (1065, 78, 23, 23)}
+    o = run('sharp eyes', ['--eyes', str(pathlib.Path(__file__).with_name('icons.jpg'))] + list(spots), wait=900)
+    hit = 0
+    for s, (x, y, w, h) in spots.items():
+        m = re.search(re.escape(s) + r': Some\(\(([\d.]+), ([\d.]+)', o)
+        hit += bool(m) and x <= float(m[1]) * 1100 <= x + w and y <= float(m[2]) * 720 <= y + h
+    print(f'sharp eyes: {hit} of 3 found')
+    bad += hit < 3
 ask('first request after getting it, 2 threads', '-t 2 -tb 2')
 # Two threads: about what an old laptop has. The machine's processor is still a server's.
 for f in read.glob('*') if read.is_dir() else []:

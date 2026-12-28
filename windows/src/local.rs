@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 pub const URL: &str = "http://127.0.0.1/ronin";
 /// Quiet for so long, and its memory goes back to the rest of the computer.
 const QUIET: u64 = 600;
-const BUILD: &str = "b13747";
+pub const BUILD: &str = "b13747";
 /// Room for the instructions, a job and an answer (see SMALL in brain.rs).
 const ROOM: &str = "8192";
 
@@ -154,18 +154,22 @@ pub fn engine_here() -> bool {
 pub fn get_engine(stop: &Stop) -> Res<()> {
     if !engine_here() {
         let _lock = exclusive()?;
-        let (zip, new) = (dir().join("engine.zip"), dir().join("engine.new"));
-        fetch::get(&ENGINE, &zip, stop, &mut |_| {})?;
-        let _ = std::fs::remove_dir_all(&new);
-        // Every file for a processor stays: the engine picks the one that suits this computer.
-        fetch::unzip(&zip, &new, &|n| {
-            let n = n.to_lowercase();
-            n == "llama-server.exe" || n.starts_with("license") || n.ends_with(".dll") && !["llama-cli", "llama-bench", "llama-batched", "llama-perplexity", "llama-quantize", "llama-completion", "llama-fit", "ggml-rpc"].iter().any(|x| n.starts_with(x))
-        })?;
-        let _ = std::fs::remove_dir_all(engine());
-        std::fs::rename(&new, engine()).map_err(|e| format!("I can't put the engine in its place: {e}"))?;
-        let _ = std::fs::remove_file(&zip);
+        unpack(&ENGINE, &engine(), stop)?;
     }
+    Ok(())
+}
+pub fn unpack(from: &fetch::File, to: &std::path::Path, stop: &Stop) -> Res<()> {
+    let (zip, new) = (to.with_extension("zip"), to.with_extension("new"));
+    fetch::get(from, &zip, stop, &mut |_| {})?;
+    let _ = std::fs::remove_dir_all(&new);
+    // Every file for a processor stays: the engine picks the one that suits this computer.
+    fetch::unzip(&zip, &new, &|n| {
+        let n = n.to_lowercase();
+        n == "llama-server.exe" || n.starts_with("license") || n.ends_with(".dll") && !["llama-cli", "llama-bench", "llama-batched", "llama-perplexity", "llama-quantize", "llama-completion", "llama-fit", "ggml-rpc"].iter().any(|x| n.starts_with(x))
+    })?;
+    let _ = std::fs::remove_dir_all(to);
+    std::fs::rename(&new, to).map_err(|e| format!("I can't put the engine in its place: {e}"))?;
+    let _ = std::fs::remove_file(&zip);
     Ok(())
 }
 /// Takes all of it off the computer.

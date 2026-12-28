@@ -281,6 +281,7 @@ impl Guest {
                     h.talk.saw_outside = true;
                     h.config.careful = true;
                     h.picture = None;
+                    h.aims = !crate::eyes::ready();
                     if !self.yes {
                         self.yes = h.must(
                             &format!("Let {who} use apps on your PC?"),

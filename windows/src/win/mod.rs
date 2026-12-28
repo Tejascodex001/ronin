@@ -373,6 +373,10 @@ impl Desk for WinDesk {
     fn picture(&mut self, id: u64, side: u32) -> Res<Vec<u8>> {
         self.call(Duration::from_secs(8), move |a| a.capture(id, side))
     }
+    fn frame(&mut self, id: u64) -> Res<Rect> {
+        let r = picture::bounds(check(id)?)?;
+        Ok((r.left, r.top, r.right - r.left, r.bottom - r.top))
+    }
     fn words(&mut self, id: u64) -> Res<Vec<(String, Rect)>> {
         self.call(Duration::from_secs(8), move |a| {
             let r = picture::bounds(check(id)?)?;

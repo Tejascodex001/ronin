@@ -133,6 +133,10 @@ pub trait Desk {
     fn look(&mut self, win: u64) -> Res<Look>;
     /// A picture of the window as PNG, made small enough that no side is over `side` pixels. Password fields are painted over.
     fn picture(&mut self, win: u64, side: u32) -> Res<Vec<u8>>;
+    /// Where the window stands, with everything that its picture shows.
+    fn frame(&mut self, _win: u64) -> Res<Rect> {
+        Err("That window is gone.".into())
+    }
     /// The words that can be seen in a window that names nothing itself, such as a game or another computer's screen, and where each line stands.
     fn words(&mut self, _win: u64) -> Res<Vec<(String, Rect)>> {
         Ok(vec![])

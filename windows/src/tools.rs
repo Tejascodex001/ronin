@@ -62,17 +62,17 @@ macro_rules! slim {
 }
 /// The order stays the same for good, so that a brain can keep having read it.
 pub const ALL: &[Tool] = tools! {
-    small "look_at_screen" "Read a window: its text and numbered controls. Works for windows behind others too. Needed before you click or type." ["app" "string" "Program or window title. Empty for the one in front" false, "find" "string" "Only show what matches these words" false, "picture" "boolean" "Also get a picture, when how it looks matters" false]
+    small "look_at_screen" "Read a window: its text and numbered controls. Works for windows behind others too. Needed before you click or type." ["app" "string" "Program or window title. Empty for the one in front" false, "find" "string" "Only show what matches these words" false, "picture" "boolean" "Also get a picture, when how it looks matters. A window that names little brings it by itself" false]
     small "open_app" "Start a program or bring it to the front, and read its window." ["name" "string" "Its name in the Start menu" true]
     small "quit_app" "Close a program. It asks the user itself about unsaved work." ["name" "string" "The program" true]
     big "open_apps" "List the open windows." []
-    small "click" "Press a numbered control of the window you looked at last." ["item" "integer" "Its number" false, "how" "string" "once, double or right" false, "x" "integer" "Only when it has no number: the spot on the screen" false, "y" "integer" "" false]
+    small "click" "Press a numbered control of the window you looked at last." ["item" "integer" "Its number" false, "what" "string" "Only for something that has no number, such as an icon or a spot in a drawing, video or map: its name or what it looks like, like \"the brush tool in the bar on the left\". You need not see or recognise it yourself: it is found from these words" false, "how" "string" "once, double or right" false, "x" "integer" "Across, in the last picture. Only when it has no number" false, "y" "integer" "Down, in the last picture" false]
     small "type_text" "Write into a field of that window, in place of what stands there." ["text" "string" "What to write" true, "item" "integer" "The field's number. Without it: where the cursor is" false, "add" "boolean" "Behind what stands there" false, "enter" "boolean" "Press Enter afterwards" false]
     small "press_key" "Press keys in that window, such as enter, ctrl+s, alt+left." ["keys" "string" "The keys" true]
     big "scroll" "Scroll that window and read it again." ["way" "string" "down, up, left, right, top or bottom" false, "to" "string" "Instead: words of a heading or text to bring into view, also when it is far out of sight" false, "pages" "integer" "How far, 1 if left out" false, "item" "integer" "Only scroll the list with this number" false]
-    big "drag" "Drag one numbered thing onto another." ["from" "integer" "Its number" true, "to" "integer" "The other's number" true]
-    big "point_out" "Circle things on the user's screen with a short label, when they ask where something is or how to do it themselves. Look at the window first." ["marks" "steps" "Each one {item, label}: its number in the last look, and two to five words" true]
-    big "do_steps" "Do several things in that window at once. Much faster than one by one, so use it whenever the numbers are known." ["steps" "steps" "Each one of {do:click,item} {do:type,item,text,enter} {do:key,keys} {do:scroll,way or to} {do:wait,seconds}" true]
+    big "drag" "Drag something in the window you last looked at: a slider, a file, a clip, a corner. The spot you grab is what lands on the target: for something that has to start somewhere, grab it just inside its left end, not in its middle." ["from" "integer" "Number of what to drag" false, "to" "integer" "Number of where to drop it" false, "from_what" "string" "Or what to drag has no number: its name or looks, like \"just inside the left end of the clip Intro\"" false, "to_what" "string" "Where to drop it, in words, when that has no number" false, "along" "string" "across to move it only sideways, as on a timeline or slider; down to move it only up or down" false, "from_x" "integer" "Or the spot in the last picture" false, "from_y" "integer" "Down, in the last picture" false, "to_x" "integer" "Where to drop it, in the last picture" false, "to_y" "integer" "Down, in the last picture" false]
+    big "point_out" "Circle things on the user's screen with a short label, when they ask where something is or how to do it themselves. Look at the window first." ["marks" "steps" "Each one {item or what, label}: its number in the last look, or when it has none its name or looks, like \"the eyedropper\"; and two to five words" true]
+    big "do_steps" "Do several things in that window at once. Much faster than one by one, so use it whenever the numbers are known." ["steps" "steps" "Each one of {do:click, item or what} {do:type,item,text,enter} {do:key,keys} {do:scroll,way or to} {do:wait,seconds}" true]
     big "wait_for_user" "Hand the window to the user for what only they may do: a password or sign-in, a code, a payment, an \"I'm not a robot\" check. Comes back when they are done." ["what" "string" "What they should do, one sentence" true]
     small "open_url" "Open a page in the user's browser, for them to see." ["url" "string" "Full link" true, "browser" "string" "Only when they named one, such as firefox" false, "behind" "boolean" "true when they want it in the background and keep seeing what they see now" false]
     small "open_search" "Open a search in the user's browser, when they want to see the results themselves." ["query" "string" "Search words, without the site's name" true, "site" "string" "The site to search on, if they named one" false]
@@ -220,6 +220,8 @@ pub struct Hands {
     pub picture: Option<Vec<u8>>,
     /// The brain can see pictures.
     pub eyes: bool,
+    /// It hits the right spot when it points at a picture.
+    pub aims: bool,
     /// How many letters an answer of a tool may have.
     pub room: usize,
     pub past: Past,
@@ -259,7 +261,7 @@ pub struct Hands {
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
         let free = Arc::new(std::sync::atomic::AtomicBool::new(config.overdrive));
-        Hands { free, weighed: false, guest: None, apps: HashSet::new(), agents: vec![], stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, job: None, picked: false, stay: vec![], todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), android: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
+        Hands { free, weighed: false, guest: None, apps: HashSet::new(), agents: vec![], stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, aims: false, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, job: None, picked: false, stay: vec![], todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), android: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// You want to be asked before every change.
     pub fn careful(&self) -> bool {

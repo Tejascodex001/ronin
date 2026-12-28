@@ -125,11 +125,16 @@ fn stayed(f: impl FnOnce() -> Res<()>) -> Res<()> {
 }
 /// A command in an open terminal, typed, seen there and run; then one that goes on is cut off.
 fn terminal(d: &mut WinDesk) -> Res<()> {
-    use std::os::windows::process::CommandExt;
+    // One of its own, whose words don't go to this log.
+    Command::new("cmd.exe").args(["/d", "/c", "start", "Ronin prompt", "cmd.exe", "/d", "/k", "title Ronin prompt"]).status().map_err(|_| "Cannot start a terminal.")?;
+    let id = find(d, "Ronin prompt").map_err(|e| format!("{e} There are: {}", d.windows().unwrap_or_default().iter().map(|w| format!("{} \"{}\"", w.exe, w.title)).collect::<Vec<_>>().join(" | ")))?;
+    let r = typed_into(d, id);
+    let _ = d.close(id);
+    r
+}
+fn typed_into(d: &mut WinDesk, id: u64) -> Res<()> {
     let make: crate::tools::Maker = std::sync::Arc::new(|s| Ok(Box::new(WinDesk::new(s.clone()))));
     let mut hands = crate::tools::Hands::new(Default::default(), std::sync::Arc::new(WinShell::new()), std::sync::Arc::new(crate::cli::Lines { yes: true }), Default::default(), make);
-    let _shell = Program(Command::new("cmd.exe").creation_flags(0x10).args(["/d", "/k", "title Ronin prompt"]).spawn().map_err(|_| "Cannot start a terminal.")?);
-    let id = find(d, "Ronin prompt")?;
     pause(400);
     d.type_text(id, "half a line")?;
     let mut run = |a: serde_json::Value| {

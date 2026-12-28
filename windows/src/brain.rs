@@ -531,7 +531,8 @@ impl Brain {
                 (up, eyes)
             }
         };
-        self.hands.eyes = eyes.or(self.wire.book.of(m).eyes).unwrap_or(false);
+        self.hands.eyes = m.eyes.or(eyes).or(self.wire.book.of(m).eyes).unwrap_or(false);
+        self.hands.aims = m.aims;
         self.hands.room = sizes(m).room;
         Ok(up)
     }

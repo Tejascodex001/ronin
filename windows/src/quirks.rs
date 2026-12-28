@@ -111,6 +111,10 @@ impl Book {
 pub fn mine(m: &Mind) -> bool {
     m.kind != "anthropic" && !has(&m.model, "[:-]cloud$") && place(&m.url).is_some_and(|p| p != Place::Outside)
 }
+/// The same for what he tells you: you may know better than the address.
+pub fn yours(m: &Mind) -> bool {
+    m.own.unwrap_or_else(|| mine(m))
+}
 /// It thinks on this very computer, so every word it has to read costs time here.
 pub fn here(m: &Mind) -> bool {
     mine(m) && place(&m.url) == Some(Place::Here)
