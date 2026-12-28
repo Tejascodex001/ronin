@@ -61,13 +61,25 @@ All of it, with the limits, is in the [guide](docs/guide.md).
 
 ## Get started
 
-You need:
+<p>
+  <a href="https://github.com/Tejascodex001/ronin/releases/latest/download/Ronin.dmg"><img alt="Download for macOS" src="https://img.shields.io/badge/Download_for_macOS-C93020?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/Tejascodex001/ronin/releases/latest/download/Ronin-Remote.apk"><img alt="Download for Android" src="https://img.shields.io/badge/Download_for_Android-222222?style=for-the-badge&logo=android&logoColor=white"></a>
+</p>
 
-- A computer with an Apple chip (M1 or newer) and macOS 26
-- Xcode's command line tools: `xcode-select --install`
-- One brain: a Claude or ChatGPT login, a key (Gemini has a free one), or a model on your own computer
+You need a computer with an Apple chip (M1 or newer), macOS 26, and one brain: a Claude or ChatGPT login, a key (Gemini has a free one), or a model on your own computer.
 
-There is no ready-made download yet, so you build him once:
+1. Open `Ronin.dmg`, drag Ronin onto Applications and open him.
+2. macOS says it can't check who made him, because Ronin isn't registered with Apple. Open System Settings, Privacy & Security, scroll down and click "Open Anyway". You do this once.
+3. Pick a brain on the "Set up" page. Everything else there can wait.
+4. Allow **Accessibility** when macOS asks. Without it he can't click or type. Screen Recording is only for looking at pictures of a window.
+5. Press **Control+Option+Space** and try "open my browser", "what's on my calendar today?" or "find the PDF I downloaded yesterday".
+
+The Android app is a remote control for Ronin on your computer. It needs [Tailscale](https://tailscale.com) on both: [how to connect it](docs/guide.md#commands-from-your-phone). On an iPhone, use the browser.
+
+<details>
+<summary><b>Build him yourself</b></summary>
+
+You also need Xcode's command line tools: `xcode-select --install`.
 
 ```sh
 git clone https://github.com/Tejascodex001/ronin.git
@@ -76,12 +88,7 @@ app/get-parts.sh        # fetches the voice and other parts, 220 MB, and checks 
 app/build.sh build-01   # makes app/build-01/Ronin.app
 ```
 
-Then:
-
-1. Move `Ronin.app` to Applications and open it.
-2. Pick a brain on the "Set up" page. Everything else there can wait.
-3. Allow **Accessibility** when macOS asks. Without it he can't click or type. Screen Recording is only for looking at pictures of a window.
-4. Press **Control+Option+Space** and try "open my browser", "what's on my calendar today?" or "find the PDF I downloaded yesterday".
+</details>
 
 To stop him, press Esc twice or say "stop".
 

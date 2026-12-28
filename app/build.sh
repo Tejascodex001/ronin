@@ -12,7 +12,7 @@ cat > $A/Info.plist <<'P'
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.ronin.assistant</string><key>CFBundleName</key><string>Ronin</string><key>CFBundleExecutable</key><string>Ronin</string>
-<key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>0.3</string><key>CFBundleVersion</key><string>3</string><key>CFBundleIconFile</key><string>Ronin</string><key>RoninBrain</key><string>BRAIN</string><key>LSMinimumSystemVersion</key><string>26.0</string><key>LSUIElement</key><true/>
+<key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>1.1</string><key>CFBundleVersion</key><string>4</string><key>CFBundleIconFile</key><string>Ronin</string><key>RoninBrain</key><string>BRAIN</string><key>LSMinimumSystemVersion</key><string>26.0</string><key>LSUIElement</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Ronin listens while he is open, or while you hold Control+Option+Space. Speech is turned into text on this Mac.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Ronin turns your speech into text on this Mac.</string>
 <key>NSAppleEventsUsageDescription</key><string>Ronin controls the apps you ask him to use, and reads the page open in your browser when you ask about it.</string>

@@ -3,7 +3,7 @@ RONIN: START HERE
 You need a Mac with an Apple chip (M1 or newer) and macOS 26.
 
 1. Drag Ronin into your Applications folder and open it.
-2. macOS says it can't check who made it. That is because this is a private test version. Open System Settings, Privacy & Security, scroll down and click "Open Anyway". You do this once.
+2. macOS says it can't check who made it. That is because Ronin isn't registered with Apple. Open System Settings, Privacy & Security, scroll down and click "Open Anyway". You do this once.
 3. Give Ronin a brain: Settings, Brain, "Add a brain". Easiest:
    - You have Claude or ChatGPT: install Claude Code or Codex, sign in there with your own login, then pick it in Ronin.
    - You have neither: get a free Gemini key at aistudio.google.com/apikey and paste it in. On the free level, Google may use what you send.
@@ -11,9 +11,9 @@ You need a Mac with an Apple chip (M1 or newer) and macOS 26.
 5. When Ronin first uses an app, macOS asks for "Accessibility". Allow it, or Ronin can't click or type. "Screen Recording" is only for looking at pictures of a window.
 
 Good to know
-- What you ask, and what is in the windows and files Ronin works with, goes to the brain you picked. Nothing goes to the person who gave you this copy.
-- Ronin asks before anything serious, such as sending or deleting. You can change that in Settings, Safety.
+- What you ask, and what is in the windows and files Ronin works with, goes to the brain you picked. Nothing goes to the people who made Ronin.
+- Ronin asks before anything serious, such as sending or deleting. A model on your own server starts without asking. You can change both in Settings, Safety.
 - To stop Ronin: press Esc twice, or say "stop".
 - This is a test version and can make mistakes. Don't let it work alone on things that matter.
-- Something went wrong? Tell the person who gave you this what you asked and what Ronin did. Please leave out passwords and private text.
+- Something went wrong? Open an issue at github.com/Tejascodex001/ronin/issues with what you asked and what Ronin did. Please leave out passwords and private text.
 - To remove it: quit Ronin and move it to the Trash. Its settings are in your Library folder, under Application Support, Ronin.

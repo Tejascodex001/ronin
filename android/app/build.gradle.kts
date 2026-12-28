@@ -10,7 +10,7 @@ val signing = local.getProperty("ronin.signing")?.let { path -> Properties().app
 android {
     namespace = "ronin.phone"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
-    defaultConfig { applicationId = "local.ronin.remote"; minSdk = 29; targetSdk = 36; versionCode = 2; versionName = "0.2" }
+    defaultConfig { applicationId = "local.ronin.remote"; minSdk = 29; targetSdk = 36; versionCode = 3; versionName = "1.1" }
     signingConfigs {
         if (signing != null) create("own") {
             storeFile = file(signing.getProperty("file")); storePassword = signing.getProperty("password"); keyAlias = signing.getProperty("alias"); keyPassword = signing.getProperty("password")
