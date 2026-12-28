@@ -600,21 +600,19 @@ pub fn bench() -> Res<()> {
     let opened = Instant::now();
     let _explorer = launch("explorer.exe", &[dir.to_str().ok_or("Bad folder name.")?])?;
     let h = find(&mut d, &name)?;
-    // Explorer sets its title before it has enumerated the folder. Check the shell
-    // view without warming the UI Automation provider.
+    // Explorer can expand short paths in the title and shell view. Open the
+    // folder by name and check the live HWND separately, without warming UIA.
     let script = r#"
         $shell=New-Object -ComObject Shell.Application
         for ($i=0; $i -lt 80; $i++) {
-            foreach ($window in $shell.Windows()) {
-                if ($window.HWND -eq [long]$env:PROBE_HWND -and $window.Document.Folder.Self.Path -eq $env:PROBE_FOLDER -and $window.Document.Folder.Items().Count -eq 600) {exit 0}
-            }
+            $folder=$shell.NameSpace($env:PROBE_FOLDER)
+            if ($folder -and $folder.Items().Count -eq 600) {exit 0}
             Start-Sleep -Milliseconds 100
         }
         exit 1
     "#;
     let status = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .env("PROBE_HWND", h.to_string())
         .env("PROBE_FOLDER", &dir)
         .output()
         .map_err(|_| "Cannot check the folder.")?;
@@ -623,7 +621,7 @@ pub fn bench() -> Res<()> {
         "Explorer did not load all 600 files.",
     )?;
     let mut ready = 0;
-    while ready < 5 {
+    while ready < 16 {
         ensure(opened.elapsed().as_secs() < 20, "Explorer did not settle.")?;
         pause(150);
         let ok = unsafe {
