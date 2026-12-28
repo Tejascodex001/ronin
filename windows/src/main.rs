@@ -25,6 +25,7 @@ mod quirks;
 mod repair;
 mod screen;
 mod served;
+mod side;
 mod talk;
 mod text;
 mod tools;
@@ -71,7 +72,7 @@ fn main() {
     }
     #[cfg(windows)]
     if std::env::args().skip(1).all(|a| a == "--hidden") {
-        let went = engine::start(std::sync::Arc::new(win::WinShell::new()), Box::new(|stop| Ok(Box::new(win::WinDesk::new(stop.clone()))))).and_then(panel::run);
+        let went = engine::start(std::sync::Arc::new(win::WinShell::new()), std::sync::Arc::new(|stop| Ok(Box::new(win::WinDesk::new(stop.clone()))))).and_then(panel::run);
         std::process::exit(went.is_err() as i32);
     }
     println!("Ronin for Windows {}", env!("CARGO_PKG_VERSION"));

@@ -281,7 +281,7 @@ fn run(h: &mut Hands, d: Deed) -> Option<Result<String, String>> {
         }
         Deed::Roll(way, far) => {
             let w = screen::ahead(h)?;
-            let r = h.desk().and_then(|d| d.wheel(w.id, way, far));
+            let r = h.step(|h| h.desk().and_then(|d| d.wheel(w.id, way, far))).unwrap_or(Err("Stopped.".into()));
             h.screen.rolled = r.is_ok().then(|| (way, std::time::Instant::now()));
             let to = match (way, far) {
                 (Way::Up, Far::End) => "to the top",
@@ -295,9 +295,9 @@ fn run(h: &mut Hands, d: Deed) -> Option<Result<String, String>> {
         }
         Deed::Browser(keys, t) => {
             let w = screen::ahead(h)?;
-            screen::calm(h).map_err(tools::failed).and_then(|_| done(h.desk().and_then(|d| d.keys(w.id, keys)), t))
+            screen::calm(h).map_err(tools::failed).and_then(|_| done(h.step(|h| h.desk().and_then(|d| d.keys(w.id, keys))).unwrap_or(Err("Stopped.".into())), t))
         }
-        Deed::System(keys, t) => screen::calm(h).map_err(tools::failed).and_then(|_| done(h.desk().and_then(|d| d.system(keys)), t)),
+        Deed::System(keys, t) => screen::calm(h).map_err(tools::failed).and_then(|_| done(h.step(|h| h.desk().and_then(|d| d.system(keys))).unwrap_or(Err("Stopped.".into())), t)),
         Deed::Lock => done(h.shell.lock(), "I asked Windows to lock the screen."),
     })
 }
@@ -418,7 +418,7 @@ mod tests {
     }
     fn hands() -> Hands {
         use std::sync::Arc;
-        Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Box::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))))
+        Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Arc::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))))
     }
     #[test]
     fn small_talk_and_reminders() {
@@ -522,7 +522,7 @@ mod tests {
             crate::desk::Win { id: 2, app: "Dup".into(), exe: "b.exe".into(), ..Default::default() },
             crate::desk::Win { id: 3, app: "Admin".into(), exe: "admin.exe".into(), locked: true, ..Default::default() },
         ];
-        let mut h = Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Box::new(move |_| Ok(Box::new(TwoDesk(wins.clone())))));
+        let mut h = Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Arc::new(move |_| Ok(Box::new(TwoDesk(wins.clone())))));
         assert_eq!(act(&mut h, "close Dup"), None);
         assert_eq!(act(&mut h, "close Admin"), None);
     }

@@ -610,6 +610,30 @@ fn panel(d: &mut WinDesk) -> Res<()> {
     d.keys(id, "enter")?;
     pause(220);
     ensure(answer(id)?.trim() == "No", "Enter did not say No.")?;
+    // Two jobs at once: he can still be told things, and Stop stays for as long as one of them runs.
+    let wait = |has: &str| -> Res<()> {
+        let start = Instant::now();
+        while !answer(id)?.contains(has) {
+            ensure(start.elapsed().as_secs() < 3, &format!("The panel never showed: {has}"))?;
+            pause(20)
+        }
+        Ok(())
+    };
+    for (say, has) in [("two at once", "Slow one"), ("one more thing", "That came through.")] {
+        let l = d.look(id)?;
+        d.write(id, item(&l, |i| i.kind == "field" && !i.password && i.writes)?, say, true)?;
+        d.press(id, item(&l, |i| i.name == "Send")?, Press::Once)?;
+        wait(has)?;
+        let l = d.look(id)?;
+        item(&l, |i| i.name == "Stop")?;
+        item(&l, |i| i.name == "Send")?;
+    }
+    ensure(answer(id)?.contains("Slow one"), "The side job left the panel.")?;
+    std::fs::write("panel-side.png", d.picture(id, 1400)?).map_err(|_| "Cannot save the panel picture.")?;
+    let l = d.look(id)?;
+    d.press(id, item(&l, |i| i.name == "Stop")?, Press::Once)?;
+    wait("stopped")?;
+    ensure(item(&d.look(id)?, |i| i.name == "Stop").is_err(), "Stop stayed with nothing to stop.")?;
     let l = d.look(id)?;
     d.press(id, item(&l, |i| i.name == "Settings")?, Press::Once)?;
     pause(220);

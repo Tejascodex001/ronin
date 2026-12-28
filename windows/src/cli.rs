@@ -43,7 +43,7 @@ pub fn shell() -> Arc<dyn Shell> {
     Arc::new(TestShell::default())
 }
 pub fn desk() -> Maker {
-    Box::new(|_stop| {
+    Arc::new(|_stop| {
         #[cfg(windows)]
         if real() {
             return Ok(Box::new(crate::win::WinDesk::new(_stop.clone())));

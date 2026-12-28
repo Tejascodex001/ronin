@@ -13,7 +13,7 @@ use crate::wire::Stop;
 use crate::{check, commands, everyday, files, paths};
 use std::collections::HashSet;
 use std::io::Write;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use url::Url;
 
 pub const NO: &str = "The user said no. Do not try again, and not in another way either: no other key, button, command or tool for the same thing. Say what you left out.";
@@ -100,6 +100,7 @@ pub const ALL: &[Tool] = tools! {
     big "set_brightness" "How bright the screen is. Without a number it tells." ["percent" "integer" "0 to 100" false]
     big "open_settings" "Open a page of the Windows settings, for the user to see." ["page" "string" "Such as wifi, bluetooth, display, sound, default apps, windows update" true]
     big "arrange_window" "Move a window on the screen." ["name" "string" "Its program or title, empty for the one in front" false, "where" "string" "left, right, top, bottom, maximise, minimise, restore or next_screen" true]
+    big "side_job" "Start another job that runs at the same time as this one, with a brain of its own. For a request that holds jobs which don't need each other. Returns at once. The user hears its result by itself, so don't wait for it." ["title" "string" "Two to five words, such as: New models on Hugging Face" true, "job" "string" "The whole job in the user's words, with everything it needs from this talk: names, links, what they want to get" true]
 };
 pub fn tool(name: &str) -> Option<&'static Tool> {
     ALL.iter().find(|t| t.name == name)
@@ -119,8 +120,29 @@ pub trait Front: Send + Sync {
     fn confirm(&self, title: &str, detail: &str, serious: bool) -> bool;
     /// The standing question before a command. It shows the whole of it.
     fn command(&self, detail: &str) -> bool;
+    /// Starts a job beside this one, or tells why not.
+    fn beside(&self, _title: &str, _job: Seed) -> Res<()> {
+        Err("You are a side job yourself, or one at a set time. Do it all here.".into())
+    }
 }
-pub type Maker = Box<dyn Fn(&Stop) -> Res<Box<dyn Desk>> + Send>;
+/// What a job beside this one begins with: what was said so far, and what he may.
+#[derive(Clone, Default)]
+pub struct Seed {
+    /// What to do.
+    pub job: String,
+    /// The words are yours. False when a brain wrote them: then they allow nothing.
+    pub yours: bool,
+    pub talk: Talk,
+    pub known: HashSet<String>,
+    pub past: Past,
+}
+/// The end of the talk, short, and what you ruled out in it.
+#[derive(Clone, Default)]
+pub struct Past {
+    pub said: Vec<Value>,
+    pub ruled: Vec<String>,
+}
+pub type Maker = Arc<dyn Fn(&Stop) -> Res<Box<dyn Desk>> + Send + Sync>;
 pub struct Hands {
     pub stop: Stop,
     pub shell: Arc<dyn Shell>,
@@ -138,13 +160,16 @@ pub struct Hands {
     pub eyes: bool,
     /// How many letters an answer of a tool may have.
     pub room: usize,
+    pub past: Past,
+    /// The mouse and the keyboard. Jobs have them for one step, then it is the next one's turn.
+    pub turn: Arc<Mutex<()>>,
     make: Maker,
     desk: Option<Box<dyn Desk>>,
     web: Option<Web>,
 }
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
-        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, make, desk: None, web: None }
+        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// Made only when a window is needed for the first time.
     pub fn desk(&mut self) -> Res<&mut dyn Desk> {
@@ -152,6 +177,22 @@ impl Hands {
             self.desk = Some((self.make)(&self.stop)?);
         }
         Ok(self.desk.as_mut().unwrap().as_mut())
+    }
+    /// One step with the mouse, the keyboard or a window. `None` when he was stopped while he waited for his turn.
+    pub fn step<T>(&mut self, f: impl FnOnce(&mut Hands) -> T) -> Option<T> {
+        let turn = self.turn.clone();
+        let _mine = loop {
+            match turn.try_lock() {
+                Ok(g) => break g,
+                Err(std::sync::TryLockError::Poisoned(g)) => break g.into_inner(),
+                Err(_) if self.stop.load(std::sync::atomic::Ordering::SeqCst) => return None,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(15)),
+            }
+        };
+        Some(f(self))
+    }
+    pub fn seed(&self, job: &str, yours: bool) -> Seed {
+        Seed { job: job.into(), yours, talk: self.talk.clone(), known: self.known.clone(), past: self.past.clone() }
     }
     fn web(&mut self) -> &Web {
         let stop = &self.stop;
@@ -209,6 +250,8 @@ fn link(a: &Args) -> Result<Url, String> {
 /// These read something of yours, or a stranger's words on your screen.
 const YOURS: &[&str] = &["read_file", "search_files", "list_folder", "find_files", "run_command", "read_clipboard", "look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
 const WINDOWS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "wait_for_user"];
+/// These need the mouse, the keyboard or the window in front, so only one job at a time does them.
+const HANDS: &[&str] = &["look_at_screen", "click", "type_text", "press_key", "scroll", "do_steps", "drag", "open_app", "quit_app", "arrange_window"];
 
 /// A Yes for a command that names this file was for what stood in it then.
 fn changed(h: &mut Hands, p: &std::path::Path) {
@@ -235,7 +278,7 @@ pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
         "run_command" => h.room * 7 / 6,
         _ => h.room,
     };
-    let r = act(h, name, a, asked);
+    let r = if HANDS.contains(&name) { h.step(|h| act(h, name, a, asked)).unwrap_or("Stopped before it was his turn. Nothing was done.".into()) } else { act(h, name, a, asked) };
     if YOURS.contains(&name) {
         h.talk.saw_private = true;
         h.talk.saw_outside |= WINDOWS.contains(&name);
@@ -259,6 +302,11 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
     let count = |k: &str| a.int(k).filter(|n| *n > 0).map(|n| n as usize);
     let done = |r: Res<()>, t: String| r.map_or_else(failed, |_| t);
     match name {
+        "side_job" => {
+            let title = first(&a.text("title"), 60).to_string();
+            let seed = h.seed(&format!("{}\n(The app: another brain of yours wrote this for the user's request \"{}\". Where the two differ, the user's own words count.)", a.text("job"), first(&h.talk.asked, 600)), false);
+            done(front.beside(&title, seed), format!("\"{title}\" runs beside this now. The user hears its result by itself. Go on with your own part."))
+        }
         "look_at_screen" => {
             front.step("Looking at the window");
             screen::look(h, a)
@@ -278,7 +326,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             if !h.front.confirm("Your turn", &format!("{}\n\nPress Yes when it is done.", a.text("what")), false) {
                 return "The user did not do it. Go on without it, or say what is still open.".into();
             }
-            format!("The user says it is done.\n{}", screen::look(h, &Args(json!({}))))
+            format!("The user says it is done.\n{}", h.step(|h| screen::look(h, &Args(json!({})))).unwrap_or_default())
         }
         "open_url" => match link(a) {
             Err(e) => failed(e),
@@ -542,7 +590,7 @@ fn a_yes_ends_with_its_request() {
         }
     }
     let front = Arc::new(Yes::default());
-    let mut h = Hands::new(Stop::default(), Arc::new(crate::fake::TestShell::default()), front.clone(), Default::default(), Box::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))));
+    let mut h = Hands::new(Stop::default(), Arc::new(crate::fake::TestShell::default()), front.clone(), Default::default(), Arc::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))));
     let dir = std::env::temp_dir().join(format!("ronin-yes-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let a = Args(json!({"command": "mkdir one", "folder": dir.to_string_lossy()}));

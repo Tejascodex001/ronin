@@ -445,6 +445,16 @@ impl Desk for WinDesk {
                     || (!before.iter().any(|v| v.id == w.id)
                         && w.title.to_lowercase().contains(&name.to_lowercase()))
             }) {
+                // A new window fills up bit by bit: it is ready once two looks are alike.
+                let (mut last, there) = (0, Instant::now());
+                while !w.locked && there.elapsed().as_secs() < 2 {
+                    let n = self.look(w.id).map(|l| l.items.len()).unwrap_or(0);
+                    if n > 0 && n == last {
+                        break;
+                    }
+                    last = n;
+                    wait(150);
+                }
                 return Ok(w);
             }
         }

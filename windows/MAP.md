@@ -19,7 +19,7 @@ Read from the code of both apps on 28 December 2026.
 | His own voice, metallic edge, a voice server | Missing | The voice model can run on Windows too |
 | Live talk with Gemini, which sees the screen | Missing | Large |
 | Correct him while he works | Has | Typed only |
-| Side jobs that run beside the main one | Missing | One job at a time today |
+| Side jobs that run beside the main one | Has | Each with its own stop; up to two at once, one with a server of your own; none with the brain on this PC, which does one thing at a time |
 | Stop, and Esc twice | Has | |
 | Answers a question by voice, or picks from a list | Partly | Yes and No buttons; no list to choose from |
 

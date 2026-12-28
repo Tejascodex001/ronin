@@ -61,7 +61,7 @@ jobs:
         if: always() && !cancelled() && hashFiles('windows/panel.png') != ''
         with:
           name: panel
-          path: windows/panel.png
+          path: windows/panel*.png
   brain:
     runs-on: windows-latest
     timeout-minutes: 40

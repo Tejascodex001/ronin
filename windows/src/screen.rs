@@ -807,7 +807,7 @@ mod tests {
             fn command(&self, _: &str) -> bool { false }
         }
         let front = Arc::new(AskCount { allow: AtomicBool::new(false), count: AtomicUsize::new(0) });
-        let mut h = Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), front.clone(), Default::default(), Box::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))));
+        let mut h = Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), front.clone(), Default::default(), Arc::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))));
         let notepad = Win { id: 1, app: "Notepad".into(), exe: "notepad.exe".into(), ..Default::default() };
         let bold = it("button", "Bold");
         let unnamed = it("button", "");

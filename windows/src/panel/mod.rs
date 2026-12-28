@@ -2,7 +2,7 @@
 use crate::{
     config::{Config, Mind},
     desk::{Res, Shell},
-    engine::{Event, Link, Order},
+    engine::{State, Event, Link, Order},
     win::{self, WinShell},
 };
 use std::{
@@ -342,7 +342,45 @@ struct Question {
     serious: bool,
     since: Instant,
 }
+struct Beside {
+    id: u64,
+    title: String,
+    state: State,
+    text: String,
+}
+impl Beside {
+    fn on(&self) -> bool {
+        matches!(self.state, State::Waiting | State::Working)
+    }
+}
+/// What he says, and under it the jobs that run beside it.
+fn whole(answer: &str, sides: &[Beside]) -> String {
+    let mut s = answer.trim_end().to_string();
+    for b in sides {
+        let t = b.text.trim();
+        s += if s.is_empty() { "" } else { "\n\n" };
+        s += &format!("**{}**", b.title.replace('*', ""));
+        s += &match b.state {
+            State::Waiting => "  waits for its turn".into(),
+            State::Working if t.is_empty() => "  Working".into(),
+            State::Working => format!("  {t}"),
+            State::Stopped => "  stopped".into(),
+            State::Failed => format!("  did not work\n\n{t}"),
+            State::Done => format!("\n\n{t}"),
+        };
+    }
+    s
+}
+#[test]
+fn side_jobs_stand_under_the_answer() {
+    let b = |state, text: &str| Beside { id: 1, title: "A*b".into(), state, text: text.into() };
+    assert_eq!(whole("Hi.\n", &[]), "Hi.");
+    assert_eq!(whole("", &[b(State::Working, "")]), "**Ab**  Working");
+    assert_eq!(whole("Hi.", &[b(State::Done, "Found."), b(State::Stopped, "")]), "Hi.\n\n**Ab**\n\nFound.\n\n**Ab**  stopped");
+    assert!(b(State::Waiting, "").on() && !b(State::Failed, "").on());
+}
 struct Panel {
+    sides: Vec<Beside>,
     h: HWND,
     orders: Sender<Order>,
     shortcut: Option<win::Hotkey>,
@@ -360,6 +398,58 @@ struct Panel {
     step: String,
 }
 impl Panel {
+    /// Something can be stopped: his job, or one beside it.
+    fn busy(&self) -> bool {
+        self.working || self.sides.iter().any(Beside::on)
+    }
+    /// Esc twice stops him for as long as anything runs.
+    fn listen(&mut self) {
+        if !self.busy() {
+            self.escape = None;
+        } else if self.escape.is_none() {
+            let orders = self.orders.clone();
+            self.escape = win::Escape::new(move || {
+                win::voice::hush();
+                let _ = orders.send(Order::Stop);
+            })
+            .ok();
+        }
+    }
+    fn beside(&mut self, id: u64, title: String, state: State, text: String) {
+        let was = self.busy();
+        let new = Beside { id, title, state, text };
+        let over = !new.on();
+        match self.sides.iter_mut().find(|b| b.id == id) {
+            Some(b) if b.state == new.state && b.text == new.text => return,
+            Some(b) => *b = new,
+            None => self.sides.push(new),
+        }
+        self.listen();
+        if was != self.busy() && self.settings.is_none() {
+            let lost = unsafe { GetFocus() } == ctrl(self.h, STOP);
+            self.layout();
+            if lost && self.question.is_none() {
+                focus(ctrl(self.h, ASK));
+            }
+        }
+        if self.settings.is_none() && self.question.is_none() {
+            self.draw_body();
+        }
+        if over {
+            let b = self.sides.iter().find(|b| b.id == id).unwrap();
+            if b.state != State::Stopped {
+                if self.config.speak && !self.working {
+                    win::voice::say(&format!("{}. {}", b.title, b.text));
+                }
+                unsafe {
+                    if !IsWindowVisible(self.h).as_bool() {
+                        let _ = ShowWindow(self.h, SW_SHOWNOACTIVATE);
+                    }
+                    NotifyWinEvent(EVENT_OBJECT_LIVEREGIONCHANGED, ctrl(self.h, ANSWER), OBJID_CLIENT.0, 0);
+                }
+            }
+        }
+    }
     fn send(&self, order: Order) {
         if matches!(
             order,
@@ -381,8 +471,6 @@ impl Panel {
                 NO
             } else if self.settings.is_some() {
                 settings::LIST
-            } else if self.working {
-                STOP
             } else {
                 ASK
             },
@@ -506,8 +594,8 @@ impl Panel {
         let asking = self.question.is_some();
         let hidden: &[i32] = if asking {
             &[ASK, SEND, NEW, SETTINGS]
-        } else if self.working {
-            &[YES, NO, SEND]
+        } else if self.busy() {
+            &[YES, NO]
         } else {
             &[YES, NO, STOP]
         };
@@ -525,18 +613,13 @@ impl Panel {
             place(h, NO, w - 116, b - 58, 96, 38);
             place(h, STOP, 20, b - 58, 90, 38);
         } else {
-            place(h, ASK, 30, b - 50, w - 170, 22);
-            place(
-                h,
-                if self.working { STOP } else { SEND },
-                w - 116,
-                b - 58,
-                96,
-                38,
-            );
-            unsafe {
-                let _ = EnableWindow(ctrl(h, ASK), !self.working);
+            // While he works you can still tell him more, or ask for something else.
+            let stop = if self.busy() { 108 } else { 0 };
+            place(h, ASK, 30, b - 50, w - 170 - stop, 22);
+            if stop > 0 {
+                place(h, STOP, w - 224, b - 58, 96, 38);
             }
+            place(h, SEND, w - 116, b - 58, 96, 38);
         }
     }
     fn draw(&self) {
@@ -557,7 +640,7 @@ impl Panel {
         );
     }
     fn draw_body(&self) {
-        let body = self.question.as_ref().map_or(&self.answer, |q| &q.body);
+        let body = &self.question.as_ref().map_or_else(|| whole(&self.answer, &self.sides), |q| q.body.clone());
         let (fg, _, _) = COLORS.get();
         let bytes = words::render(body, fg.0, self.question.is_some());
         let params = SETTEXTEX {
@@ -580,10 +663,10 @@ impl Panel {
         {
             if let Some(q) = self.question.take() {
                 self.send(Order::Reply { id: q.id, yes });
-                self.step = "Working".into();
+                self.step = if self.working { "Working" } else { "Ronin" }.into();
                 self.layout();
                 self.draw();
-                focus(ctrl(self.h, STOP));
+                focus(ctrl(self.h, ASK));
             }
         }
     }
@@ -598,12 +681,12 @@ impl Panel {
                 self.working = true;
                 self.answer.clear();
                 self.step = "Working".into();
-                let orders = self.orders.clone();
-                self.escape = win::Escape::new(move || {
-                    win::voice::hush();
-                    let _ = orders.send(Order::Stop);
-                })
-                .ok();
+                self.sides.retain(Beside::on);
+                self.listen();
+            }
+            Event::Side { id, title, state, text } => {
+                self.beside(id, title, state, text);
+                return;
             }
             Event::Step(s) => {
                 if self.step == s {
@@ -636,12 +719,12 @@ impl Panel {
                 announce = true;
             }
             Event::Idle => {
-                body_changed = self.question.is_some();
-                layout = self.working || body_changed;
+                // A question that is still open belongs to a job beside this one.
+                body_changed = false;
+                layout = self.working && self.question.is_none();
                 self.working = false;
-                self.escape = None;
-                self.question = None;
-                step_changed = body_changed || self.step == "Working";
+                self.listen();
+                step_changed = self.step == "Working";
                 if self.step == "Working" {
                     self.step = "Ronin".into()
                 }
@@ -708,16 +791,7 @@ impl Panel {
         }
         if self.question.is_some() && layout {
             self.open()
-        } else if self.working
-            && layout
-            && self.settings.is_none()
-            && unsafe { GetForegroundWindow() } == self.h
-        {
-            focus(ctrl(self.h, STOP))
-        } else if !self.working
-            && self.settings.is_none()
-            && unsafe { GetForegroundWindow() } == self.h
-        {
+        } else if self.question.is_none() && self.settings.is_none() && unsafe { GetForegroundWindow() } == self.h {
             focus(ctrl(self.h, ASK))
         }
     }
@@ -740,10 +814,11 @@ impl Panel {
             NEW if !self.working => {
                 self.send(Order::New);
                 self.answer.clear();
+                self.sides.retain(Beside::on);
                 self.step = "Ronin".into();
                 self.draw();
             }
-            SEND if !self.working => {
+            SEND => {
                 let ask = text(ctrl(h, ASK));
                 if !ask.trim().is_empty() {
                     set(ctrl(h, ASK), "");
@@ -860,6 +935,7 @@ pub fn run(link: Link) -> Res<()> {
         let (orders, events) = forward(link, h);
         let hidden = std::env::args().any(|a| a == "--hidden") && key.is_ok();
         let mut panel = Panel {
+            sides: vec![],
             h,
             orders,
             step: key.as_ref().err().cloned().unwrap_or("Ronin".into()),
@@ -1049,7 +1125,16 @@ pub fn demo() -> Res<()> {
             });
         }
         while let Ok(order) = rx.recv() {
+            let side = |state, text: &str| Event::Side { id: 7, title: "Slow one".into(), state, text: text.into() };
             match order {
+                Order::Ask(s) if s == "two at once" => {
+                    let _ = tx.send(Event::Begun(s));
+                    let _ = tx.send(side(State::Working, "Reading"));
+                }
+                Order::Ask(s) if s == "one more thing" => {
+                    let _ = tx.send(Event::Answer { text: "That came through.".into(), by: "Ronin".into(), ok: true });
+                    let _ = tx.send(Event::Idle);
+                }
                 Order::Ask(s) => {
                     let _ = tx.send(Event::Begun(s.clone()));
                     let _ = tx.send(Event::Step("Reading".into()));
@@ -1080,6 +1165,7 @@ pub fn demo() -> Res<()> {
                     });
                 }
                 Order::Stop => {
+                    let _ = tx.send(side(State::Stopped, ""));
                     let _ = tx.send(Event::Over(1));
                     let _ = tx.send(Event::Idle);
                 }
