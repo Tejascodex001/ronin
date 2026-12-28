@@ -150,7 +150,40 @@ pub(super) fn notches(height: i32, dpi: u32, far: Far) -> (i32, u32) {
         Far::End => (240, 12),
     }
 }
-pub(super) fn wheel(h: HWND, way: Way, far: Far) -> Res<()> {
+/// The middle of the biggest part that scrolls. The part the pointer is on goes first: that is the one you mean.
+fn roller(ui: &IUIAutomation2, h: HWND, flat: bool) -> windows::core::Result<Option<(i32, i32)>> {
+    let mut p = POINT::default();
+    unsafe {
+        GetCursorPos(&mut p)?;
+        let (has, turns) = if flat { (UIA_IsScrollPatternAvailablePropertyId, UIA_ScrollHorizontallyScrollablePropertyId) } else { (UIA_IsScrollPatternAvailablePropertyId, UIA_ScrollVerticallyScrollablePropertyId) };
+        let yes = VARIANT::from(true);
+        let can = ui.CreateAndCondition(&ui.CreatePropertyCondition(has, &yes)?, &ui.CreatePropertyCondition(turns, &yes)?)?;
+        let ask = ui.CreateCacheRequest()?;
+        ask.AddProperty(UIA_BoundingRectanglePropertyId)?;
+        let all = ui.ElementFromHandle(h)?.FindAllBuildCache(TreeScope_Subtree, &can, &ask)?;
+        let mut best = None;
+        for i in 0..all.Length()? {
+            let r = all.GetElement(i)?.CachedBoundingRectangle()?;
+            let (w, t) = ((r.right - r.left) as i64, (r.bottom - r.top) as i64);
+            if w < 10 || t < 10 {
+                continue;
+            }
+            let under = (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y);
+            // Of those under the pointer the smallest is the innermost.
+            let rank = (under, if under { -w * t } else { w * t });
+            if best.is_none_or(|(b, _)| rank > b) {
+                best = Some((rank, if under { (p.x, p.y) } else { (r.left + w as i32 / 2, r.top + t as i32 / 2) }));
+            }
+        }
+        Ok(best.map(|b| b.1))
+    }
+}
+/// The whole of these windows scrolls, and to look through a long page for its parts takes too long.
+fn page(h: HWND) -> bool {
+    let c = class(h);
+    c.starts_with("Chrome_WidgetWin") || c == "MozillaWindowClass"
+}
+pub(super) fn wheel(ui: Option<&IUIAutomation2>, h: HWND, way: Way, far: Far) -> Res<()> {
     if unsafe { IsIconic(h) }.as_bool() {
         return Err("That window is down in the taskbar.".into());
     }
@@ -170,7 +203,12 @@ pub(super) fn wheel(h: HWND, way: Way, far: Far) -> Res<()> {
         Way::Right => (n, true),
         Way::Left => (-n, true),
     };
-    input::wheel(h, r, n * 120, flat, times)
+    let spot = if page(h) { None } else { ui.and_then(|u| roller(u, h, flat).ok().flatten()) };
+    // Without an answer: where the pointer is, unless that is a row of tabs or buttons at the top.
+    let mut p = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut p) };
+    let spot = spot.or((p.y > r.top + 130 * unsafe { GetDpiForWindow(h) }.max(96) as i32 / 96).then_some((p.x, p.y)));
+    input::wheel(h, r, spot, n * 120, flat, times)
 }
 
 /// Laptops tell and take their brightness through WMI, screens on a cable through the cable itself.

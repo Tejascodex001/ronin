@@ -82,9 +82,11 @@ fn own_home(p: &Path, home: &Path) -> Option<PathBuf> {
     let root = all.to_string_lossy().replace('\\', "/");
     let rest = s.get(root.len()..).filter(|_| s.get(..root.len()).is_some_and(|b| b.eq_ignore_ascii_case(&root)))?.strip_prefix('/')?;
     let (name, rest) = rest.split_once('/')?;
+    // A small brain that doesn't know your name writes "Public". Its Documents are not where you would look.
+    let public = || name.eq_ignore_ascii_case("Public") && MAIN.iter().any(|m| rest.split('/').next().is_some_and(|r| r.eq_ignore_ascii_case(m)));
     (!name.is_empty() && !rest.is_empty() && !name.contains(':') && !rest.contains(':')
         && rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
-        && std::fs::symlink_metadata(all.join(name)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)).then(|| home.join(rest))
+        && (public() || std::fs::symlink_metadata(all.join(name)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound))).then(|| home.join(rest))
 }
 /// Without "." and "..", as Windows would read it.
 pub fn tidy(p: &Path) -> PathBuf {
@@ -226,6 +228,9 @@ mod tests {
         std::fs::create_dir_all(&other).unwrap();
         assert_eq!(own_home(&all.join("Ronin/notes/a.txt"), &me), Some(me.join("notes/a.txt")));
         // Somebody else's folder stays theirs, and so does everything that is no home folder.
+        std::fs::create_dir_all(all.join("Public/Documents")).unwrap();
+        assert_eq!(own_home(&all.join("Public/Documents/a.txt"), &me), Some(me.join("Documents/a.txt")));
+        assert_eq!(own_home(&all.join("Public/Libraries/a.txt"), &me), None);
         assert_eq!(own_home(&other.join("a.txt"), &me), None);
         assert_eq!(own_home(&me.join("a.txt"), &me), None);
         assert_eq!(own_home(&all.join("a.txt"), &me), None);

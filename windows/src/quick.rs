@@ -115,7 +115,11 @@ pub(crate) fn maths(t: &str) -> Option<String> {
     plain(sum(&s)?)
 }
 pub(crate) fn note(t: &str) -> Option<String> {
-    let g = groups(t, r"^(?:note that |note: |write down that |(?:take|make) a note(?: that)?[:,]? )(.+)$")?;
+    // "Write a note called shopping with milk": its name goes in front.
+    if let Some(g) = groups(t, r"^(?:write|make|take|create|add) (?:a|me a) (?:new )?note (?:called|named|titled) ([^:,;?!.]{1,40}?)(?: with |: | saying )(.+)$") {
+        return note(&format!("note: {}", g[2])).filter(|_| !has(&g[1], r"\b(?:and|then|or)\b")).map(|b| format!("{}: {b}", g[1].trim()));
+    }
+    let g = groups(t, r"^(?:note that |note: |(?:write|jot) down that |(?:write|add) a note(?: that |: )|(?:take|make) a note(?: that)?[:,]? (?!(?:called|named|titled|to|for|about|of|on|in|from) ))(.+)$")?;
     let body = g[1].trim();
     if body.is_empty() || body.trim_end_matches([':', ',', '.', ' ']).eq_ignore_ascii_case("that") || has(body, r"[;?!]|\.\s|,\s*(?:please |now )?(?:open|close|play|set|send|start|stop|mute|quit|turn|tell|add|remind|write|delete|save)\b|^(?:what|why|how|when|where|who|which|whether|the difference)\b") {
         return None;
@@ -438,6 +442,12 @@ mod tests {
             assert!(act(&mut h, q).is_some(), "{q}");
         }
         assert_eq!(note("note that Meet at five").as_deref(), Some("Meet at five"));
+        assert_eq!(note("Write a note called shopping with milk").as_deref(), Some("shopping: milk"));
+        assert_eq!(note("make a note named trip: passport").as_deref(), Some("trip: passport"));
+        assert_eq!(note("jot down that the car needs oil").as_deref(), Some("the car needs oil"));
+        for no in ["write a note called x with what is this?", "write a note called a and mute with b", "write a note called shopping", "write a note called x with y. Open Downloads", "write a note to Ben", "make a note called shopping", "make a note about the trip", "take a note named x"] {
+            assert_eq!(note(no), None, "{no}");
+        }
         assert_eq!(folder("Open my Downloads folder").as_deref(), Some("~/Downloads"));
     }
     #[test]

@@ -393,8 +393,10 @@ impl Desk for WinDesk {
         self.call(ACT, move |a| a.move_page(id, item, way, pages))
     }
     fn wheel(&mut self, id: u64, way: Way, far: Far) -> Res<()> {
-        input::heed(&self.stop);
-        place::wheel(check(id)?, way, far)
+        self.call(ACT, move |a| {
+            let h = check(id)?;
+            place::wheel(a.automation().ok().as_ref(), h, way, far)
+        })
     }
     fn place(&mut self, id: u64, spot: Spot) -> Res<()> {
         input::heed(&self.stop);
