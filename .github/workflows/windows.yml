@@ -48,6 +48,10 @@ jobs:
         if: always() && !cancelled()
         run: python bench/more.py target/release/ronin.exe --repeat 1
         working-directory: windows
+      - name: Many requests in one go, watching memory and handles
+        if: always() && !cancelled()
+        run: python bench/soak.py target/release/ronin.exe --count 300
+        working-directory: windows
       - name: Measure the release build
         if: always() && !cancelled()
         run: ./target/release/ronin.exe --bench
@@ -84,6 +88,12 @@ jobs:
         with:
           path: ~/AppData/Local/Ronin/brain/*.gguf
           key: brain-2b-1
+      - name: Which processor this is
+        run: powershell -c "Get-CimInstance Win32_Processor | Format-List Name,NumberOfCores,MaxClockSpeed"
       - name: The brain on this PC
         run: python bench/local.py target/release/ronin.exe
+        working-directory: windows
+      - name: Settings for PCs with little memory
+        if: always() && !cancelled()
+        run: python bench/lowend.py target/release/ronin.exe
         working-directory: windows

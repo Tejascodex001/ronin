@@ -56,10 +56,17 @@ pub fn run() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |n: &str| args.iter().any(|a| a == n);
     let value = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
-    if !["--said", "--tool", "--guard", "--ask", "--quick", "--check", "--show-config", "--get-brain", "--drop-brain"].iter().any(|n| has(n)) {
+    if !["--said", "--tool", "--guard", "--ask", "--ask-many", "--quick", "--check", "--show-config", "--get-brain", "--drop-brain", "--local-prompt"].iter().any(|n| has(n)) {
         return false;
     }
     config::test();
+    // What the brain on this PC is told, for bench/lowend.py.
+    if has("--local-prompt") {
+        let m = crate::local::mind();
+        let tools: Vec<_> = crate::brain::kit(&m).iter().map(|t| t.openai()).collect();
+        println!("{}", json!({"system": crate::brain::system(&m), "tools": tools}));
+        return true;
+    }
     if has("--drop-brain") {
         println!("{:?}", crate::local::remove());
     }
@@ -91,7 +98,7 @@ pub fn run() -> bool {
         let r = crate::quick::act(&mut h, &args[i + 1]).unwrap_or("not a quick one".into());
         println!("{} -> {}  ({:.2?})", args[i + 1], first(&r, 200), t.elapsed());
     }
-    if !["--ask", "--check", "--show-config"].iter().any(|n| has(n)) {
+    if !["--ask", "--ask-many", "--check", "--show-config"].iter().any(|n| has(n)) {
         return true;
     }
     let read = |n: &str| value(n).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok());
@@ -143,13 +150,28 @@ pub fn run() -> bool {
     if has("--wake") {
         b.wake();
     }
-    for i in (0..args.len()).filter(|&i| args[i] == "--ask" && i + 1 < args.len()) {
+    let mut ask = |q: &str| {
         let t = std::time::Instant::now();
-        println!("YOU: {}", args[i + 1]);
-        let a = b.answer(&args[i + 1]);
+        println!("YOU: {q}");
+        let a = b.answer(q);
         println!("RONIN ({}): {}\n  ({:.2}s)", a.by, a.text, t.elapsed().as_secs_f64());
         if let Some((p, w)) = crate::local::memory() {
             println!("  local brain: {} MB of its own, {} MB in memory", p >> 20, w >> 20);
+        }
+    };
+    for i in (0..args.len()).filter(|&i| args[i] == "--ask" && i + 1 < args.len()) {
+        ask(&args[i + 1]);
+    }
+    if has("--ask-many") {
+        use std::io::{BufRead, Write};
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            let q = line.trim();
+            if q.is_empty() {
+                continue;
+            }
+            ask(q);
+            println!("---END---");
+            let _ = std::io::stdout().flush();
         }
     }
     crate::local::end();

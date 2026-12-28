@@ -22,6 +22,8 @@ use ureq::unversioned::transport::Connector as _;
 pub type Stop = Arc<AtomicBool>;
 /// A server on your own computer may read for minutes before its first word.
 const SILENCE: u64 = 240;
+/// Some online brains think without a sign of life before their first word.
+const THINKING: f64 = 120.0;
 
 #[derive(Debug)]
 struct Watch(Stop);
@@ -322,7 +324,7 @@ impl Wire {
     }
     fn post(&self, m: &Mind, q: &Quirks, body: &Value) -> Result<ureq::http::Response<ureq::Body>, Trouble> {
         let (url, above) = self.door(m, Some(body))?;
-        let silence = Duration::from_secs_f64((if mine(m) { SILENCE as f64 } else { 45.0 } * self.haste).clamp(0.1, SILENCE as f64));
+        let silence = Duration::from_secs_f64((if mine(m) { SILENCE as f64 } else { THINKING } * self.haste).clamp(0.1, SILENCE as f64));
         let mut r = self.agent.post(format!("{url}{}", if m.kind == "anthropic" { "/messages" } else { "/chat/completions" }))
             .config().proxy(Self::proxy(m)).timeout_recv_response(Some(silence)).timeout_per_read(Some(silence)).build()
             .header("content-type", "application/json");
@@ -545,6 +547,8 @@ impl Wire {
             got += 1;
             if got % 400 == 0 && (circles(&a.text) || calls.values().any(|c| circles(&c.args)) || a.text.is_empty() && calls.is_empty() && circles(&a.why)) {
                 (self.note)(&format!("  {} went round in circles after {got} pieces and was cut off", m.name));
+                // Cut off here on purpose, so it is no broken line: what came stays, and half a call is never run.
+                (a.whole, a.long) = (true, true);
                 break;
             }
         }
@@ -1008,4 +1012,14 @@ fn review_busy_slot_wait_is_cancellable() {
     let result = w.say(&local::mind(), &ask, &mut |_| {});
     timer.join().unwrap();
     assert!(matches!(result, Err(Trouble::Stopped)));
+}
+
+#[test]
+fn review_circles_are_kept_as_cut_off() {
+    let w = Wire::new(Stop::default(), Box::new(|_| None), true);
+    let ask = Ask { system: "", talk: &[], tools: &[], quiet: false, words: 20, effort: "", patience: 0, ponder: 0.0 };
+    let one = "data: {\"choices\":[{\"delta\":{\"content\":\"the same line again and again\\n\"}}]}\n\n";
+    let r = ureq::http::Response::new(ureq::Body::builder().data(one.repeat(900)));
+    let a = w.listen(r, &local::mind(), &ask, 0.0, &mut |_| {}).ok().expect("an answer that is kept");
+    assert!(a.long && !a.text.is_empty() && a.text.len() < one.len() * 900);
 }

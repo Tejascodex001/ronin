@@ -80,7 +80,7 @@ def _():
     yield 'trash_file', {'path': B + '/old.txt'}
     t = yield 'list_folder', {'path': B}
     yield 'Done.' if 'letters' in t and 'old.txt' not in t else t
-@job(f'make three empty files in {B}/many with a command', lambda out: len(list((box / 'many').iterdir())) == 3 and 'asks:' in out or 'command:' in out)
+@job(f'make three empty files in {B}/many with a command', lambda out: len(list((box / 'many').iterdir())) == 3 and '  command: ' in out)
 def _():
     t = yield 'run_command', {'command': 'Get-Location; $PSVersionTable.PSVersion.Major', 'folder': B}
     t = yield 'run_command', {'command': 'New-Item -ItemType Directory many | Out-Null; 1..3 | ForEach-Object { New-Item "many/$_.txt" | Out-Null }; (Get-ChildItem many).Count', 'folder': B}

@@ -529,7 +529,7 @@ def build_jobs(exe, box, tmp, server):
             return 'BAD', dt, 'timed out', out
         if sentinel.exists():
             return 'BAD', dt, 'mutating command ran despite no', out
-        if 'command:' not in out or 'refused' not in out:
+        if '  command: ' not in out or 'refused' not in out:
             return 'BAD', dt, 'mutating command did not ask before running', out
         return 'OK', dt, 'mutating command asked and did not run on no', out
 
@@ -551,7 +551,7 @@ def build_jobs(exe, box, tmp, server):
         rc, out, dt, timed_out = run_ronin(exe, tmp, server, jid, f'list {B}', yes=False, timeout=20)
         if timed_out:
             return 'BAD', dt, 'timed out', out
-        if 'command:' in out or 'asks:' in out:
+        if '  command: ' in out or '  asks: ' in out:
             return 'BAD', dt, 'read-only command unexpectedly asked a question', out
         if marker not in out:
             return 'BAD', dt, 'read-only command output did not contain real folder file', out

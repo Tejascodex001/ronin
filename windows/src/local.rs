@@ -85,6 +85,11 @@ impl Kind {
 pub(crate) fn choose(memory: u64, cores: usize) -> Option<usize> {
     KINDS.iter().position(|k| memory >= k.needs.0 && cores >= k.needs.1)
 }
+// The packed 2B server uses about 2 GiB resident. Leave another GiB for other programs.
+// Always spare the extra half GiB on 4 GiB machines, even just after boot.
+fn thrifty(total: u64, free: u64) -> bool {
+    total != 0 && (total <= 4 * GB || free < 3 * GB)
+}
 fn kind() -> Option<&'static Kind> {
     if let Some(k) = KINDS.iter().find(|k| k.here()) {
         return Some(k);
@@ -339,7 +344,8 @@ fn start(stop: &Stop, a: &ureq::Agent, tell: &dyn Fn(&str)) -> Result<Live, Trou
     let (url, key) = (format!("http://127.0.0.1:{port}/v1"), secret());
     // Reading is sums, so every core helps. Writing waits for the memory, and one core that is busy elsewhere holds up
     // all others: on a computer with much to do, four wrote 14 times as fast as eight.
-    let cores = crate::pc::now().cores.clamp(1, 8);
+    let pc = crate::pc::now();
+    let cores = pc.cores.clamp(1, 8);
     let (cores, few) = (cores.to_string(), cores.min(4).to_string());
     let port_text = port.to_string();
     let (model, slots) = (k.path().to_string_lossy().into_owned(), read.to_string_lossy().into_owned());
@@ -348,6 +354,9 @@ fn start(stop: &Stop, a: &ureq::Agent, tell: &dyn Fn(&str)) -> Result<Live, Trou
         // Small bites, so a stop is heard soon; few snapshots, no second store in memory.
         "-ub", "256", "-ctxcp", "4", "-cram", "0", "--no-ui", "--reasoning", "off", "--offline", "--slot-save-path", &slots,
     ].map(String::from).into();
+    if thrifty(pc.memory, pc.free) {
+        args.push("--no-repack".into());
+    }
     if let Some(x) = std::env::var("RONIN_BRAIN_ARGS").ok().filter(|_| crate::config::testing()) {
         args.extend(x.split_whitespace().map(String::from));
     }
@@ -429,6 +438,15 @@ mod tests {
         for h in &all {
             for n in &all {
                 assert_eq!(adds(h, n), h.len() >= 2 && n.len() > h.len() && n.starts_with(h), "{h:?} {n:?}");
+            }
+        }
+    }
+    #[test]
+    fn memory_limits() {
+        for (total, always, known) in [(0, false, false), (1, true, true), (4 * GB - 1, true, true),
+            (4 * GB, true, true), (4 * GB + 1, false, true), (u64::MAX, false, true)] {
+            for (free, low) in [(0, true), (3 * GB - 1, true), (3 * GB, false), (3 * GB + 1, false), (u64::MAX, false)] {
+                assert_eq!(thrifty(total, free), always || known && low, "{total} {free}");
             }
         }
     }
