@@ -133,7 +133,10 @@ control a window running as administrator from a normal session.
 Ronin shows commands in full and asks first, except for a short list of
 read-only commands and repeats you already approved for that request.
 Read the whole question before saying Yes. In **Settings,
-Safety** pick **Always** and he asks before anything he changes. A brain you use online can receive
+Safety** pick **Always** and he asks before anything he changes, or **Never**
+and he asks only before unusual things. **Overdrive** there turns off every
+question. It is off unless you switch it on, and then a wrong answer or a page
+that tricks him can cost you files. A brain you use online can receive
 text and pictures from the work you ask Ronin to do.
 
 ## Removing Ronin

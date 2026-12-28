@@ -443,7 +443,7 @@ fn agreed(h: &Hands, i: &Item, all: &[Skill], want: &[&Skill]) -> HashSet<String
             l += &format!("\n\nand {} more", odd.len() - 8);
         }
         let what = if new == odd.len() { format!("has {new} new tool{}", if new == 1 { "" } else { "s" }) } else { "changed what its tools do".into() };
-        let ok = h.front.confirm(&format!("{} {what}. Use {}?", i.name, if odd.len() == 1 { "it" } else { "them" }), &l, false);
+        let ok = h.must(&format!("{} {what}. Use {}?", i.name, if odd.len() == 1 { "it" } else { "them" }), &l, false);
         if h.stop.load(SeqCst) {
             return HashSet::new();
         }
@@ -532,7 +532,7 @@ pub fn act(h: &mut Hands, a: &Args) -> String {
     let x = p.secret();
     let place = if x.command.is_empty() { i.place.clone() } else { format!("a program on this PC: {}", i.place) };
     let serious = judge::serious(s, &args, &i.place);
-    if (serious || h.careful() && acts(&s.name)) && !h.front.confirm(&format!("Do this in {}: {}?", i.name, judge::spoken(&s.name)), &judge::card(s, &args, &place), true) {
+    if (serious || h.careful() && acts(&s.name)) && !h.ask(&format!("Do this in {}: {}?", i.name, judge::spoken(&s.name)), &judge::card(s, &args, &place), true) {
         return own(if h.stop.load(SeqCst) { "Stopped by the user." } else { tools::NO });
     }
     h.front.step(&format!("Using {}: {}", i.name, judge::spoken(&s.name)));

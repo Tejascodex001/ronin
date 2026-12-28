@@ -22,6 +22,8 @@ enum Do {
     Steps,
     Folder,
     Log,
+    /// Ends Overdrive.
+    Calm,
     Quit,
 }
 impl Panel {
@@ -44,6 +46,9 @@ impl Panel {
         }
         add("Speak out loud", c.speak, Do::Speak);
         add("Show the steps", c.steps, Do::Steps);
+        if c.overdrive {
+            add("Turn Overdrive off", true, Do::Calm);
+        }
         line(&mut add);
         add("Open settings folder", false, Do::Folder);
         add("Show what he did", false, Do::Log);
@@ -78,6 +83,11 @@ impl Panel {
             }
             Do::Steps => {
                 self.pages.config.steps ^= true;
+                self.kept();
+                self.leaf(false)
+            }
+            Do::Calm => {
+                self.pages.config.overdrive = false;
                 self.kept();
                 self.leaf(false)
             }

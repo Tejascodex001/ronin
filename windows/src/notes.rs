@@ -449,7 +449,7 @@ fn change(h: &mut Hands, a: &Args, dir: &Path, me: &str) -> String {
         1 => "Mark this as done?".to_string(),
         n => format!("Mark these {n} as done?"),
     };
-    if !h.front.confirm(&title, &ask.join("\n\n"), false) {
+    if !h.ask(&title, &ask.join("\n\n"), false) {
         return NO.into();
     }
     h.front.step(&if picks.is_empty() { "Adding to your notes".to_string() } else { format!("Ticking off {}", picks.len()) });

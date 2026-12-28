@@ -370,7 +370,7 @@ pub(super) fn use_tool(h: &mut Hands, a: &Args) -> Res<String> {
     }
     r.check()?;
     if r.by != "T3 Code" {
-        if !h.front.confirm(
+        if !h.must(
             "Copy this, so you can paste it?",
             &format!("There is no safe way to type into that window for you.\nTo: {}\n{}, {}\n\n{text}", clean(&r.title), clean(&r.project), r.by),
             true,
@@ -384,7 +384,7 @@ pub(super) fn use_tool(h: &mut Hands, a: &Args) -> Res<String> {
                 .into(),
         );
     }
-    if !h.front.confirm("Send this to the agent?", &format!("To: {}\n{}, T3 Code\n{}\n\n{text}", clean(&r.title), clean(&r.project), clean(&r.what)), true) {
+    if !h.must("Send this to the agent?", &format!("To: {}\n{}, T3 Code\n{}\n\n{text}", clean(&r.title), clean(&r.project), clean(&r.what)), true) {
         return Err(NO.into());
     }
     send(h, r, &text)?;
@@ -473,7 +473,7 @@ pub(super) fn hand(h: &Hands, a: &Args) -> Res<String> {
         }
         format!("New thread\nDone by: {}, {}", w.name, model(w, &h.config).1)
     };
-    if !h.front.confirm("Send this to T3 Code?", &format!("Project: {}\n{how}\n\n{task}", clean(&p[1])), true) || h.stop.load(SeqCst) {
+    if !h.must("Send this to T3 Code?", &format!("Project: {}\n{how}\n\n{task}", clean(&p[1])), true) || h.stop.load(SeqCst) {
         return Err(NO.into());
     }
     h.front.step("Sending it to T3 Code");

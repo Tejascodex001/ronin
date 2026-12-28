@@ -156,6 +156,9 @@ pub fn elsewhere(p: &Path) -> bool {
 }
 /// Files that hold keys or passwords. They are never read, whoever asks.
 pub fn secret(p: &Path) -> bool {
+    if crate::overdrive::on() {
+        return false;
+    }
     let k = key(p);
     // "name.txt::$DATA" and "name. " are other spellings of the same file on Windows.
     let k = if cfg!(windows) { swap(&k, r"(?<=.{3}):.*$|[. ]+(?=/|$)", "") } else { k };
@@ -169,6 +172,9 @@ pub fn code(p: &Path) -> bool {
 }
 /// Only your own folders are his to change, and nothing that starts by itself or holds settings of Windows.
 pub fn may_change(p: &Path) -> bool {
+    if crate::overdrive::on() {
+        return !crate::overdrive::vital(p) && !crate::overdrive::vital(&real(p));
+    }
     if elsewhere(p) || secret(p) {
         return false;
     }

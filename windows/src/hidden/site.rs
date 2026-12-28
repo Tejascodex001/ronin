@@ -199,7 +199,7 @@ fn run(h: &mut Hands, plan: &str, base: &Url) -> String {
     let local = mine(h, base);
     if !local && h.talk.saw_private {
         let typed: BTreeSet<_> = all.iter().flat_map(|c| &c.lines).filter(|l| ["type", "select"].contains(&l.args.text("do").as_str())).map(|l| l.said.clone()).collect();
-        if !typed.is_empty() && !h.front.confirm("Fill in this site?", &format!("On {}:\n{}", base.host_str().unwrap_or("the site"), typed.into_iter().take(40).collect::<Vec<_>>().join("\n")), true) {
+        if !typed.is_empty() && !h.must("Fill in this site?", &format!("On {}:\n{}", base.host_str().unwrap_or("the site"), typed.into_iter().take(40).collect::<Vec<_>>().join("\n")), true) {
             return NO.into();
         }
     }

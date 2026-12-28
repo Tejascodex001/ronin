@@ -93,7 +93,7 @@ pub fn act(h: &mut Hands, a: &Args) -> String {
             if let Some(g) = gone(&detail) {
                 return g;
             }
-            if !front.confirm(title, first(&detail, 3000), verb == "uninstall") {
+            if !h.ask(title, first(&detail, 3000), verb == "uninstall") {
                 return crate::tools::NO.into();
             }
             front.step(&format!("{doing} {}", if all { "all" } else { id }));

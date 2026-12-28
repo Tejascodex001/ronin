@@ -106,7 +106,7 @@ fn request(h: &mut Hands, a: &Args, dir: &Path, notes: &mut Vec<String>) -> Resu
         } else {
             let old = p.exists();
             let title = format!("{} {}?", if old { "Replace" } else { "Save" }, p.file_name().unwrap().to_string_lossy());
-            if !h.front.confirm(&title, &p.to_string_lossy(), old) {
+            if !h.ask(&title, &p.to_string_lossy(), old) {
                 return Err(NO.into());
             }
             fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -131,7 +131,7 @@ fn before_open(h: &Hands, q: &Value, before: &Value, new: bool) -> Result<(), St
     if let Some(p) = q["open"].as_str() {
         if !new
             && before["scene"]["unsaved"] == true
-            && !h.front.confirm(
+            && !h.ask(
                 &format!("Open {} in Blender?", Path::new(p).file_name().unwrap().to_string_lossy()),
                 "The scene that is open now has changes that were not saved. They would be lost.",
                 true,
@@ -147,7 +147,7 @@ fn build(h: &mut Hands, a: &Args, exe: &Path, dir: &Path) -> Result<String, Stri
     let mut notes = vec![];
     let q = request(h, a, dir, &mut notes)?;
     if !h.talk.okayed.contains("build in Blender") {
-        if !h.front.confirm("Let me build in Blender?", &format!("What is in the scene goes to {}.", h.mind.name), false) {
+        if !h.ask("Let me build in Blender?", &format!("What is in the scene goes to {}.", h.mind.name), false) {
             return Err(NO.into());
         }
         h.talk.okayed.insert("build in Blender".into());

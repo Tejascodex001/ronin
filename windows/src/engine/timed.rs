@@ -38,7 +38,7 @@ impl Room {
         let stage = Arc::new(Stage { events, asks: self.crew.asks.clone(), stop: stop.clone(), crew: None, side: Some((id, p.title())), plans: None, alone: true });
         crate::tools::Front::step(&*stage, "Working");
         let mut hands = Hands::new(stop.clone(), self.crew.shell.clone(), stage.clone(), c, self.crew.make.clone());
-        hands.turn = self.crew.turn.clone();
+        (hands.turn, hands.free) = (self.crew.turn.clone(), self.crew.free.clone());
         let mut b = Brain::twin(hands, Arc::new(wire(&self.crew.shell, stop.clone(), Some(stage))), &Seed::default());
         let (mut more, texts) = plan::note(p, news);
         for (intro, t) in &texts {

@@ -104,7 +104,7 @@ pub fn refuse(h: &mut Hands, u: &Url) -> Option<String> {
         return None;
     }
     if wall::inside(u.host_str().unwrap_or(""), u.port_or_known_default().unwrap_or(80)) {
-        if !h.front.confirm("Test a page inside your network?", &format!("{u}\n\nI didn't start this server myself."), true) {
+        if !h.must("Test a page inside your network?", &format!("{u}\n\nI didn't start this server myself."), true) {
             return Some(NO.into());
         }
         h.tester.agreed.insert(place(u));
@@ -269,7 +269,7 @@ fn go(h: &mut Hands, a: &Args) -> Result<String, String> {
     if !local && h.talk.saw_private {
         let typed: Vec<String> = steps.iter().map(step).filter(|s| has(&s.text("do"), "^(?:type|select)$") || s.text("do").eq_ignore_ascii_case("press") && (s.text("keys") + &s.text("text")).chars().count() == 1)
             .map(|s| format!("{}: {}", if s.text("name").is_empty() { s.text("number") } else { s.text("name") }, first(&(s.body("text") + &s.body("keys")), 200))).collect();
-        if !typed.is_empty() && !h.front.confirm("Fill in this page?", &format!("On {}:\n{}", p.url.as_ref().and_then(|u| u.host_str()).unwrap_or("the page"), typed.join("\n")), true) {
+        if !typed.is_empty() && !h.must("Fill in this page?", &format!("On {}:\n{}", p.url.as_ref().and_then(|u| u.host_str()).unwrap_or("the page"), typed.join("\n")), true) {
             h.tester.put(p);
             return Err(NO.into());
         }

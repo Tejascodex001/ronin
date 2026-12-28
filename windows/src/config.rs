@@ -12,9 +12,35 @@ pub struct Mind {
     /// "openai" (chat completions, which nearly all speak) or "anthropic". "claude" and "chatgpt" go through a login, see login.rs.
     pub kind: String,
     /// Ask before every change in a window while this one answers.
-    pub careful: bool,
+    pub ask: Asks,
     /// It stays in the list, but nobody asks it.
     pub off: bool,
+}
+/// When he asks for a Yes while this brain answers.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Asks {
+    Never,
+    /// Deleting, sending, buying, unusual commands.
+    #[default]
+    Serious,
+    Always,
+}
+impl Asks {
+    pub const ALL: [Asks; 3] = [Asks::Never, Asks::Serious, Asks::Always];
+    pub fn id(self) -> &'static str {
+        match self {
+            Asks::Never => "never",
+            Asks::Serious => "serious",
+            Asks::Always => "always",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Asks::Never => "Never",
+            Asks::Serious => "Only for serious things",
+            Asks::Always => "Always",
+        }
+    }
 }
 /// Who does long jobs and programming.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -56,12 +82,14 @@ pub struct Config {
     /// The PC doesn't go to sleep while it listens for the phone.
     pub awake: bool,
     pub lend: bool,
+    /// He asks nothing and goes everywhere.
+    pub overdrive: bool,
     pub coder: String,
     pub coder_model: String,
 }
 impl Default for Config {
     fn default() -> Self {
-        Config { lend: false, coder: "claudeAgent".into(), coder_model: "claude-opus-5-6".into(), minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false, steps: true, pointer: 1.0, spot: None, listen: false, welcomed: false, coding: Strong::Ask, long: Strong::Ask, phone: false, awake: false }
+        Config { lend: false, overdrive: false, coder: "claudeAgent".into(), coder_model: "claude-opus-5-6".into(), minds: vec![], hotkey: "ctrl+alt+space".into(), careful: false, speak: false, startup: false, steps: true, pointer: 1.0, spot: None, listen: false, welcomed: false, coding: Strong::Ask, long: Strong::Ask, phone: false, awake: false }
     }
 }
 /// Ronin's own folder. RONIN_TRIAL puts it somewhere else for the tests.
@@ -91,7 +119,7 @@ impl Config {
         let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").trim().to_string();
         let minds = v["minds"].as_array().map_or(vec![], |a| {
             a.iter()
-                .map(|m| Mind { name: s(m, "name"), url: s(m, "url"), model: s(m, "model"), kind: Some(s(m, "kind")).filter(|k| ["anthropic", "claude", "chatgpt"].contains(&k.as_str())).unwrap_or("openai".into()), careful: m["careful"] == true || v["careful"] == true, off: m["on"] == false })
+                .map(|m| Mind { name: s(m, "name"), url: s(m, "url"), model: s(m, "model"), kind: Some(s(m, "kind")).filter(|k| ["anthropic", "claude", "chatgpt"].contains(&k.as_str())).unwrap_or("openai".into()), ask: Asks::ALL.into_iter().find(|a| m["ask"] == a.id()).unwrap_or(if m["careful"] == true || v["careful"] == true { Asks::Always } else { Asks::Serious }), off: m["on"] == false })
                 .filter(|m| !m.name.is_empty() && !m.url.is_empty())
                 .collect()
         });
@@ -101,16 +129,16 @@ impl Config {
             o if o["name"].is_string() => Strong::One { name: s(o, "name"), model: s(o, "model") },
             _ => Strong::Ask,
         };
-        Config { lend: v["lend"] == true, coder: v["coder"].as_str().map_or(d.coder, String::from), coder_model: v["coderModel"].as_str().map_or(d.coder_model, String::from), minds, coding: who("coding"), long: who("long"), phone: v["phone"] == true, awake: v["awake"] == true, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true && v["minds"].as_array().is_none_or(Vec::is_empty), speak: v["speak"] == true, startup: v["startup"] == true, steps: v["steps"] != false, pointer: v["pointer"].as_f64().map_or(if v["pointer"] == false { 0.0 } else { 1.0 }, |n| n.clamp(0.0, 4.0) as f32), spot: v["spot"][0].as_i64().zip(v["spot"][1].as_i64()).map(|(x, y)| (x as i32, y as i32)), listen: v["listen"] == true, welcomed: v["welcomed"].as_bool().unwrap_or(v["minds"].as_array().is_some_and(|l| !l.is_empty())) }
+        Config { lend: v["lend"] == true, overdrive: v["overdrive"] == true, coder: v["coder"].as_str().map_or(d.coder, String::from), coder_model: v["coderModel"].as_str().map_or(d.coder_model, String::from), minds, coding: who("coding"), long: who("long"), phone: v["phone"] == true, awake: v["awake"] == true, hotkey: v["hotkey"].as_str().map_or(d.hotkey, String::from), careful: v["careful"] == true && v["minds"].as_array().is_none_or(Vec::is_empty), speak: v["speak"] == true, startup: v["startup"] == true, steps: v["steps"] != false, pointer: v["pointer"].as_f64().map_or(if v["pointer"] == false { 0.0 } else { 1.0 }, |n| n.clamp(0.0, 4.0) as f32), spot: v["spot"][0].as_i64().zip(v["spot"][1].as_i64()).map(|(x, y)| (x as i32, y as i32)), listen: v["listen"] == true, welcomed: v["welcomed"].as_bool().unwrap_or(v["minds"].as_array().is_some_and(|l| !l.is_empty())) }
     }
     pub fn json(&self) -> Value {
-        let minds: Vec<Value> = self.minds.iter().map(|m| json!({"name": m.name, "url": m.url, "model": m.model, "kind": m.kind, "careful": m.careful, "on": !m.off})).collect();
+        let minds: Vec<Value> = self.minds.iter().map(|m| json!({"name": m.name, "url": m.url, "model": m.model, "kind": m.kind, "ask": m.ask.id(), "on": !m.off})).collect();
         let who = |s: &Strong| match s {
             Strong::Ask => Value::Null,
             Strong::Never => json!(false),
             Strong::One { name, model } => json!({"name": name, "model": model}),
         };
-        json!({"lend": self.lend, "coder": self.coder, "coderModel": self.coder_model, "minds": minds, "coding": who(&self.coding), "long": who(&self.long), "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup, "steps": self.steps, "pointer": self.pointer, "spot": self.spot.map(|s| [s.0, s.1]), "listen": self.listen, "welcomed": self.welcomed, "phone": self.phone, "awake": self.awake})
+        json!({"lend": self.lend, "overdrive": self.overdrive, "coder": self.coder, "coderModel": self.coder_model, "minds": minds, "coding": who(&self.coding), "long": who(&self.long), "hotkey": self.hotkey, "careful": self.careful, "speak": self.speak, "startup": self.startup, "steps": self.steps, "pointer": self.pointer, "spot": self.spot.map(|s| [s.0, s.1]), "listen": self.listen, "welcomed": self.welcomed, "phone": self.phone, "awake": self.awake})
     }
     pub fn load() -> Config {
         std::fs::read_to_string(dir().join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).map_or(Config::default(), |v| Config::from(&v))
@@ -137,14 +165,14 @@ mod tests {
     #[test]
     fn what_is_kept_comes_back() {
         let m = |n: &str| Mind { name: n.into(), url: "https://a.b/v1".into(), model: "x".into(), kind: "openai".into(), ..Default::default() };
-        let c = Config { minds: vec![m("A"), Mind { off: true, careful: true, ..m("B") }], pointer: 0.5, spot: Some((-20, 900)), listen: true, welcomed: true, ..Default::default() };
+        let c = Config { minds: vec![m("A"), Mind { off: true, ask: Asks::Never, ..m("B") }], pointer: 0.5, spot: Some((-20, 900)), listen: true, welcomed: true, ..Default::default() };
         assert_eq!(Config::from(&c.json()), c);
     }
     #[test]
     fn an_older_file_is_understood() {
         let l = json!([{"name": "A", "url": "https://a.b", "model": "x"}]);
         let c = Config::from(&json!({"minds": l, "careful": true, "pointer": false}));
-        assert!(c.minds[0].careful && !c.careful && !c.minds[0].off && c.welcomed);
+        assert!(c.minds[0].ask == Asks::Always && !c.careful && !c.minds[0].off && c.welcomed);
         assert_eq!((c.pointer, c.spot), (0.0, None));
         assert_eq!(Config::from(&json!({"pointer": true})).pointer, 1.0);
         assert!(!Config::from(&json!({})).welcomed);

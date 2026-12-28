@@ -254,6 +254,8 @@ struct Crew {
     events: Mutex<Sender<Event>>,
     asks: Arc<Asks>,
     turn: Arc<Mutex<()>>,
+    /// Overdrive is on. All jobs look here, so switching it off counts at once.
+    free: Arc<AtomicBool>,
     list: Mutex<Vec<Side>>,
     count: AtomicU64,
     /// What they found, for the brain at hand to know with your next question.
@@ -306,7 +308,7 @@ impl Crew {
                 let stage = Arc::new(Stage { events, asks: crew.asks.clone(), stop: stop.clone(), crew: None, side: Some((id, title)), plans: None, alone: false });
                 stage.step("Working");
                 let mut hands = Hands::new(stop.clone(), crew.shell.clone(), stage.clone(), c, crew.make.clone());
-                hands.turn = crew.turn.clone();
+                (hands.turn, hands.free) = (crew.turn.clone(), crew.free.clone());
                 let mut b = Brain::twin(hands, Arc::new(wire(&crew.shell, stop.clone(), Some(stage))), &seed);
                 let a = answer(&mut b, &seed.job, seed.yours, &side::note(&main), true);
                 crew.over(id, &seed.job, a, b.hands.talk.saw_outside);
@@ -443,7 +445,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
     let shared = Arc::new(Shared::default());
     let nudges = Arc::new(Mutex::new(Vec::<String>::new()));
     let asks = Arc::new(Asks::default());
-    let crew = Arc::new(Crew { shell: shell.clone(), make: make.clone(), events: Mutex::new(tx.clone()), asks: asks.clone(), turn: Default::default(), list: Default::default(), count: Default::default(), told: Default::default(), config });
+    let crew = Arc::new(Crew { shell: shell.clone(), make: make.clone(), events: Mutex::new(tx.clone()), asks: asks.clone(), turn: Default::default(), free: Arc::new(AtomicBool::new(config().overdrive)), list: Default::default(), count: Default::default(), told: Default::default(), config });
     let plans = Keeper::new(file, crew.clone(), shared.clone());
     let stage = Arc::new(Stage { events: Mutex::new(tx), asks: asks.clone(), stop: stop.clone(), crew: Some(crew.clone()), side: None, plans: Some(plans.clone()), alone: false });
     let keeper = plans.clone();
@@ -460,7 +462,7 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                 let b = brain.get_or_insert_with(|| {
                     s.reload.store(false, SeqCst);
                     let mut hands = Hands::new(halt.clone(), sh.clone(), st.clone(), config(), make.clone());
-                    hands.turn = cr.turn.clone();
+                    (hands.turn, hands.free) = (cr.turn.clone(), cr.free.clone());
                     Brain::new(hands, Arc::new(wire(&sh, halt.clone(), Some(st.clone()))), n.clone())
                 });
                 let mut next = match job {
@@ -598,7 +600,14 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                             let _ = jobs.send(Job::Wake);
                         }
                     }
-                    Order::Reload => { lend(&mut door); shared.reload.store(true, SeqCst) }
+                    Order::Reload => {
+                        let on = config().overdrive;
+                        if crew.free.swap(on, SeqCst) != on {
+                            trail::add(if on { "OVERDRIVE ON" } else { "OVERDRIVE OFF" });
+                        }
+                        lend(&mut door);
+                        shared.reload.store(true, SeqCst)
+                    }
                     Order::Check { mind, key, how } => {
                         let (stage, shell) = (stage.clone(), shell.clone());
                         let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {

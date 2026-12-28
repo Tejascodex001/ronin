@@ -68,6 +68,13 @@ impl One {
         let _ = c.kill();
         let _ = c.wait();
         drop(c);
+        // Windows ends what the command started a moment later, and until then its port is still open.
+        for _ in 0..40 {
+            if !self.tree.alive() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         all().retain(|s| !Arc::ptr_eq(s, self));
     }
 }
@@ -153,7 +160,7 @@ fn start(h: &mut Hands, a: &Args, port: Option<u16>) -> String {
     let this = format!("server {}\n{c}{}", paths::key(&dir), if network { "\nnetwork" } else { "" });
     if !h.talk.okayed.contains(&this) || !why.is_empty() {
         let t = format!("{why}{} It stops with this talk.\n\n{c}\n\nIn {}", if network { "Any device on your network could open it while it runs." } else { "Only this PC can reach it." }, paths::short(&dir));
-        if !h.front.confirm(if network { "Start a server that others can reach?" } else { "Start this server?" }, &t, true) {
+        if !h.must(if network { "Start a server that others can reach?" } else { "Start this server?" }, &t, true) {
             return NO.into();
         }
         h.talk.okayed.insert(this);
@@ -313,7 +320,8 @@ mod tests {
         let q = free();
         let r = go(serde_json::json!({"action": "start", "command": format!("{py} -I -m http.server {q}"), "folder": dir}));
         assert!(r.contains("I stopped it, because it let every device on the network in"), "{r}");
-        assert!(std::net::TcpStream::connect(("127.0.0.1", q)).is_err());
+        let shut = |p: u16| (0..20).any(|_| std::net::TcpStream::connect(("127.0.0.1", p)).is_err() || { std::thread::sleep(Duration::from_millis(100)); false });
+        assert!(shut(q));
         // One that breaks says why.
         let r = go(serde_json::json!({"action": "start", "command": format!("{py} -c \"raise SystemExit('no such thing')\""), "folder": dir}));
         assert!(r.contains("It stopped right away, exit code 1.") && r.contains("no such thing"), "{r}");
@@ -322,7 +330,7 @@ mod tests {
         assert!(call(&mut h, "run_command", &Args(serde_json::json!({"command": c, "folder": dir}))).contains("use local_server"));
         // The end of the job by a stop is its end too.
         end(Some(&h.stop));
-        assert!(!mine(&u) && std::net::TcpStream::connect(("127.0.0.1", p)).is_err());
+        assert!(!mine(&u) && shut(p));
         let _ = std::fs::remove_dir_all(d);
     }
 }

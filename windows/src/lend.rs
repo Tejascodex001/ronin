@@ -282,7 +282,7 @@ impl Guest {
                     h.config.careful = true;
                     h.picture = None;
                     if !self.yes {
-                        self.yes = h.front.confirm(
+                        self.yes = h.must(
                             &format!("Let {who} use apps on your PC?"),
                             "It connected to Ronin and wants to see and click in your apps. It has to ask for each app, and before it sends, buys or deletes.",
                             true,

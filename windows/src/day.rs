@@ -279,7 +279,7 @@ pub fn add(h: &mut Hands, a: &Args) -> String {
     let when = if whole { format!("{}, the whole day", day_name(start, &zone)) } else { format!("{}, {} to {}", day_name(start, &zone), clock(start, &zone), clock(end, &zone)) };
     let l = links(&*h.shell);
     if !NONE.load(SeqCst) && outlook::here() {
-        if !h.front.confirm("Add this to your calendar?", &format!("{title}\n{when}{}{}", if often.is_empty() { String::new() } else { format!(", {often}") }, if e.place.is_empty() { String::new() } else { format!("\n{}", e.place) }), false) {
+        if !h.ask("Add this to your calendar?", &format!("{title}\n{when}{}{}", if often.is_empty() { String::new() } else { format!(", {often}") }, if e.place.is_empty() { String::new() } else { format!("\n{}", e.place) }), false) {
             return NO.into();
         }
         h.front.step("Adding to your calendar");
@@ -346,7 +346,7 @@ pub fn change(h: &mut Hands, a: &Args) -> String {
     let who = if e.guests.is_empty() { String::new() } else { format!("\n\nWith {}. They get a message about it.", e.guests.iter().take(6).cloned().collect::<Vec<_>>().join(", ")) };
     let which = if !e.repeats { "" } else if all { "\nAll of them, past ones too" } else { "\nOnly this one" };
     let when = format!("{} {}", day_name(e.start, &zone), clock(e.start, &zone));
-    if !h.front.confirm(&format!("{} {was}?", if off { "Cancel" } else { "Change" }), &format!("{when}{}{which}{who}", if off { String::new() } else { format!("\n{}", says.join(", ")) }), off || !e.guests.is_empty()) {
+    if !h.ask(&format!("{} {was}?", if off { "Cancel" } else { "Change" }), &format!("{when}{}{which}{who}", if off { String::new() } else { format!("\n{}", says.join(", ")) }), off || !e.guests.is_empty()) {
         return NO.into();
     }
     h.front.step(&format!("{} {was}", if off { "Cancelling" } else { "Changing" }));
@@ -514,7 +514,7 @@ pub fn reminders(h: &mut Hands, a: &Args) -> String {
             return format!("Nothing was ticked: {} is not in the last list under that number. Read them first.", bad.join(", "));
         }
         let names: Vec<_> = hit.iter().map(|r| r.text.clone()).collect();
-        if !h.front.confirm(&if hit.len() == 1 { "Tick off this reminder?".to_string() } else { format!("Tick off these {} reminders?", hit.len()) }, &names.join("\n"), false) {
+        if !h.ask(&if hit.len() == 1 { "Tick off this reminder?".to_string() } else { format!("Tick off these {} reminders?", hit.len()) }, &names.join("\n"), false) {
             return NO.into();
         }
         h.front.step("Ticking off");

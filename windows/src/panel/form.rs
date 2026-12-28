@@ -95,7 +95,7 @@ impl Lay<'_> {
         let push = |t: &str, fill: Color, ink: Color, menu: bool| bit(Kind::Push, r, t, f, Dress::Push { fill, ink, back, round: self.p(6), sign: None, menu });
         let act = |a: &Option<crate::pages::Act>| a.clone().map_or(What::Nothing, What::Act);
         let b = match x {
-            Part::Switch(on, a) => Bit { what: What::Act(a.clone()), ..bit(Kind::Turn, r, title, f, Dress::Turn { on: *on, fill: if *on { p.accent } else { p.off }, knob: p.knob, back }) },
+            Part::Switch(on, a) => Bit { what: What::Act(a.clone()), ..bit(Kind::Turn, r, title, f, Dress::Turn { on: *on, fill: if !*on { p.off } else if matches!(a, crate::pages::Act::Overdrive(_)) { p.orange } else { p.accent }, knob: p.knob, back }) },
             Part::Pick(v, l) => Bit { what: What::Menu(v.clone(), l.clone()), ..bit(Kind::Push, r, &if title.is_empty() { v.clone() } else { format!("{title}: {v}") }, f, Dress::Pick { value: v.clone(), ink: p.ink, back, circle: p.push }) },
             Part::Menu(t, l) => Bit { what: What::Menu(String::new(), l.clone()), grey: l.is_empty(), ..push(t, p.push, p.ink, true) },
             Part::More(t, l) => Bit { what: What::Menu(String::new(), l.clone()), ..bit(Kind::Push, r, t, f, Dress::Icon { sign: Sign::Dots, ink: p.quiet, back, side: 17 }) },

@@ -90,6 +90,15 @@ impl Mirror {
         }
     }
 }
+impl Mirror {
+    /// The phone shows whether he asks at all.
+    pub fn free(&self, on: bool) {
+        lock(&self.view).overdrive = on;
+        if let Some(p) = self.phone() {
+            p.changed()
+        }
+    }
+}
 impl Host for Mirror {
     fn snapshot(&self) -> Snapshot {
         let mut v = lock(&self.view).clone();

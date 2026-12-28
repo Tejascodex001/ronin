@@ -196,6 +196,22 @@ impl Panel {
             end -= p(7) + w;
             Bit { key: Key::Id(STOP), ..bit(Kind::Push, (end, a.y, w, high), "Stop", face(110).bold(), Dress::Push { fill: skin.over(0.14), ink: skin.ink, back: base, round: p(11), sign: Some(Sign::Stop), menu: false }) }
         });
+        if self.pages.config.overdrive {
+            // Black on orange, as a warning. While he works only the flash, to leave room.
+            let orange = if skin.plain { skin.ink } else { (255, 159, 10) };
+            let (f, black) = (face(100).bold(), if skin.plain { skin.base } else { (0, 0, 0) });
+            let (tw, th) = measure("Overdrive", f, dpi, 9999);
+            let w = if self.working { p(23) } else { tw + p(12) };
+            end -= p(7) + w;
+            let h = th + p(4);
+            let y = a.y + (high - h) / 2;
+            a.shapes.push(Shape::Block((end, y, w, h), h / 2, orange));
+            if self.working {
+                a.shapes.push(Shape::Sign(Sign::Bolt, (end + (w - p(11)) / 2, y + (h - p(11)) / 2, p(11), p(11)), black));
+            } else {
+                a.say(FREE, "Overdrive", f, black, orange, (end + p(6), y + p(2), tw + p(2)), 1, false);
+            }
+        }
         let from = left + p(27);
         let line = measure("A", face(110).bold(), dpi, 9999).1;
         a.say(HEAD, &self.status(), face(110).bold(), skin.ink(0.6, base), base, (from, a.y + (high - line) / 2, end - p(7) - from), 1, false);

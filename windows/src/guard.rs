@@ -62,6 +62,9 @@ pub fn verdict(c: &str) -> Verdict {
     let c = swap(c, &message, "${1}text");
     // Looked at three times: as it is written, the way the shell will read it, and with every line for itself. "^" or "\" joins no lines in PowerShell, nor does a mark in a comment.
     let both = [swap(&c, r"\s+", " "), bare(&c), bare(&c.replace('\n', " \n"))];
+    if crate::overdrive::on() {
+        return crate::overdrive::forbidden(&both, full).map_or(Verdict::Run, Verdict::Block);
+    }
     if let Some(r) = BLOCKED.iter().find(|r| both.iter().any(|t| trips(t, &full(r.0)))) {
         return Verdict::Block(r.1);
     }

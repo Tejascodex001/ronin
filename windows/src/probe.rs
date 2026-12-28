@@ -1069,7 +1069,7 @@ fn panel(d: &mut WinDesk) -> Res<()> {
             bad.push(name.to_string());
         }
     };
-    for (name, f) in [("card", card as fn(&mut WinDesk, u64) -> Res<()>), ("list", list), ("side jobs", beside), ("file menu", about), ("pages", pages), ("brains", brains), ("service", service), ("phone", phone), ("links", links), ("closing", closing)] {
+    for (name, f) in [("card", card as fn(&mut WinDesk, u64) -> Res<()>), ("list", list), ("side jobs", beside), ("file menu", about), ("pages", pages), ("brains", brains), ("overdrive", overdrive), ("service", service), ("phone", phone), ("links", links), ("closing", closing)] {
         let r = f(d, id);
         step(name, r);
         // The next one finds the card open and nothing else in the way.
@@ -1226,6 +1226,37 @@ fn brains(d: &mut WinDesk, id: u64) -> Res<()> {
     let l = d.look(m)?;
     d.system("esc")?;
     ensure(l.items.iter().any(|i| i.name.starts_with("Use ")), "The menu doesn't offer the new brain.")
+}
+/// It goes on only after a question, shows on the card, and the menu ends it.
+fn overdrive(d: &mut WinDesk, id: u64) -> Res<()> {
+    const FREE: i32 = 34;
+    let w = settings(d, id)?;
+    page(d, w, "General")?;
+    ensure(all(d, w)?.contains("Let other agents use my PC through him"), "Other agents have no switch.")?;
+    page(d, w, "Safety")?;
+    let had: Vec<u64> = d.windows()?.iter().map(|x| x.id).collect();
+    let at = d.look(w)?.items.iter().find(|i| i.name == "Overdrive" && i.works).ok_or("Overdrive has no switch.")?.at;
+    d.press_at(w, at.0 + at.2 / 2, at.1 + at.3 / 2, Press::Once)?;
+    let start = Instant::now();
+    let q = loop {
+        if let Some(x) = d.windows()?.iter().find(|x| !had.contains(&x.id)) {
+            break x.id;
+        }
+        ensure(start.elapsed().as_secs() < 4, "Overdrive went on without a question.")?;
+        pause(60)
+    };
+    pause(300);
+    save(d, q, "overdrive-ask")?;
+    ensure(part(id, FREE)?.is_empty(), "It counted before the Yes.")?;
+    tap(d, q, "Turn on")?;
+    pause(300);
+    save(d, w, "overdrive")?;
+    d.keys(w, "esc")?;
+    wait(id, FREE, "Overdrive")?;
+    save(d, id, "overdrive-card")?;
+    menu(d, id, "Turn Overdrive off")?;
+    pause(300);
+    ensure(part(id, FREE)?.is_empty(), "The menu did not end it.")
 }
 /// A service that needs a little setup: its lines are open, and the first field waits.
 fn service(d: &mut WinDesk, id: u64) -> Res<()> {

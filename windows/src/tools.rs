@@ -1,7 +1,7 @@
 //! What he can do. Every act of a brain goes through `call`: first the rules, then a question when one is due, then the act.
 use serde_json::{json, Map, Value};
 
-use crate::config::{self, Config, Mind, Strong};
+use crate::config::{self, Asks, Config, Mind, Strong};
 use crate::desk::{Desk, Res, Shell};
 use crate::guard::{self, Verdict};
 use crate::outside::{self, Fine};
@@ -10,7 +10,7 @@ use crate::talk::Talk;
 use crate::text::{first, has, letters, Args};
 use crate::web::{self, Web};
 use crate::wire::Stop;
-use crate::{check, commands, everyday, files, paths, switch};
+use crate::{check, commands, everyday, files, overdrive, paths, switch};
 use std::collections::HashSet;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -225,6 +225,10 @@ pub struct Hands {
     pub next: Option<Next>,
     /// The job was handed on once. It isn't handed on again.
     pub handed: bool,
+    /// Overdrive is on. The settings can end it in the middle of a job.
+    pub free: Arc<std::sync::atomic::AtomicBool>,
+    /// What this step does was held against your words already.
+    weighed: bool,
     /// You named the brain at work yourself, so it keeps the job.
     pub picked: bool,
     /// Kinds of jobs for which you picked nobody. Not asked again in this talk.
@@ -249,11 +253,36 @@ pub struct Hands {
 }
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
-        Hands { guest: None, apps: HashSet::new(), agents: vec![], stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, picked: false, stay: vec![], todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), android: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
+        let free = Arc::new(std::sync::atomic::AtomicBool::new(config.overdrive));
+        Hands { free, weighed: false, guest: None, apps: HashSet::new(), agents: vec![], stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, picked: false, stay: vec![], todos: Default::default(), way: Default::default(), research: Default::default(), tabs: vec![], day: Default::default(), android: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// You want to be asked before every change.
     pub fn careful(&self) -> bool {
-        self.config.careful || self.mind.careful
+        !self.free() && (self.config.careful || self.mind.ask == Asks::Always)
+    }
+    /// Overdrive, for this job, and not for other agents.
+    pub fn free(&self) -> bool {
+        self.guest.is_none() && self.free.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    /// Whether a question comes at all. `always`: whatever is set for the brain, and only Overdrive skips it.
+    fn needs(&self, title: &str, serious: bool, always: bool) -> bool {
+        if self.free() {
+            crate::trail::add(&format!("  overdrive, not asked: {title}"));
+            return false;
+        }
+        // Text from elsewhere may have put him up to something serious that you never spoke of. Files, commands and links were weighed one by one already.
+        let planted = serious && self.talk.saw_outside && !self.weighed && !outside::told(&self.talk.wish);
+        always || planted || self.guest.is_some() || self.config.careful || self.mind.ask != Asks::Never
+    }
+    fn stopped(&self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    /// Asks before he acts, unless you said he needn't.
+    pub fn ask(&self, title: &str, detail: &str, serious: bool) -> bool {
+        if self.needs(title, serious, false) { self.front.confirm(title, detail, serious) } else { !self.stopped() }
+    }
+    pub fn must(&self, title: &str, detail: &str, serious: bool) -> bool {
+        if self.needs(title, serious, true) { self.front.confirm(title, detail, serious) } else { !self.stopped() }
     }
     /// Made only when a window is needed for the first time.
     pub fn desk(&mut self) -> Res<&mut dyn Desk> {
@@ -315,7 +344,7 @@ impl Hands {
     }
     /// An address can carry your words to a stranger. So one that he made up is shown to you, once he has read something of yours.
     pub(crate) fn may_open(&mut self, u: &Url) -> bool {
-        if !self.talk.saw_private || outside::quoted(u, &self.talk) {
+        if self.free() || !self.talk.saw_private || outside::quoted(u, &self.talk) {
             return true;
         }
         let carries = outside::carries(u, &self.talk, false);
@@ -323,7 +352,7 @@ impl Hands {
             return true;
         }
         let why = if carries { "The address comes from the text I read, with something added to it:" } else { "I made up this address myself, after reading something of yours:" };
-        let ok = self.front.confirm("Open this link?", &format!("{why}\n{u}"), true);
+        let ok = self.must("Open this link?", &format!("{why}\n{u}"), true);
         if ok {
             self.known.insert(u.to_string());
         }
@@ -368,6 +397,8 @@ pub(crate) fn hits(r: &str) -> Vec<web::Hit> {
     r.lines().skip(1).filter_map(one).take(8).collect()
 }
 pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
+    let _free = overdrive::during(h.free());
+    h.weighed = outside::weighs(name);
     let t0 = std::time::Instant::now();
     if h.guest.is_some() {
         // Guest calls are private. No trail, learned steps or other tools.
@@ -382,8 +413,8 @@ pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
         }
     }
     let mut asked = false;
-    if let Fine::Ask { detail, keys } = outside::fine(name, a, &mut h.talk) {
-        if !h.front.confirm("Did you want this too?", &detail, true) {
+    if let (false, Fine::Ask { detail, keys }) = (h.free(), outside::fine(name, a, &mut h.talk)) {
+        if !h.must("Did you want this too?", &detail, true) {
             crate::trail::tool(name, a, outside::NO, t0.elapsed());
             return outside::NO.into();
         }
@@ -429,7 +460,7 @@ fn schedule(h: &mut Hands, a: &Args) -> Result<String, String> {
     }
     let (task, when) = (a.text("task"), k.words(&rule));
     // After reading outside text the wish may come from there, and a job that keeps coming back is worth a question.
-    if h.talk.saw_outside && !h.front.confirm("Schedule this?", &format!("{task}\n{when}{}", u.as_ref().map_or(String::new(), |u| format!("\nWatching {u}"))), false) {
+    if h.talk.saw_outside && !h.must("Schedule this?", &format!("{task}\n{when}{}", u.as_ref().map_or(String::new(), |u| format!("\nWatching {u}"))), false) {
         return Err(NO.into());
     }
     let mut seen = None;
@@ -462,7 +493,7 @@ fn schedules(h: &mut Hands, a: &Args) -> Result<String, String> {
         _ => return Err("Nothing was done: the action is list, pause, resume or delete.".into()),
     };
     let p = a.int("number").and_then(|n| k.get(u64::try_from(n).ok()?)).ok_or("Nothing was done: there is no job with that number. List them first.")?;
-    if !h.front.confirm(&format!("{name} this schedule?"), &p.title(), act == "delete") {
+    if !h.ask(&format!("{name} this schedule?"), &p.title(), act == "delete") {
         return Err(NO.into());
     }
     h.front.step("Changing the schedule");
@@ -691,7 +722,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         }
         "trash_file" => {
             // It can be taken out of the bin again, so nobody is asked twice. But the idea has to be the user's.
-            if !check::bins(&h.talk.asked) && !front.confirm("Put this into the Recycle Bin?", &format!("You didn't ask for this.\n\n{}", at("path").display()), false) {
+            if !check::bins(&h.talk.asked) && !h.ask("Put this into the Recycle Bin?", &format!("You didn't ask for this.\n\n{}", at("path").display()), false) {
                 return NO.into();
             }
             front.step(&format!("Putting {} into the Recycle Bin", short(&at("path"))));
@@ -706,7 +737,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             if paths::secret(&p) {
                 return LOCKED.into();
             }
-            if guard::runs(&p) {
+            if guard::runs(&p) && !h.free() {
                 return format!("Opening that would run or install something, so the user must open it. It is at {}.", p.display());
             }
             front.step(&format!("Opening {}", short(&p)));
@@ -733,7 +764,8 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
             let this = format!("command {}\n{c}", paths::key(&dir));
             if !asked && (why.is_some() || !guard::reads(&c)) && !h.talk.okayed.contains(&this) {
                 let t = format!("{c}\n\nIn {}{}", paths::short(&dir), why.map_or(String::new(), |w| format!("\n{w}")));
-                if !front.command(&t) {
+                // A dangerous one is shown whatever is set. The others run in a sandbox on the Mac; here is none, so "Never" means it.
+                if !if h.needs("Run this command?", true, why.is_some()) { front.command(&t) } else { !h.stopped() } {
                     return NO.into();
                 }
                 // The same one once more, such as a test after a fix, needs no second Yes.
@@ -1008,6 +1040,23 @@ fn a_yes_ends_with_its_request() {
     h.hear("what time is it");
     call(&mut h, "run_command", &a);
     assert_eq!(front.0.load(SeqCst), 2);
+    // Set to never, an everyday command runs, and one that sends something is still shown.
+    let run = |h: &mut Hands, c: &str| {
+        h.hear("do it");
+        call(h, "run_command", &Args(json!({"command": c, "folder": dir.to_string_lossy()})))
+    };
+    h.mind.ask = Asks::Never;
+    run(&mut h, "mkdir two");
+    assert!(front.0.load(SeqCst) == 2 && dir.join("two").is_dir());
+    run(&mut h, "git push nowhere");
+    assert_eq!(front.0.load(SeqCst), 3);
+    // Overdrive asks nothing, and what would take the PC down stays shut. For another agent it doesn't count.
+    h.free.store(true, SeqCst);
+    run(&mut h, "git push nowhere");
+    assert_eq!(front.0.load(SeqCst), 3);
+    assert!(run(&mut h, "shutdown /s /t 0").contains("I don't run that") && !overdrive::on());
+    h.guest = Some("Codex".into());
+    assert!(!h.free());
     std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]

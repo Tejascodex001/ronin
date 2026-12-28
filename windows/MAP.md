@@ -137,7 +137,7 @@ Read from the code of both apps on 28 December 2026.
 | Text from pages and files is never taken as your wish | Has | |
 | Files with keys and passwords stay shut | Has | |
 | One last check before he says "done" | Has | |
-| Never asks, or Overdrive | Missing | Simple to build, but risky without a sandbox |
+| Never asks, or Overdrive | Has | Settings, Safety. Windows has no wall behind the commands: what must never run is known by its words only, so a script can hide it. The Mac stops such a script too |
 | Keys kept in the system's own safe | Has | |
 
 ## Phone

@@ -71,6 +71,8 @@ const NO: i32 = 14;
 const MIC: i32 = 15;
 const CLOSE: i32 = 16;
 const HEAD: i32 = 17;
+/// "Overdrive", while it is on.
+const FREE: i32 = 34;
 const ANSWER: i32 = 18;
 const HINT: i32 = 19;
 const HEARD: i32 = 20;
@@ -922,6 +924,7 @@ impl Panel {
             self.say("Cannot save settings.")
         }
         self.send(Order::Reload);
+        self.phones.free(self.pages.config.overdrive);
         if !self.pages.config.speak {
             win::voice::hush()
         }
@@ -1053,6 +1056,7 @@ pub fn run(link: Link) -> Res<()> {
         let spot = config.spot;
         let welcomed = config.welcomed;
         let mut pages = Pages::new(config, orders.clone(), std::sync::Arc::new(WinShell::new()));
+        phones.free(pages.config.overdrive);
         (pages.plans, pages.phones, pages.demo) = (plans, Some(phones.clone()), DEMO.load(Ordering::Relaxed));
         let mut panel = Panel {
             h,

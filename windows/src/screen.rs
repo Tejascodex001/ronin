@@ -30,6 +30,9 @@ pub(crate) fn person(t: &str) -> bool {
 pub(crate) fn closed(w: &Win) -> Option<&'static str> {
     let e = w.exe.to_lowercase();
     let e = e.as_str();
+    if crate::overdrive::on() {
+        return ["consent.exe", "credentialuibroker.exe", "logonui.exe"].contains(&e).then_some("Windows lets only the user work in that window.");
+    }
     if ["windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "openconsole.exe", "wt.exe", "wsl.exe", "mintty.exe", "bash.exe", "powershell_ise.exe", "putty.exe", "alacritty.exe", "wezterm-gui.exe", "hyper.exe"].contains(&e) {
         return Some("I don't type into terminals. Use run_command.");
     }
@@ -299,7 +302,7 @@ pub fn look(h: &mut Hands, a: &Args) -> String {
     if let Some(who) = &h.guest {
         let key = format!("{}:{}", w.exe, w.app);
         if w.exe.is_empty() || !h.apps.contains(&key) {
-            if !h.front.confirm(&format!("Let {who} use {}?", w.app), &format!("It will see this app and can work in it. {}", w.title), true) || stopped(h) { return NO.into() }
+            if !h.ask(&format!("Let {who} use {}?", w.app), &format!("It will see this app and can work in it. {}", w.title), true) || stopped(h) { return NO.into() }
             h.apps.insert(key);
         }
     }
@@ -407,7 +410,7 @@ fn hold(h: &mut Hands, title: &str, detail: &str, key: &str) -> bool {
     if h.guest.is_none() && h.screen.yes.contains(key) {
         return true;
     }
-    let ok = h.front.confirm(title, detail, true);
+    let ok = h.ask(title, detail, true);
     if ok && h.guest.is_none() && !grave(key) {
         h.screen.yes.insert(key.to_string());
     }
@@ -457,6 +460,9 @@ fn risky(h: &Hands, w: &Win, i: &Item) -> bool {
         return false;
     }
     let n = i.name.trim();
+    if h.free() {
+        return false;
+    }
     if h.careful() {
         return true;
     }
@@ -517,6 +523,9 @@ fn click(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     if person(&i.name) {
         return Err(FOR_USER.into());
     }
+    if crate::overdrive::no_tap(&i.name, &w) && h.free() {
+        return Err(crate::overdrive::NO_TAP.into());
+    }
     if h.guest.is_some() || how != Press::Right && risky(h, &w, &i) {
         let n = if i.name.is_empty() { "a button without a name".into() } else { format!("\"{}\"", first(&i.name, 80)) };
         let filled = filled(&h.screen.seen[&id]);
@@ -549,7 +558,7 @@ pub(crate) fn command_like(w: &Win, t: &str) -> bool {
 fn type_in(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
     let (id, w) = window(h)?;
     let text = a.body("text").replace("\r\n", "\n");
-    if command_like(&w, &text) {
+    if command_like(&w, &text) && !h.free() {
         return Err("I don't start programs from the address bar. Use open_app or run_command.".into());
     }
     let s = &h.screen.seen[&id];
@@ -557,7 +566,7 @@ fn type_in(h: &mut Hands, a: &Args, quiet: bool) -> Result<String, String> {
         Some(n) => Some(item(h, id, n)?),
         None => s.look.items.iter().find(|i| i.focused && i.writes).cloned(),
     };
-    if i.as_ref().is_some_and(|i| i.password) || i.is_none() && s.look.items.iter().any(|i| i.password && i.focused) {
+    if !h.free() && (i.as_ref().is_some_and(|i| i.password) || i.is_none() && s.look.items.iter().any(|i| i.password && i.focused)) {
         return Err(SECRET.into());
     }
     if h.guest.is_some() && !hold(h, &format!("Type this in {}?", w.app), &text, "") { return Err(NO.into()) }

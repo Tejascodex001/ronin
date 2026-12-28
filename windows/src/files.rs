@@ -61,10 +61,10 @@ pub(crate) fn encode(s: &str, k: Kind) -> Vec<u8> {
 }
 /// Why he may not even look there.
 pub(crate) fn closed(p: &Path) -> bool {
-    elsewhere(p) || secret(p) || {
+    !crate::overdrive::on() && (elsewhere(p) || secret(p) || {
         let r = real(p);
         elsewhere(&r) || secret(&r)
-    }
+    })
 }
 pub(crate) fn missing(p: &Path) -> String {
     let near = p.parent().and_then(|d| std::fs::read_dir(d).ok()).map_or(vec![], |d| {

@@ -176,7 +176,7 @@ impl Device {
             return Err(format!("The emulator {n} didn't start."));
         }
         if let Some(d) = phones.iter().position(|d| d.fits(on)).map(|i| phones.remove(i)) {
-            if !h.front.confirm("Use your real phone?", &format!("{} is a real phone, not an emulator. I would open apps on it, tap and type there.", d.name), true) {
+            if !h.must("Use your real phone?", &format!("{} is a real phone, not an emulator. I would open apps on it, tap and type there.", d.name), true) {
                 return Err(NO.into());
             }
             return Ok(d);
@@ -373,7 +373,7 @@ impl Phone {
         let mut said = String::new();
         let mut id = want.to_string();
         if let Some(p) = file {
-            if !h.front.confirm(&format!("Install this app on {}?", self.device.name), &p.to_string_lossy(), false) {
+            if !h.ask(&format!("Install this app on {}?", self.device.name), &p.to_string_lossy(), false) {
                 return Err(NO.into());
             }
             let name = p.file_name().unwrap().to_string_lossy();
@@ -480,7 +480,7 @@ pub fn work(h: &mut Hands, a: &Args) -> Answer<String> {
     let steps: Vec<_> = a.list("steps").into_iter().map(Args).collect();
     if !p.own && h.talk.saw_private {
         let typed = steps.iter().filter(|s| sensitive(s)).map(|s| format!("{}: {}", s.text("name"), first(&(s.body("text") + &s.body("keys")), 200))).collect::<Vec<_>>();
-        if !typed.is_empty() && !h.front.confirm("Type this into the app?", &format!("In {} on {}:\n{}", p.app, p.device.name, typed.join("\n")), true) {
+        if !typed.is_empty() && !h.must("Type this into the app?", &format!("In {} on {}:\n{}", p.app, p.device.name, typed.join("\n")), true) {
             return Err(NO.into());
         }
     }

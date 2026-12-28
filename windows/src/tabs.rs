@@ -125,7 +125,7 @@ pub fn act(h: &mut Hands, a: &Args) -> String {
         return r.map_or_else(failed, |_| format!("Now in front: {}.", name(&t.tab.name)));
     }
     let names: Vec<_> = f.iter().map(|t| name(&t.tab.name)).collect();
-    if !h.front.confirm(&if f.len() == 1 { "Close this tab?".to_string() } else { format!("Close these {} tabs?", f.len()) }, &names.join("\n"), false) {
+    if !h.ask(&if f.len() == 1 { "Close this tab?".to_string() } else { format!("Close these {} tabs?", f.len()) }, &names.join("\n"), false) {
         return NO.into();
     }
     h.front.step(&if f.len() == 1 { "Closing a tab".to_string() } else { format!("Closing {} tabs", f.len()) });

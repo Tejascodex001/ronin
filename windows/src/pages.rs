@@ -1,7 +1,7 @@
 //! The settings, page by page, with the same words as on the Mac: what stands on each one, and what a click does. How it is drawn is up to panel/form.rs, so all of this can be tried on any computer.
 use crate::address::{self, Place};
 use crate::art::Sign;
-use crate::config::{Config, Mind, Strong};
+use crate::config::{Asks, Config, Mind, Strong};
 use crate::desk::Shell;
 use crate::engine::{Event, How as Look, Keeper, Linking, Order, State};
 use crate::links::{self, known::{How, Known}, Wish};
@@ -177,7 +177,8 @@ pub enum Act {
     Hearing(Get),
     /// The brain on this PC.
     Own(Get),
-    Careful(String, bool),
+    Careful(String, Asks),
+    Overdrive(bool),
     Strong(Job, Strong),
     Coder(String),
     CoderModel(String),
@@ -212,7 +213,7 @@ pub enum Act {
     List,
     Save,
     Model(String),
-    Ask(bool),
+    Ask(Asks),
     More(bool),
     SignIn(login::Who),
     Again(String),
@@ -553,7 +554,7 @@ impl Pages {
         if let Some(cmd) = crate::lend::command().filter(|_| c.lend) {
             lend.extend([("Claude Code", "claude mcp add --scope user ronin -- "), ("Codex", "codex mcp add ronin -- "), ("Others: this command", "")].map(|(n, t)| row(n, "").with(button("Copy", Act::Copy(format!("{t}{cmd}"))))));
         }
-        l.push(group("Other agents", lend, "Each one needs your Yes when it starts and for every app, and he asks before anything is sent, bought or deleted. Your own requests come first, and Esc twice stops them. What they see goes to the company behind that agent."));
+        l.push(group("Other agents", lend, "Each one needs your Yes when it starts and for every app, and he asks before anything is sent, bought or deleted, in Overdrive too. Your own requests come first, and Esc twice stops them. What they see goes to the company behind that agent."));
         l
     }
     /// The free brain on this PC, with its download.
@@ -580,11 +581,13 @@ impl Pages {
         group("His hearing", [Some(r), self.trouble("hearing")].into_iter().flatten().collect(), &format!("Turns your speech into text. Then hold {} and talk.", keys(&self.config.hotkey)))
     }
     fn safety(&self) -> Vec<Group> {
-        let mut l: Vec<Row> = self.config.minds.iter().map(|m| row(format!("While {} answers", m.name), "").with(asks(m.careful, |v| Act::Careful(m.name.clone(), v)))).collect();
+        let mut l: Vec<Row> = self.config.minds.iter().map(|m| row(format!("While {} answers", m.name), "").with(asks(m.ask, |v| Act::Careful(m.name.clone(), v)))).collect();
         if l.is_empty() {
             l.push(quiet("Pick a brain first, on the Brain page."));
         }
-        vec![group("Ask me before he acts", l, "Each brain has its own setting. For one that belongs to a company, asking for serious things is a good start.\n\nSerious things: deleting, sending, buying, replacing files, and commands that change something.\n\nWhatever you pick, he always asks before opening a port, sending files away or running code straight from the internet. He never runs commands that could damage Windows, weaken its security or read your passwords.\n\nHe never opens password apps, and only reads your terminal windows.")]
+        let on = self.config.overdrive;
+        let foot = if on { "On, at your own risk. The settings below don't count while it is on. He still never shuts down or restarts the PC, erases a disk, or deletes Windows or a whole main folder such as Documents." } else { "For when his questions are in your way. Commands, files, apps, passwords, sending and buying: all without a question, at your own risk." };
+        vec![group("", vec![row("Overdrive", "He asks nothing and does everything you say.").on(on, Act::Overdrive)], foot), group("Ask me before he acts", l, "Each brain has its own setting. For one that belongs to a company, asking for serious things is a good start.\n\nSerious things: deleting, sending, buying, replacing files, and commands that change something.\n\nWhatever you pick, he always asks before opening a port, sending files away or running code straight from the internet. He never runs commands that could damage Windows, weaken its security or read your passwords.\n\nHe never opens password apps, and only reads your terminal windows.")]
     }
     fn voice(&self) -> Vec<Group> {
         vec![
@@ -901,7 +904,7 @@ impl Pages {
         if !own && !ours {
             privacy += " Keys are kept in the Credential Manager of Windows.";
         }
-        let mut last = vec![row("Ask me before he acts", "").with(asks(m.careful, Act::Ask))];
+        let mut last = vec![row("Ask me before he acts", "").with(asks(m.ask, Act::Ask))];
         if !own && !ours && service.is_none() {
             last.push(Row { fold: Some((self.more, Act::More(!self.more))), ..row("More", "") });
             if self.more {
@@ -1022,6 +1025,7 @@ impl Pages {
             Act::Sure(_) => {}
             Act::Remove(n) if !sure && self.config.minds.iter().any(|m| m.name == n && login::who(m).is_some()) => ask(format!("Remove {n}?"), "This PC is signed out of it. The account itself stays as it is.", "Remove", Act::Remove(n)),
             Act::Disconnect(id) if !sure => ask(format!("Disconnect {}?", links::items().iter().find(|i| i.id == id).map_or("", |i| &i.name)), "Its sign-in is deleted from this PC.", "Disconnect", Act::Disconnect(id)),
+            Act::Overdrive(true) if !sure => ask("Turn on Overdrive?".into(), "Ronin will run commands, change and delete files, send, buy and read anything on this PC without asking you. A wrong answer from a brain, or a web page or mail that tricks it, can lose your work or give away your passwords.\n\nOnly shutting down, restarting, erasing disks and deleting Windows or your main folders stay blocked. Those blocks catch the known ways, not every possible one.\n\nWhat happens is at your own risk.", "Turn on", Act::Overdrive(true)),
             Act::Own(Get::Drop) if !sure => ask("Delete the brain on this PC?".into(), "It can be downloaded again at any time.", "Delete", Act::Own(Get::Drop)),
             Act::Hearing(Get::Drop) if !sure => ask("Delete his hearing?".into(), "It can be downloaded again at any time.", "Delete", Act::Hearing(Get::Drop)),
             Act::Go(p) => self.turn(p),
@@ -1052,7 +1056,7 @@ impl Pages {
                     self.send(Order::Drop)
                 }
             }
-            Act::Careful(n, v) => self.mind(&mut d, &n, |m| m.careful = v),
+            Act::Careful(n, v) => self.mind(&mut d, &n, |m| m.ask = v),
             Act::Strong(j, s) => self.keep(&mut d, |c| j.set(c, s)),
             Act::Coder(id) => {
                 let fits = |l: &[(String, String)], now: &str| l.iter().find(|m| m.0 == now).or(l.first()).map(|m| m.0.clone());
@@ -1068,6 +1072,7 @@ impl Pages {
                 });
             }
             Act::CoderModel(m) => self.keep(&mut d, |c| c.coder_model = m),
+            Act::Overdrive(v) => self.keep(&mut d, |c| c.overdrive = v),
             Act::Lend(v) => self.keep(&mut d, |c| c.lend = v),
             Act::Teach => {
                 let heard: Vec<String> = self.at(Slot::Sounds).split(',').map(String::from).collect();
@@ -1175,7 +1180,7 @@ impl Pages {
                 }
             }
             Act::Model(m) => self.write(Slot::Model, &m),
-            Act::Ask(v) => self.mind.careful = v,
+            Act::Ask(v) => self.mind.ask = v,
             Act::More(v) => self.more = v,
             Act::Own2(v) if self.page == Brain => self.mind.kind = if v { "anthropic" } else { "openai" }.into(),
             Act::Own2(v) => self.program = v,
@@ -1455,9 +1460,8 @@ impl Pages {
 fn made(k: &Known) -> bool {
     !k.like.is_empty() && links::items().iter().any(|i| i.kind.starts_with(k.like))
 }
-fn asks(careful: bool, a: impl Fn(bool) -> Act) -> Part {
-    let l = ["Only for serious things", "Always"];
-    Part::Pick(l[careful as usize].into(), l.iter().enumerate().map(|(i, t)| (t.to_string(), Some(a(i == 1)))).collect())
+fn asks(now: Asks, a: impl Fn(Asks) -> Act) -> Part {
+    Part::Pick(now.name().into(), Asks::ALL.map(|x| (x.name().to_string(), Some(a(x)))).into())
 }
 /// "Used yesterday"
 fn used(seen: u64) -> String {
@@ -1613,8 +1617,14 @@ mod tests {
         assert_eq!(p.config.minds[1].name, "DeepSeek");
         p.act(Act::Use("One".into(), false));
         assert!(p.config.minds[0].off);
-        p.act(Act::Careful("One".into(), true));
-        assert!(p.config.minds[0].careful && !p.config.minds[1].careful);
+        p.act(Act::Careful("One".into(), Asks::Never));
+        assert!(p.config.minds[0].ask == Asks::Never && p.config.minds[1].ask == Asks::Serious);
+        // Overdrive goes on only after a clear Yes, and off at once.
+        assert!(matches!(&p.act(Act::Overdrive(true))[..], [Deed::Sure(..)]) && !p.config.overdrive);
+        p.act(Act::Sure(Box::new(Act::Overdrive(true))));
+        assert!(p.config.overdrive);
+        p.act(Act::Overdrive(false));
+        assert!(!p.config.overdrive);
         p.act(Act::Remove("One".into()));
         assert_eq!(p.config.minds.len(), 1);
         rx.try_iter().for_each(drop);

@@ -327,6 +327,10 @@ fn own(name: &str) -> Option<String> {
         _ => return None,
     })
 }
+/// You asked for something to be done, not only looked up or read.
+pub fn told(wish: &str) -> bool {
+    has(wish, r"\b(send|sent|reply|respond|answer (him|her|them)|messag\w*|text|mail|e-?mail|write|tell|ask|post|publish|share|submit|fill|apply|register|sign|book|reserve|order|buy|pay|purchase|check ?out|add|creat\w*|make|build|set|chang\w*|updat\w*|edit|fix|save|delet\w*|remov\w*|clean\w*|clear|trash|erase|empty|tidy|organi[sz]e|sort|move|rename|install|uninstall|call|ring|join|leave|invite|accept|decline|confirm|approve|forward|comment|follow|unfollow|(un)?subscribe|cancel|log (in|out)|upload|download|click|press|tap|type|merge|push|commit|deploy)\b")
+}
 pub fn weighs(name: &str) -> bool {
     ["write_file", "edit_file", "write_sheet", "write_document", "write_slides", "trash_file", "move_file", "run_command", "open_url"].contains(&name) || own(name).is_some()
 }
