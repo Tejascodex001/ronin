@@ -167,6 +167,10 @@ impl Screen {
     pub(crate) fn now(&self) -> Option<&Seen> {
         self.seen.get(&self.now?)
     }
+    /// Where he works: the site in a browser, else the program.
+    pub fn place(&self) -> String {
+        self.now().map_or(String::new(), |s| s.look.url.as_ref().filter(|_| everyday::browser(&s.look.win.exe)).and_then(|u| url::Url::parse(u).ok()).and_then(|u| crate::learn::site(&u)).unwrap_or_else(|| s.look.win.app.clone()))
+    }
     pub fn fresh(&mut self) {
         self.yes.clear();
     }

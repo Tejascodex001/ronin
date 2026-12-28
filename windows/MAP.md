@@ -54,8 +54,8 @@ Read from the code of both apps on 28 December 2026.
 | Circle things on the screen and explain | Has | |
 | His own pointer that shows where he goes | Has | Can be switched off at his icon |
 | Sharp eyes: finds things without a name by their looks | Missing | The same model runs on Windows; slow without a graphics card |
-| Learns the way that worked, and starts with it next time | Missing | Medium |
-| Know-how you teach him ("learn this") | Missing | Medium |
+| Learns the way that worked, and starts with it next time | Has | In plain text files, one for each program or site; ask "what have you learned?" |
+| Know-how you teach him ("learn this", "remember how to …") | Has | |
 | Record the screen | Missing | Medium |
 
 ## Browser and web

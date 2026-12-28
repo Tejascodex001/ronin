@@ -51,6 +51,8 @@ pub(super) enum Do {
     Forget(String),
     /// The text file with all he remembers.
     Known,
+    /// The folder with the ways that worked, one text file for each place.
+    Ways,
     Plan(Act, Line),
     Take(Found, String),
 }
@@ -112,6 +114,11 @@ fn plans(m: &Menu, k: Option<&std::sync::Arc<Keeper>>) {
 }
 fn memories(m: &Menu) {
     let all = tools::memories();
+    let ways = crate::learn::folder();
+    if ways.is_dir() {
+        m.add("What he learned by doing…", Do::Ways);
+        m.line();
+    }
     if all.is_empty() {
         return m.say("Nothing yet. Say \"remember that I like short answers\" and it shows up here.");
     }
@@ -348,6 +355,9 @@ impl Panel {
                 self.look_into(trail::file())
             }
             Do::Known => self.look_into(crate::config::dir().join("memory.md")),
+            Do::Ways => {
+                let _ = crate::desk::Shell::open_file(&win::WinShell::new(), &crate::learn::folder());
+            }
             Do::Forget(f) => {
                 if self.ask(&format!("Forget this?\n\n{f}")) {
                     if let Err(e) = tools::unlearn(&f) {

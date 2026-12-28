@@ -97,6 +97,14 @@ pub fn here() -> bool {
 pub fn size() -> String {
     format!("{} MB", (kind().file.size + ENGINE.size + GATE.size) / 1_000_000)
 }
+/// The parts of the engine that he needs, and the folder they came in. Every file for a processor stays: it picks the one that suits this computer.
+fn unpack(zip: &std::path::Path, new: &std::path::Path) -> Res<PathBuf> {
+    fetch::unzip(zip, new, &|n| {
+        let n = n.rsplit('/').next().unwrap_or("").to_lowercase();
+        n == "whisper-server.exe" || n == "whisper.dll" || n.ends_with(".dll") && (n.starts_with("ggml") || n.starts_with("libomp"))
+    })?;
+    [new.join("Release"), new.to_path_buf()].into_iter().find(|d| d.join("whisper-server.exe").is_file()).ok_or("The engine for hearing is not in its package.".into())
+}
 /// Fetches what is missing and tries it once. What is here already is not fetched again.
 pub fn get(stop: &Stop, tell: &mut dyn FnMut(String)) -> Res<()> {
     let (k, all) = (kind(), (kind().file.size + ENGINE.size + GATE.size) as f64);
@@ -113,13 +121,10 @@ pub fn get(stop: &Stop, tell: &mut dyn FnMut(String)) -> Res<()> {
         let (zip, new) = (dir().join("engine.zip"), dir().join("engine.new"));
         fetch::get(&ENGINE, &zip, stop, &mut far)?;
         let _ = std::fs::remove_dir_all(&new);
-        // Every file for a processor stays: it picks the one that suits this computer.
-        fetch::unzip(&zip, &new, &|n| {
-            let n = n.to_lowercase();
-            n == "whisper-server.exe" || n == "whisper.dll" || n.ends_with(".dll") && (n.starts_with("ggml") || n.starts_with("libomp"))
-        })?;
+        let from = unpack(&zip, &new)?;
         let _ = std::fs::remove_dir_all(engine());
-        std::fs::rename(&new, engine()).map_err(|e| format!("I can't put it in its place: {e}"))?;
+        std::fs::rename(&from, engine()).map_err(|e| format!("I can't put it in its place: {e}"))?;
+        let _ = std::fs::remove_dir_all(&new);
         let _ = std::fs::remove_file(&zip);
     }
     for (f, p) in [(&GATE, gate()), (&k.file, k.path())] {

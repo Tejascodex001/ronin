@@ -207,6 +207,8 @@ pub struct Hands {
     pub handed: bool,
     /// The to-dos he was shown, by number.
     pub todos: crate::notes::Seen,
+    /// What he does in this job, for learning the way.
+    pub way: crate::learn::Job,
     /// The page he tries out.
     pub tester: crate::hidden::Tester,
     /// The mouse and the keyboard. Jobs have them for one step, then it is the next one's turn.
@@ -217,7 +219,7 @@ pub struct Hands {
 }
 impl Hands {
     pub fn new(stop: Stop, shell: Arc<dyn Shell>, front: Arc<dyn Front>, config: Config, make: Maker) -> Hands {
-        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
+        Hands { stop, shell, front, config, talk: Talk::default(), screen: Screen::default(), kept: HashSet::new(), known: HashSet::new(), picture: None, eyes: true, room: 12_000, past: Past::default(), mind: Mind::default(), next: None, handed: false, todos: Default::default(), way: Default::default(), tester: Default::default(), turn: Default::default(), make, desk: None, web: None }
     }
     /// You want to be asked before every change.
     pub fn careful(&self) -> bool {
@@ -350,8 +352,11 @@ pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
         "notes_todo" => h.room * 3 + 2000,
         _ => h.room,
     };
+    let was = h.screen.place();
     let r = if HANDS.contains(&name) { h.step(|h| act(h, name, a, asked)).unwrap_or("Stopped before it was his turn. Nothing was done.".into()) } else { act(h, name, a, asked) };
     crate::trail::tool(name, a, &r, t0.elapsed());
+    let now = h.screen.place();
+    let known = h.way.saw(name, a, &r, &was, &now);
     things(name, a, &r).iter().for_each(|p| h.front.thing(p));
     if YOURS.contains(&name) {
         h.talk.saw_private = true;
@@ -363,7 +368,8 @@ pub fn call(h: &mut Hands, name: &str, a: &Args) -> String {
         }
     }
     let r = if letters(&r) > room { format!("{}\n[The rest is left out.]", first(&r, room - 400)) } else { r };
-    outside::mark(name, &r, room, &mut h.talk)
+    let r = outside::mark(name, &r, room, &mut h.talk);
+    known.map_or(r.clone(), |k| format!("{k}\n{r}"))
 }
 const APART: &str = "Nothing was done: only the talk in the panel can change the schedule, not a side job, a scheduled job or the command line.";
 fn schedule(h: &mut Hands, a: &Args) -> Result<String, String> {

@@ -269,6 +269,10 @@ impl Brain {
     /// A switch in what you just said. Gives back what to say when that was all, and the job that is left to do.
     pub fn turn(&mut self, said: &str) -> (Option<String>, String) {
         self.once = None;
+        let shell = self.hands.shell.clone();
+        if let Some(s) = self.hands.way.told(said, &*shell) {
+            return (Some(s), String::new());
+        }
         let minds = self.hands.config.minds.clone();
         let names = |l: &[Mind]| l.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ");
         let which = |l: &[Mind]| format!("Which one: {}? Say, for example, \"switch to {}\".", names(l), l[l.len() - 1].name);
@@ -335,6 +339,18 @@ impl Brain {
     }
     /// `yours`: these are your words, so they may allow something. `more` is the app's own note on them.
     pub fn work_on(&mut self, said: &str, yours: bool, more: &str) -> Answer {
+        if !yours {
+            return self.job(said, yours, more);
+        }
+        let known = self.hands.way.begin(&own(said));
+        let a = self.job(said, yours, &(more.to_string() + &known));
+        if a.ok && !self.halted() {
+            self.hands.way.end(&a.text);
+        }
+        self.hands.way.rest();
+        a
+    }
+    fn job(&mut self, said: &str, yours: bool, more: &str) -> Answer {
         if ago(self.last) > 600 && self.last.is_some() {
             let b = std::mem::take(&mut self.beside);
             self.forget();

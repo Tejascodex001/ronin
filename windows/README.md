@@ -54,6 +54,15 @@ He can install, update and remove programs through winget, the store for
 programs that Windows brings along. He shows you who made a program and
 where it comes from, and asks first.
 
+## He learns
+
+After a job that worked he writes down which way it went, without your names
+and texts, and starts with it the next time. Ask **what have you learned?**
+or say **forget what you learned about Excel**.
+
+Teach him yourself with **remember how to do the weekly report: open …**, or
+say **learn this** right after you explained something.
+
 ## What to expect
 
 Ronin can work with files, look up pages, use the clipboard and operate
@@ -82,6 +91,8 @@ these items if you no longer want their contents.
 - `%APPDATA%\Ronin` holds settings, remembered facts and brain preferences.
 - `%LOCALAPPDATA%\Ronin\brain` holds downloaded files, partial downloads and cached instructions.
 - `%LOCALAPPDATA%\Ronin\hearing` holds the speech model.
+- `%APPDATA%\Ronin\ways` holds what he learned: which way worked in which program,
+  and what you taught him. Names and texts of yours stay out of the first kind.
 - Windows Credential Manager holds keys under `Ronin/<name>`. Remove them under Windows Credentials.
 - `Ronin notes.md` in your Documents folder holds your notes. Keep a copy if you need them.
 
