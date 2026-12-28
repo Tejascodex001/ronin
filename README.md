@@ -22,6 +22,7 @@
   <img alt="macOS 26" src="https://img.shields.io/badge/macOS-26-222222?logo=apple&logoColor=white">
   <img alt="Apple chip, M1 or newer" src="https://img.shields.io/badge/Apple%20chip-M1%20or%20newer-222222">
   <img alt="Written in Swift" src="https://img.shields.io/badge/Swift-F05138?logo=swift&logoColor=white">
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-222222"></a>
   <img alt="Status: still being tested" src="https://img.shields.io/badge/status-still%20being%20tested-E96046">
 </p>
 
@@ -194,6 +195,10 @@ Ronin learned from three open projects. He took ideas from them, not code. Thank
 | [Opensky](https://github.com/saadkamal/opensky), by Saad Kamal and the Opensky contributors (MIT) | Its 25 everyday tasks showed what to fix: scrolling and tabs now happen at once, equal buttons are told apart, and nothing is paid for unasked. How it runs a small model on your own computer, one look and one step at a time, led to Ronin's private mode. |
 | [TerpPilot](https://github.com/OnlyTerp/TerpPilot), by OnlyTerp (Apache-2.0) | "Show numbers": a number on everything that can be pressed, so you can say the number. |
 
+## Built with Claude
+
+Ronin was developed with [Claude](https://claude.com/claude-code), Anthropic's AI. Every commit and every change in this repo was made with it. It is said here once, for all of them, so the commits don't repeat it one by one.
+
 ## Licence
 
-No licence has been chosen for Ronin yet. The parts made by others have their own, listed in [NOTICES.md](NOTICES.md).
+Ronin is free to use, change and share under the [MIT licence](LICENSE). The parts made by others have their own licences, listed in [NOTICES.md](NOTICES.md).
