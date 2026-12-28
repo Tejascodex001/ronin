@@ -292,7 +292,11 @@ impl Panel {
         if let Err(e) = self.board.show(a.bits, Sheet { back: base, shapes: a.shapes, look, ..Default::default() }) {
             eprintln!("{e}")
         }
-        self.place(tall)
+        self.place(tall);
+        // Painted at once, so nobody sees it half old and half new.
+        unsafe {
+            let _ = RedrawWindow(Some(self.h), None, None, RDW_UPDATENOW | RDW_ALLCHILDREN);
+        }
     }
     fn beside_him(&mut self, a: &mut Pile, left: i32, wide: i32) {
         let dpi = a.dpi as i32;
