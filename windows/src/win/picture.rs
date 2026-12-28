@@ -70,9 +70,24 @@ impl Automation {
         let before = self.read(id, false)?;
         let r = bounds(h)?;
         // PrintWindow is synchronous. A program can stop answering after our last check.
+        // One at a time, so a window that never answers costs one thread and not one for each try.
+        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        use std::sync::atomic::Ordering::SeqCst;
+        if BUSY.swap(true, SeqCst) {
+            return Err("The last picture is still being taken. Use look_at_window.".into());
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         thread::spawn(move || {
-            let _ = tx.send(pixels(id, r));
+            struct Done;
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    BUSY.store(false, SeqCst);
+                }
+            }
+            let done = Done;
+            let img = pixels(id, r);
+            drop(done);
+            let _ = tx.send(img);
         });
         let mut img = rx
             .recv_timeout(Duration::from_secs(3))

@@ -23,8 +23,12 @@ pub struct Talk {
 impl Talk {
     pub fn say(&mut self, t: &str) {
         self.asked = t.to_string();
-        self.wish.push('\n');
-        self.wish.push_str(&crate::paths::slashed(t));
+        let line = format!("\n{}", crate::paths::slashed(t));
+        // A request that is no quick one comes by twice, and is kept once.
+        if self.wish.ends_with(&line) {
+            return;
+        }
+        self.wish.push_str(&line);
         // In a talk without end the oldest words go. What he no longer knows you said, he asks about.
         if self.wish.len() > 2 * KEEP {
             // Cut between messages: half a word could name another site ("notevil.com" -> "evil.com").
@@ -40,16 +44,27 @@ impl Talk {
 mod tests {
     use super::*;
     #[test]
+    fn a_request_is_kept_once() {
+        let mut t = Talk::default();
+        for s in ["open x.com", "open x.com", "now y.com", "now y.com", "open x.com"] {
+            t.say(s);
+        }
+        assert_eq!(t.wish, "\nopen x.com\nnow y.com\nopen x.com");
+        // The end of another message is no repeat.
+        t.say("x.com");
+        assert!(t.wish.ends_with("\nopen x.com\nx.com"));
+    }
+    #[test]
     fn long_talks_forget_whole_messages() {
         for pad in 0..12 {
             let mut t = Talk::default();
             t.say(&"x".repeat(pad));
-            for _ in 0..12_000 {
-                t.say("notevil.com");
+            for i in 0..12_000 {
+                t.say(["notevil.com", "notevil.com "][i % 2]);
                 assert!(t.wish.len() <= 2 * KEEP);
             }
             assert!(t.wish.len() > KEEP - 20 && t.wish.starts_with('\n'));
-            assert!(t.wish[1..].split('\n').all(|l| l == "notevil.com" || l.chars().all(|c| c == 'x')));
+            assert!(t.wish[1..].split('\n').all(|l| l.trim_end() == "notevil.com" || l.chars().all(|c| c == 'x')));
             t.say(&"y".repeat(3 * KEEP));
             assert_eq!(t.wish, "");
         }

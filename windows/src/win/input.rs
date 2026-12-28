@@ -9,6 +9,17 @@ use std::{
 use windows::Win32::{System::SystemInformation::GetTickCount, UI::Input::KeyboardAndMouse::*};
 
 static LAST: AtomicU32 = AtomicU32::new(0);
+thread_local! {static HEED:RefCell<crate::wire::Stop>=RefCell::default();}
+/// From now on this thread sends nothing more once `stop` is set.
+pub(super) fn heed(stop: &crate::wire::Stop) {
+    HEED.with_borrow_mut(|h| *h = stop.clone())
+}
+pub(super) fn go() -> Res<()> {
+    if HEED.with_borrow(|h| h.load(Ordering::SeqCst)) {
+        return Err("Stopped.".into());
+    }
+    Ok(())
+}
 fn last_input() -> u32 {
     let mut info = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as _,
@@ -30,6 +41,7 @@ pub(super) fn foreground(h: HWND) -> Res<()> {
     Ok(())
 }
 pub(super) fn bring(h: HWND) -> Res<()> {
+    go()?;
     unsafe {
         if IsIconic(h).as_bool() {
             let _ = ShowWindowAsync(h, SW_RESTORE);
@@ -53,7 +65,9 @@ pub(super) fn bring(h: HWND) -> Res<()> {
     Err("Bring that window to the front first.".into())
 }
 fn send(h: Option<HWND>, events: &[INPUT]) -> Res<()> {
+    // Without a window it is the button that must come up again, stopped or not.
     if let Some(h) = h {
+        go()?;
         foreground(h)?
     }
     let n = unsafe { SendInput(events, size_of::<INPUT>() as _) };
@@ -171,6 +185,7 @@ fn mouse(flags: MOUSE_EVENT_FLAGS) -> INPUT {
     }
 }
 fn point(h: HWND, x: i32, y: i32) -> Res<()> {
+    go()?;
     foreground(h)?;
     unsafe {
         let hit = WindowFromPoint(POINT { x, y });

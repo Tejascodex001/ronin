@@ -357,6 +357,7 @@ impl Automation {
                     if v.CurrentIsReadOnly().map_err(err)?.as_bool() {
                         return Err("That field is read only.".into());
                     }
+                    input::go()?;
                     v.SetValue(&BSTR::from(content.as_str()))
                         .map_err(|_| "Cannot write to that field.")?;
                     return if secret {
@@ -368,6 +369,7 @@ impl Automation {
                 if let Ok(v) = el.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
                     UIA_LegacyIAccessiblePatternId,
                 ) {
+                    input::go()?;
                     if v.SetValue(&HSTRING::from(content)).is_ok() {
                         return if secret {
                             Ok(String::new())
@@ -428,6 +430,7 @@ impl Automation {
                     Way::Down => (no, down),
                 };
                 for _ in 0..pages {
+                    input::go()?;
                     p.Scroll(x, y).map_err(err)?
                 }
                 return Ok(());

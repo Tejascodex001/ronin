@@ -275,10 +275,12 @@ type Job = Box<dyn FnOnce(&mut Automation) + Send>;
 pub struct WinDesk {
     queue: Option<std::sync::mpsc::Sender<Job>>,
     pending: Option<std::sync::mpsc::Receiver<()>>,
+    stop: crate::wire::Stop,
 }
 impl WinDesk {
-    pub fn new() -> Self {
+    pub fn new(stop: crate::wire::Stop) -> Self {
         Self {
+            stop,
             queue: None,
             pending: None,
         }
@@ -286,7 +288,7 @@ impl WinDesk {
     // A provider may outlive the UIA timeout. Do not queue clicks behind a stalled read.
     fn call<T: Send + 'static>(
         &mut self,
-        limit: Option<Duration>,
+        limit: Duration,
         work: impl FnOnce(&mut Automation) -> Res<T> + Send + 'static,
     ) -> Res<T> {
         use std::sync::mpsc::*;
@@ -308,22 +310,35 @@ impl WinDesk {
         });
         let (tx, rx) = channel();
         let (done, finished) = channel();
+        // Set when nobody waits any more: a job that wakes up late must not type or click after all.
+        let off = crate::wire::Stop::default();
+        let given_up = off.clone();
         queue
             .send(Box::new(move |desk| {
-                let result = work(desk);
+                input::heed(&off);
+                let result = input::go().and_then(|_| work(desk));
                 let _ = done.send(());
                 let _ = tx.send(result);
             }))
             .map_err(|_| "Cannot reach Windows.")?;
-        match limit {
-            Some(timeout) => rx.recv_timeout(timeout).map_err(|_| {
+        let start = Instant::now();
+        loop {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(r) => return r,
+                Err(RecvTimeoutError::Disconnected) => return Err("Cannot reach Windows.".into()),
+                Err(_) => {}
+            }
+            let stopped = self.stop.load(std::sync::atomic::Ordering::SeqCst);
+            if stopped || start.elapsed() >= limit {
+                given_up.store(true, std::sync::atomic::Ordering::SeqCst);
                 self.pending = Some(finished);
-                "That window took too long to answer."
-            })?,
-            None => rx.recv().map_err(|_| "Cannot reach Windows.")?,
+                return Err(if stopped { "Stopped." } else { "That window took too long to answer. Look at it before you try again: part of it may have happened." }.into());
+            }
         }
     }
 }
+/// For a click or a page: far more than a healthy window needs.
+const ACT: Duration = Duration::from_secs(15);
 impl Desk for WinDesk {
     fn windows(&mut self) -> Res<Vec<Win>> {
         use windows::Win32::Graphics::Dwm::*;
@@ -340,35 +355,39 @@ impl Desk for WinDesk {
             .collect())
     }
     fn look(&mut self, id: u64) -> Res<Look> {
-        self.call(Some(Duration::from_millis(2500)), move |a| a.read(id, true))
+        self.call(Duration::from_millis(2500), move |a| a.read(id, true))
     }
     fn picture(&mut self, id: u64, side: u32) -> Res<Vec<u8>> {
-        self.call(Some(Duration::from_secs(8)), move |a| a.capture(id, side))
+        self.call(Duration::from_secs(8), move |a| a.capture(id, side))
     }
     fn press(&mut self, id: u64, item: u32, how: Press) -> Res<bool> {
-        self.call(None, move |a| a.activate(id, item, how))
+        self.call(ACT, move |a| a.activate(id, item, how))
     }
     fn press_at(&mut self, id: u64, x: i32, y: i32, how: Press) -> Res<bool> {
+        input::heed(&self.stop);
         input::click(id, x, y, how)
     }
     fn write(&mut self, id: u64, item: u32, text: &str, replace: bool) -> Res<String> {
         let text = text.to_owned();
-        self.call(None, move |a| a.fill(id, item, &text, replace))
+        self.call(ACT + Duration::from_millis(5 * text.len() as u64), move |a| a.fill(id, item, &text, replace))
     }
     fn type_text(&mut self, id: u64, text: &str) -> Res<()> {
+        input::heed(&self.stop);
         let h = check(id)?;
         input::bring(h)?;
         input::type_text(h, text)
     }
     fn keys(&mut self, id: u64, keys: &str) -> Res<()> {
+        input::heed(&self.stop);
         let h = check(id)?;
         input::bring(h)?;
         input::keys(Some(h), keys)
     }
     fn scroll(&mut self, id: u64, item: Option<u32>, way: Way, pages: u32) -> Res<()> {
-        self.call(None, move |a| a.move_page(id, item, way, pages))
+        self.call(ACT, move |a| a.move_page(id, item, way, pages))
     }
     fn drag(&mut self, id: u64, from: (i32, i32), to: (i32, i32)) -> Res<()> {
+        input::heed(&self.stop);
         input::drag(check(id)?, from, to)
     }
     fn front(&mut self, id: u64) -> Res<()> {
@@ -414,3 +433,36 @@ impl Desk for WinDesk {
     }
 }
 pub(crate) use shell::TRAY;
+
+#[test]
+fn a_hung_window_can_be_left() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let stop = crate::wire::Stop::default();
+    let mut d = WinDesk::new(stop.clone());
+    static LATE: AtomicBool = AtomicBool::new(false);
+    let job = |_: &mut Automation| {
+        thread::sleep(Duration::from_millis(1500));
+        // What every click and key asks first.
+        input::go()?;
+        LATE.store(true, SeqCst);
+        Ok(())
+    };
+    let (s, t) = (stop.clone(), Instant::now());
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        s.store(true, SeqCst)
+    });
+    assert_eq!(d.call(ACT, job).unwrap_err(), "Stopped.");
+    assert!(t.elapsed().as_millis() < 1000);
+    stop.store(false, SeqCst);
+    assert!(d.call(ACT, |_| Ok(())).unwrap_err().contains("still busy"));
+    thread::sleep(Duration::from_millis(1800));
+    // The next request works again, and the job that woke up late did nothing.
+    assert_eq!(d.call(ACT, |_| Ok(7)), Ok(7));
+    assert!(!LATE.load(SeqCst));
+    // The end of its time does the same.
+    assert!(d.call(Duration::from_millis(100), job).unwrap_err().contains("too long"));
+    thread::sleep(Duration::from_millis(1800));
+    assert_eq!(d.call(ACT, |_| Ok(7)), Ok(7));
+    assert!(!LATE.load(SeqCst));
+}

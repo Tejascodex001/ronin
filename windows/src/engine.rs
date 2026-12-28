@@ -244,7 +244,7 @@ pub fn start(shell: Arc<dyn Shell>, make: Maker) -> Res<Link> {
                                 // Read now and kept on the disk, so not even the first request waits for it.
                                 tell("Getting ready for the first request".into());
                                 crate::brain::first_read(&leave);
-                                Ok(())
+                                if leave.load(SeqCst) { Err(String::new()) } else { Ok(()) }
                             });
                             let (text, ok) = match r {
                                 Ok(_) => ("The brain on this PC is ready.".into(), true),
@@ -321,7 +321,7 @@ mod tests {
     }
     #[test]
     fn a_whole_talk() {
-        let l = start(Arc::new(Quiet), Box::new(|| Err("no windows here".into()))).unwrap();
+        let l = start(Arc::new(Quiet), Box::new(|_| Err("no windows here".into()))).unwrap();
         let hear = || l.events.recv_timeout(Duration::from_secs(10)).unwrap();
         for q in ["what's 6*7", "what is 10 / 4"] {
             l.orders.send(Order::Ask(q.into())).unwrap();

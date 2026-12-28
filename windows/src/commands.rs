@@ -14,6 +14,9 @@ const ROOM: usize = 13_000;
 struct Tree(std::os::windows::io::OwnedHandle);
 #[cfg(windows)]
 impl Tree {
+    fn free(&self) {
+        crate::served::free(&self.0);
+    }
     fn end(&self) {
         unsafe {
             let _ = windows::Win32::System::JobObjects::TerminateJobObject(windows::Win32::Foundation::HANDLE(std::os::windows::io::AsRawHandle::as_raw_handle(&self.0)), 1);
@@ -33,6 +36,7 @@ fn begin(p: &mut Command) -> Result<(Child, Tree), String> {
 struct Tree(u32);
 #[cfg(not(windows))]
 impl Tree {
+    fn free(&self) {}
     fn end(&self) {
         let _ = Command::new("/bin/kill").args(["-9", &format!("-{}", self.0)]).stderr(Stdio::null()).status();
     }
@@ -118,6 +122,7 @@ pub fn run(c: &str, dir: &Path, seconds: u64, stop: &Stop, step: &dyn Fn(&str)) 
         std::thread::sleep(Duration::from_millis(pause));
         pause = (pause * 2).min(100);
     };
+    tree.free();
     // A program left running in the background holds the line open; its words so far are enough.
     let late = Instant::now();
     while readers.iter().any(|r| !r.is_finished()) && late.elapsed() < Duration::from_millis(500) {
@@ -198,4 +203,35 @@ fn strips_ronin_env() {
     let cmd = if cfg!(windows) { "echo $env:RONIN_SECRET" } else { "printf '%s' \"$RONIN_SECRET\"" };
     let out = run(cmd, &std::env::temp_dir(), 10, &Stop::default(), &|_| {});
     assert!(!out.contains("hunter2"), "{out}");
+}
+
+/// A crash or a Quit closes the job. A command in its middle ends then, and what a finished command left running goes on.
+#[cfg(windows)]
+#[test]
+fn a_command_ends_with_ronin() {
+    let start = || {
+        let mut c = Command::new("ping.exe");
+        c.args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null());
+        crate::served::contained(&mut c, false).unwrap()
+    };
+    let ended = |c: &mut Child| {
+        let t = Instant::now();
+        while t.elapsed().as_secs() < 3 {
+            if c.try_wait().unwrap().is_some() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    };
+    let (mut child, job) = start();
+    assert!(child.try_wait().unwrap().is_none());
+    drop(job);
+    assert!(ended(&mut child), "still running");
+    let (mut child, job) = start();
+    crate::served::free(&job);
+    drop(job);
+    let gone = ended(&mut child);
+    let _ = child.kill();
+    assert!(!gone, "ended with a finished command");
 }

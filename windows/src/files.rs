@@ -284,7 +284,7 @@ pub fn edit(p: &Path, old: &str, new: &str, all: bool, kept: &mut HashSet<String
 fn main_folder(p: &Path) -> bool {
     let k = paths::key(&real(p));
     let h = paths::key(&real(&paths::home()));
-    p.parent().is_none() || k == h || !paths::under(&real(p), &real(&paths::home())) && k.matches('/').count() < 2 || ["desktop", "documents", "downloads", "pictures", "music", "videos", "movies", "onedrive", "applications", "public", "favorites", "contacts", "links", "saved games", "searches", "3d objects"].iter().any(|n| k == format!("{h}/{n}") || k.starts_with(&format!("{h}/onedrive")) && k.ends_with(&format!("/{n}")) && k[h.len()..].matches('/').count() == 2)
+    p.parent().is_none() || k == h || paths::MAIN.iter().any(|n| k == paths::key(&real(&paths::known(n)))) || !paths::under(&real(p), &real(&paths::home())) && k.matches('/').count() < 2 || ["desktop", "documents", "downloads", "pictures", "music", "videos", "movies", "onedrive", "applications", "public", "favorites", "contacts", "links", "saved games", "searches", "3d objects"].iter().any(|n| k == format!("{h}/{n}") || k.starts_with(&format!("{h}/onedrive")) && k.ends_with(&format!("/{n}")) && k[h.len()..].matches('/').count() == 2)
 }
 pub fn movefile(f: &Path, t: &Path) -> String {
     if !may_change(f) || !may_change(t) {

@@ -35,17 +35,9 @@ mod native {
             let handle =
                 CreateJobObjectW(None, None).map_err(|_| "Cannot make a job for the helper.")?;
             let job = OwnedHandle::from_raw_handle(handle.0);
-            if helper {
-                let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                SetInformationJobObject(
-                    handle,
-                    JobObjectExtendedLimitInformation,
-                    &info as *const _ as _,
-                    size_of_val(&info) as _,
-                )
+            // Should Ronin end first, all of it ends with him.
+            limit(&job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
                 .map_err(|_| "Cannot set up the helper job.")?;
-            }
             let mut child = cmd
                 .creation_flags(
                     (CREATE_SUSPENDED
@@ -65,6 +57,22 @@ mod native {
             }
             Ok((child, job))
         }
+    }
+    fn limit(job: &OwnedHandle, what: JOB_OBJECT_LIMIT) -> windows::core::Result<()> {
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = what;
+        unsafe {
+            SetInformationJobObject(
+                HANDLE(job.as_raw_handle()),
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as _,
+                size_of_val(&info) as _,
+            )
+        }
+    }
+    /// What the program started and left running may go on without us.
+    pub fn free(job: &OwnedHandle) {
+        let _ = limit(job, Default::default());
     }
     unsafe fn resume(pid: u32) -> bool {
         let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) else {
@@ -131,6 +139,11 @@ fn drain(mut pipe: io::PipeReader, tail: Arc<Mutex<Vec<u8>>>) {
 #[cfg(windows)]
 pub fn contained(cmd: &mut Command, helper: bool) -> Res<(Child, std::os::windows::io::OwnedHandle)> {
     native::start(cmd, helper)
+}
+/// What a program started and left running may go on without us.
+#[cfg(windows)]
+pub fn free(job: &std::os::windows::io::OwnedHandle) {
+    native::free(job)
 }
 impl Served {
     pub fn start(exe: &Path, args: &[String], env: &[(&str, &str)]) -> Res<Served> {

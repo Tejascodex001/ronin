@@ -9,7 +9,45 @@ pub fn home() -> PathBuf {
 /// A whole path from what somebody wrote: "~" and %NAME% are filled in, ".." is worked out, and anything else starts at the home folder.
 pub fn path(s: &str) -> PathBuf {
     let p = expanded(s);
-    own_home(&p, &home()).filter(|_| !p.exists()).unwrap_or(p)
+    own_home(&p, &home()).filter(|_| !p.exists()).map(|p| moved(&p, &home(), &known).unwrap_or(p)).unwrap_or(p)
+}
+pub const MAIN: [&str; 6] = ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"];
+/// Where Windows keeps one of these folders. OneDrive and people move them away from the home folder.
+pub fn known(name: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
+        let id = match name {
+            "Desktop" => FOLDERID_Desktop,
+            "Documents" => FOLDERID_Documents,
+            "Downloads" => FOLDERID_Downloads,
+            "Music" => FOLDERID_Music,
+            "Pictures" => FOLDERID_Pictures,
+            _ => FOLDERID_Videos,
+        };
+        unsafe {
+            if let Ok(s) = SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY, None) {
+                let p = s.to_string().map(PathBuf::from);
+                CoTaskMemFree(Some(s.0 as _));
+                if let Some(p) = p.ok().filter(|p| p.is_absolute()) {
+                    return p;
+                }
+            }
+        }
+    }
+    home().join(name)
+}
+/// "~/Documents/a.txt" when that folder was moved. What is still at the old place is meant as written.
+fn moved(p: &Path, home: &Path, known: &dyn Fn(&str) -> PathBuf) -> Option<PathBuf> {
+    let mut rest = p.strip_prefix(home).ok()?.components();
+    let first = rest.next()?.as_os_str().to_string_lossy().to_string();
+    let name = MAIN.iter().find(|n| n.eq_ignore_ascii_case(&first))?;
+    let rest = rest.as_path();
+    if !rest.as_os_str().is_empty() && std::fs::symlink_metadata(p).is_ok() {
+        return None;
+    }
+    let to = known(name);
+    (key(&to) != key(&home.join(name))).then(|| if rest.as_os_str().is_empty() { to } else { to.join(rest) })
 }
 pub(crate) fn expanded(s: &str) -> PathBuf {
     let s = s.trim().trim_matches(|c| c == '"' || c == '\'');
@@ -34,7 +72,8 @@ pub(crate) fn expanded(s: &str) -> PathBuf {
         Some(r) if r.is_empty() || r.starts_with(['/', '\\']) => home().join(r.trim_start_matches(['/', '\\'])),
         _ => PathBuf::from(&full),
     };
-    tidy(&if p.is_absolute() { p } else { home().join(p) })
+    let p = tidy(&if p.is_absolute() { p } else { home().join(p) });
+    moved(&p, &home(), &known).unwrap_or(p)
 }
 /// A small brain makes up the name in "C:/Users/<name>/". When nobody on this PC has that name, it means the home folder.
 fn own_home(p: &Path, home: &Path) -> Option<PathBuf> {
@@ -136,14 +175,16 @@ pub fn may_change(p: &Path) -> bool {
     if elsewhere(&r) || secret(&r) || cfg!(windows) && k.get(2..).is_some_and(|t| t.contains(':')) {
         return false;
     }
+    // Scripts in these folders are run by PowerShell at every start.
+    if has(&k, r"(^|/)(windows)?powershell/|profile\.ps1$") {
+        return false;
+    }
     let h = real(&home());
     if under(&r, &h) {
         let inside = &k[key(&h).trim_end_matches('/').len() + 1..];
         let start = inside.split('/').next().unwrap_or("");
         let hidden = inside.split('/').any(|n| n.starts_with('.') && !has(n, r"^\.(gitignore|gitattributes|editorconfig|prettierrc[.a-z]*|prettierignore|eslintrc[.a-z]*|nvmrc|node-version|python-version|dockerignore|stylelintrc[.a-z]*|babelrc|env\.(example|sample|template)|github)$"));
-        // Scripts in these folders are run by PowerShell at every start.
-        let runs = has(inside, r"(^|/)(windows)?powershell/|profile\.ps1$");
-        return !start.is_empty() && start != "appdata" && start != "library" && !hidden && !runs && !inside.contains(".app/");
+        return !start.is_empty() && start != "appdata" && start != "library" && !hidden && !inside.contains(".app/");
     }
     // Another drive, such as D:\, is yours too, apart from the folders of Windows itself.
     cfg!(windows) && has(&k, r"^[a-z]:/.") && !has(&k, r"^[a-z]:/(windows|program files|program files \(x86\)|programdata|users|\$recycle\.bin|system volume information|recovery|boot|efi|perflogs|msys64)(/|$)") && !k.starts_with(&key(Path::new(&std::env::var("SystemDrive").unwrap_or("C:".into()))))
@@ -152,6 +193,31 @@ pub fn may_change(p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_moved_folder_is_found() {
+        let me = std::env::temp_dir().join(format!("ronin-moved-{}", std::process::id()));
+        std::fs::create_dir_all(me.join("Documents")).unwrap();
+        std::fs::write(me.join("Documents/old.txt"), "x").unwrap();
+        let away = |n: &str| if n == "Documents" { me.join("OneDrive/Documents") } else { me.join(n) };
+        let at = |s: &str| moved(&me.join(s), &me, &away);
+        assert_eq!(at("Documents"), Some(me.join("OneDrive/Documents")));
+        assert_eq!(at("documents/new/a.txt"), Some(me.join("OneDrive/Documents/new/a.txt")));
+        // What still lies at the old place, folders nobody moved, and everything else stay as written.
+        for s in ["Documents/old.txt", "Desktop/a.txt", "Projects/Documents/a.txt", "OneDrive/Documents/a.txt", "DocumentsOld", ""] {
+            assert_eq!(at(s), None, "{s}");
+        }
+        assert_eq!(moved(Path::new("/elsewhere/Documents"), &me, &away), None);
+        std::fs::remove_dir_all(&me).unwrap();
+    }
+    #[test]
+    fn the_main_folders_are_known() {
+        for n in MAIN {
+            assert!(known(n).is_absolute());
+            assert_eq!(key(&path(&format!("~/{n}"))), key(&known(n)));
+        }
+        assert!(!may_change(&known("Documents").join("WindowsPowerShell/profile.ps1")));
+        assert!(!may_change(Path::new(if cfg!(windows) { "D:/Docs/PowerShell/a.ps1" } else { "/Docs/PowerShell/a.ps1" })));
+    }
     #[test]
     fn a_made_up_name_means_home() {
         let all = std::env::temp_dir().join(format!("ronin-users-{}", std::process::id()));

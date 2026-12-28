@@ -254,7 +254,7 @@ mod tests {
     }
     fn hands() -> Hands {
         use std::sync::Arc;
-        Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Box::new(|| Ok(Box::new(crate::fake::TestDesk::default()))))
+        Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Box::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))))
     }
     #[test]
     fn small_talk_and_reminders() {
@@ -333,7 +333,7 @@ mod tests {
             crate::desk::Win { id: 2, app: "Dup".into(), exe: "b.exe".into(), ..Default::default() },
             crate::desk::Win { id: 3, app: "Admin".into(), exe: "admin.exe".into(), locked: true, ..Default::default() },
         ];
-        let mut h = Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Box::new(move || Ok(Box::new(TwoDesk(wins.clone())))));
+        let mut h = Hands::new(Default::default(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Box::new(move |_| Ok(Box::new(TwoDesk(wins.clone())))));
         assert_eq!(act(&mut h, "close Dup"), None);
         assert_eq!(act(&mut h, "close Admin"), None);
     }

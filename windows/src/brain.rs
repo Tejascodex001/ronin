@@ -867,7 +867,7 @@ mod tests {
             fn command(&self, _: &str) -> bool { false }
         }
         let stop = Stop::default();
-        let hands = Hands::new(stop.clone(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Box::new(|| Ok(Box::new(crate::fake::TestDesk::default()))));
+        let hands = Hands::new(stop.clone(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), Default::default(), Box::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))));
         let wire = Arc::new(Wire::new(stop, Box::new(|_| None), true));
         let mut b = Brain::new(hands, wire, Arc::new(Mutex::new(vec![])));
 
@@ -932,7 +932,7 @@ mod tests {
         let stop = Stop::default();
         let mut cfg = crate::config::Config::default();
         cfg.minds = vec![Mind { name: "mock".into(), url: format!("http://{addr}/v1"), model: "big-32b".into(), kind: "openai".into() }];
-        let hands = Hands::new(stop.clone(), shell.clone(), Arc::new(Quiet), cfg, Box::new(|| Ok(Box::new(crate::fake::TestDesk::default()))));
+        let hands = Hands::new(stop.clone(), shell.clone(), Arc::new(Quiet), cfg, Box::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))));
         let wire = Arc::new(Wire::new(stop, Box::new(|_| None), true));
         let mut b = Brain::new(hands, wire, Arc::new(Mutex::new(vec![])));
         let m = b.hands.config.minds[0].clone();
@@ -979,7 +979,7 @@ mod tests {
         let stop = Stop::default();
         let mut cfg = crate::config::Config::default();
         cfg.minds = vec![Mind { name: "mock".into(), url: format!("http://{addr}/v1"), model: "big".into(), kind: "openai".into() }];
-        let hands = Hands::new(stop.clone(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), cfg, Box::new(|| Ok(Box::new(crate::fake::TestDesk::default()))));
+        let hands = Hands::new(stop.clone(), Arc::new(crate::fake::TestShell::default()), Arc::new(Quiet), cfg, Box::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))));
         let wire = Arc::new(Wire::new(stop, Box::new(|_| None), true));
         let mut b = Brain::new(hands, wire, Arc::new(Mutex::new(vec![])));
         let m = b.hands.config.minds[0].clone();

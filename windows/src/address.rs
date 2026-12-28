@@ -49,6 +49,9 @@ pub fn may_carry_key(s: &str) -> bool {
 }
 /// Makes a server address out of what somebody typed or pasted. None when it can't be one.
 pub fn tidy(raw: &str) -> Option<String> {
+    if raw.trim().ends_with("://") {
+        return None;
+    }
     let s = swap(raw.trim(), "/+$", "");
     let mut s = swap(&s, "/(?:chat/completions|completions|models|messages)$", "");
     if s.is_empty() {
@@ -82,7 +85,7 @@ mod tests {
     }
     #[test]
     fn tidies() {
-        for (a, b) in [("api.openai.com", Some("https://api.openai.com/v1")), ("localhost:11434", Some("http://localhost:11434/v1")), ("https://x.com/v1/chat/completions/", Some("https://x.com/v1")), ("https://a:b@x.com", None), ("", None), ("192.168.1.5:8080/", Some("http://192.168.1.5:8080/v1")), ("api.openai.com:443", Some("https://api.openai.com:443/v1")), ("shop.local:4430", Some("http://shop.local:4430/v1"))] {
+        for (a, b) in [("api.openai.com", Some("https://api.openai.com/v1")), ("localhost:11434", Some("http://localhost:11434/v1")), ("https://x.com/v1/chat/completions/", Some("https://x.com/v1")), ("https://a:b@x.com", None), ("", None), ("https://", None), ("http:// ", None), ("192.168.1.5:8080/", Some("http://192.168.1.5:8080/v1")), ("api.openai.com:443", Some("https://api.openai.com:443/v1")), ("shop.local:4430", Some("http://shop.local:4430/v1"))] {
             assert_eq!(tidy(a).as_deref(), b, "{a}");
         }
     }

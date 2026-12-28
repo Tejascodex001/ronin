@@ -101,6 +101,27 @@ fn pad(d: &mut WinDesk) -> Res<()> {
         "Cannot append.",
     )
 }
+/// Esc in the middle of a long text.
+fn stopped(_: &mut WinDesk) -> Res<()> {
+    let stop = crate::wire::Stop::default();
+    let mut d = WinDesk::new(stop.clone());
+    let _pad = launch("notepad.exe", &[])?;
+    let h = find(&mut d, "Notepad")?;
+    pause(700);
+    let l = look(&mut d, h, "Notepad")?;
+    let field = item(&l, |i| matches!(i.kind.as_str(), "field" | "document"))?;
+    d.press(h, field, Press::Once)?;
+    let s = stop.clone();
+    std::thread::spawn(move || {
+        pause(400);
+        s.store(true, std::sync::atomic::Ordering::SeqCst)
+    });
+    let start = Instant::now();
+    let r = d.type_text(h, &"a".repeat(40_000));
+    let took = start.elapsed();
+    ensure(r.as_ref().is_err_and(|e| e == "Stopped."), &format!("Typing went on: {r:?}"))?;
+    ensure(took.as_millis() < 1500, &format!("Stopped late: {took:?}"))
+}
 fn calculator(d: &mut WinDesk) -> Res<()> {
     let _calc = launch("calc.exe", &[])?;
     let h = find(d, "Calculator")?;
@@ -363,14 +384,14 @@ fn shortcut() -> Res<()> {
         "Duplicate shortcut accepted.",
     )?;
     let _host = own("--fixture")?;
-    let mut d = WinDesk::new();
+    let mut d = WinDesk::new(Default::default());
     let h = find(&mut d, "Probe controls")?;
     d.keys(h, "ctrl+alt+f8")?;
     rx.recv_timeout(Duration::from_secs(2))
         .map_err(|_| "Shortcut never fired.".into())
 }
 pub fn run() -> Res<()> {
-    let mut d = WinDesk::new();
+    let mut d = WinDesk::new(Default::default());
     let s = WinShell::new();
     let mut failed = 0;
     let mut test = |label: &str, f: &mut dyn FnMut() -> Res<()>| {
@@ -386,6 +407,7 @@ pub fn run() -> Res<()> {
         );
     };
     test("Notepad", &mut || pad(&mut d));
+    test("typing stopped", &mut || stopped(&mut d));
     test("Calculator", &mut || calculator(&mut d));
     for name in [
         "checkbox",
@@ -584,7 +606,7 @@ pub fn bench() -> Res<()> {
         1,
     );
     drop(app);
-    let mut d = WinDesk::new();
+    let mut d = WinDesk::new(Default::default());
     let _pad = launch("notepad.exe", &[])?;
     let h = find(&mut d, "Notepad")?;
     pause(450);

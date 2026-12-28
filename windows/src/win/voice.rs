@@ -23,6 +23,12 @@ fn plain(text: &str) -> String {
                 out.truncate(sentence)
             } else if !out.is_empty() {
                 out.push('.')
+            } else {
+                // Chinese, Japanese and Thai have no spaces, so a whole answer can be one "word".
+                out = word.chars().take(600).collect();
+                if let Some((i, c)) = out.char_indices().rfind(|(_, c)| "。！？.!?".contains(*c)) {
+                    out.truncate(i + c.len_utf8())
+                }
             }
             break;
         }
@@ -128,4 +134,7 @@ fn spoken_words() {
         "Hello there last"
     );
     assert_eq!(plain(&format!("Done. {}", "word ".repeat(200))), "Done.");
+    // Japanese has no spaces: it is cut after the last whole sentence, and never left out.
+    assert_eq!(plain(&"終わりました。".repeat(100)), "終わりました。".repeat(85));
+    assert_eq!(plain(&"x".repeat(700)), "x".repeat(600));
 }

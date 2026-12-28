@@ -47,6 +47,6 @@ these items if you no longer want their contents.
 - `%APPDATA%\Ronin` holds settings, remembered facts and brain preferences.
 - `%LOCALAPPDATA%\Ronin\brain` holds downloaded files, partial downloads and cached instructions.
 - Windows Credential Manager holds keys under `Ronin/<name>`. Remove them under Windows Credentials.
-- `%USERPROFILE%\Documents\Ronin notes.md` holds your notes. Keep a copy if you need them.
+- `Ronin notes.md` in your Documents folder holds your notes. Keep a copy if you need them.
 
 Removing Ronin does not undo changes he made to your files.

@@ -117,7 +117,7 @@ pub trait Front: Send + Sync {
     /// The standing question before a command. It shows the whole of it.
     fn command(&self, detail: &str) -> bool;
 }
-pub type Maker = Box<dyn Fn() -> Res<Box<dyn Desk>> + Send>;
+pub type Maker = Box<dyn Fn(&Stop) -> Res<Box<dyn Desk>> + Send>;
 pub struct Hands {
     pub stop: Stop,
     pub shell: Arc<dyn Shell>,
@@ -146,7 +146,7 @@ impl Hands {
     /// Made only when a window is needed for the first time.
     pub fn desk(&mut self) -> Res<&mut dyn Desk> {
         if self.desk.is_none() {
-            self.desk = Some((self.make)()?);
+            self.desk = Some((self.make)(&self.stop)?);
         }
         Ok(self.desk.as_mut().unwrap().as_mut())
     }
@@ -168,6 +168,8 @@ impl Hands {
         for l in web::found(t) {
             self.known.insert(l);
         }
+        // A Yes to a command counts for the request it was given in.
+        self.talk.okayed.retain(|k| !k.starts_with("command "));
         self.kept.clear();
         self.screen.fresh();
         self.picture = None;
@@ -439,7 +441,7 @@ fn act(h: &mut Hands, name: &str, a: &Args, asked: bool) -> String {
         }
         "take_note" => {
             front.step("Writing a note");
-            let p = config::trial().map_or_else(|| paths::home().join("Documents").join("Ronin notes.md"), |t| t.join("notes.md"));
+            let p = config::trial().map_or_else(|| paths::known("Documents").join("Ronin notes.md"), |t| t.join("notes.md"));
             append(&p, &a.text("text"))
         }
         "remember" => {
@@ -503,4 +505,37 @@ fn compact_schemas_preserve_parameters() {
             assert_ne!(field["description"], "");
         }
     }
+}
+
+/// The README promises: a Yes to a command counts for repeats within that request, and no longer.
+#[test]
+fn a_yes_ends_with_its_request() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    #[derive(Default)]
+    struct Yes(AtomicUsize);
+    impl Front for Yes {
+        fn step(&self, _: &str) {}
+        fn words(&self, _: &str) {}
+        fn confirm(&self, _: &str, _: &str, _: bool) -> bool {
+            true
+        }
+        fn command(&self, _: &str) -> bool {
+            self.0.fetch_add(1, SeqCst);
+            true
+        }
+    }
+    let front = Arc::new(Yes::default());
+    let mut h = Hands::new(Stop::default(), Arc::new(crate::fake::TestShell::default()), front.clone(), Default::default(), Box::new(|_| Ok(Box::new(crate::fake::TestDesk::default()))));
+    let dir = std::env::temp_dir().join(format!("ronin-yes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = Args(json!({"command": "mkdir one", "folder": dir.to_string_lossy()}));
+    h.hear("make a folder named one");
+    call(&mut h, "run_command", &a);
+    assert!(dir.join("one").is_dir());
+    call(&mut h, "run_command", &a);
+    assert_eq!(front.0.load(SeqCst), 1);
+    h.hear("what time is it");
+    call(&mut h, "run_command", &a);
+    assert_eq!(front.0.load(SeqCst), 2);
+    std::fs::remove_dir_all(dir).unwrap();
 }
