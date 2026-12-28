@@ -188,6 +188,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     match m {
         WM_CLOSE => post(h, ACTION, CLOSE as _),
         WM_DESTROY => PostQuitMessage(0),
+        // Windows shuts down: a recording is saved, not lost.
+        WM_ENDSESSION if w.0 != 0 => {
+            let _ = win::record::act(None);
+        }
         WM_COMMAND => match (w.0 as u16 as i32, (w.0 >> 16) as u32) {
             (id @ (ASK | FILTER), EN_CHANGE) => post(h, EDITED, id as _),
             // Going through the list with the arrows picks nothing yet.

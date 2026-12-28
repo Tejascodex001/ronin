@@ -1,0 +1,121 @@
+use super::{paint::{Frame, Ink, Painter, Reel}, *};
+use serde_json::{json, Value};
+
+/// One colour for each file, and as many files as the plan has.
+struct Flat(Vec<Frame>, Vec<usize>);
+impl Reel for Flat {
+    fn at(&mut self, i: usize, _: f64) -> Res<&Frame> { Ok(&self.0[self.1[i]]) }
+}
+/// Letters without Windows: a block as big as they would be.
+fn blocks(t: &str, tall: f64, _: i32, wide: u32) -> Res<Ink> {
+    let (w, h) = (wide.max(1), tall as u32);
+    let long = (t.len() as f64*tall*0.5).min(w as f64) as u32;
+    Ok(Ink { size: (w,h), cover: (0..w*h).map(|i| if (i%w).abs_diff(w/2) < long/2 { 255 } else { 0 }).collect() })
+}
+fn flat((w,h): Size, [r,g,b]: [u8;3]) -> Frame { Frame::from_pixel(w,h,image::Rgba([b,g,r,255])) }
+fn tone(hz: f64, long: f64, loud: f64) -> Vec<[i16;2]> {
+    (0..(long*48000.) as usize).map(|i| [((i as f64/48000.*hz*std::f64::consts::TAU).sin()*loud*32767.) as i16;2]).collect()
+}
+fn file(n: &str, seconds: f64, size: Size, sound: Option<Sound>) -> Facts {
+    Facts { path: paths::path(&format!("/films/{n}")), seconds, size, rate: if seconds > 0. { 25. } else { 0. }, sound, ..Default::default() }
+}
+fn make(a: Value, files: Vec<Facts>) -> Res<Plan> { plan(&Args(a),files,&Default::default()) }
+fn spot(p: &Plan, colours: &[[u8;3]], t: f64, at: (u32,u32)) -> [u8;3] {
+    let mut reel = Flat(p.files.iter().zip(colours).map(|(f,c)| flat(f.size,*c)).collect(),p.pieces.iter().map(|x| x.file).collect());
+    let f = Painter::new(p,&blocks).picture(t,&mut reel).unwrap();
+    assert_eq!(f.dimensions(),p.size);
+    let q = f.get_pixel(at.0,at.1).0;
+    [q[2],q[1],q[0]]
+}
+fn close(a: [u8;3], b: [u8;3]) { assert!(a.iter().zip(b).all(|(a,b)| a.abs_diff(b) <= 2),"{a:?} and not {b:?}") }
+
+#[test]
+fn colours_are_the_ones_of_the_mac() {
+    // Both sides were measured: these numbers come out of the Mac's own painter.
+    for (set, from, to) in [
+        (json!({}), [200,120,60], [200,120,60]),
+        (json!({"brightness":0.1}), [200,120,60], [214,146,109]),
+        (json!({"contrast":1.3}), [60,120,200], [0,81,203]),
+        (json!({"colour":0}), [200,120,60], [140,140,140]),
+        (json!({"colour":1.5}), [60,120,200], [0,120,227]),
+        (json!({"brightness":0.1,"contrast":1.3,"colour":1.5}), [200,120,60], [242,103,0]),
+        (json!({"warmth":1}), [200,120,60], [205,119,51]),
+        (json!({"warmth":-1}), [60,120,200], [0,118,232]),
+    ] {
+        let mut a = json!({"clips":[{"file":"/films/a.mp4"}]});
+        a.as_object_mut().unwrap().extend(set.as_object().unwrap().clone());
+        close(spot(&make(a,vec![file("a.mp4",4.,(64,36),None)]).unwrap(),&[from],1.,(30,20)),to);
+    }
+}
+#[test]
+fn pieces_melt_fade_and_fill_the_new_shape() {
+    let two = || vec![file("a.mp4",4.,(160,90),None),file("b.mp4",4.,(160,90),None)];
+    let c = [[255,0,0],[0,0,255]];
+    let p = make(json!({"clips":[{"file":"/films/a.mp4","from":1,"to":4},{"file":"/films/b.mp4"}],"dissolve":1,"fade":true}),two()).unwrap();
+    assert_eq!((p.long,p.pieces[1].at,p.rate),(6.,2.,25.));
+    close(spot(&p,&c,0.,(80,45)),[0,0,0]);
+    close(spot(&p,&c,1.5,(80,45)),[255,0,0]);
+    close(spot(&p,&c,2.5,(80,45)),[191,0,191]);
+    close(spot(&p,&c,4.,(80,45)),[0,0,255]);
+    // A photo in another shape stands whole on its own blurred and darker picture; a film fills it.
+    let p = make(json!({"clips":[{"file":"/films/a.png"}],"shape":"9:16"}),vec![file("a.png",0.,(160,90),None)]).unwrap();
+    assert_eq!((p.size,p.long),((90,160),3.));
+    close(spot(&p,&[[255,255,255]],1.,(45,80)),[255,255,255]);
+    close(spot(&p,&[[255,255,255]],1.,(45,5)),[242,242,242]);
+    let p = make(json!({"clips":[{"file":"/films/a.mp4"}],"shape":"9:16"}),vec![file("a.mp4",4.,(160,90),None)]).unwrap();
+    close(spot(&p,&[[255,255,255]],1.,(45,5)),[255,255,255]);
+    let p = make(json!({"clips":[{"file":"/films/a.mp4"}],"shape":"9:16","fit":"bars"}),vec![file("a.mp4",4.,(160,90),None)]).unwrap();
+    close(spot(&p,&[[255,255,255]],1.,(45,5)),[0,0,0]);
+    // Words come when they should, and lie where they should.
+    let p = make(json!({"clips":[{"file":"/films/a.mp4"}],"texts":[{"text":"A title","from":1,"to":2,"big":true},{"text":"late","from":9,"to":10}]}),vec![file("a.mp4",4.,(320,180),None)]).unwrap();
+    close(spot(&p,&[[10,90,10]],0.5,(160,90)),[10,90,10]);
+    close(spot(&p,&[[10,90,10]],1.5,(160,90)),[255,255,255]);
+    close(spot(&p,&[[10,90,10]],1.5,(160,20)),[10,90,10]);
+    assert!(p.notes[0].contains("starts at 9.0 s, but the video ends at 4.0 s"));
+}
+#[test]
+fn speech_is_tidied_and_captions_follow_it() {
+    // Three words of a second each, with an um and long pauses in between.
+    let mut s = vec![];
+    for loud in [0.03,0.,0.03,0.,0.03] { s.extend(tone(300.,if loud > 0. { 1. } else { 2. },loud)) }
+    let mut sound = Sound::new(48000,s);
+    let word = |t: &str, from: f64| Label { text: t.into(), from, to: from+1., ..Default::default() };
+    sound.words = vec![word("Hello",0.),word("um,",3.),word("king.",6.)];
+    let talk = || {
+        let mut s = Sound::new(48000,sound.samples.clone());
+        s.words = sound.words.clone();
+        vec![file("t.mp4",7.,(64,36),Some(s))]
+    };
+    let p = make(json!({"clips":[{"file":"/films/t.mp4"}],"tidy":"pauses"}),talk()).unwrap();
+    assert_eq!(p.pieces.len(),3);
+    assert!((p.long-3.56).abs() < 0.1,"{}",p.long);
+    let p = make(json!({"clips":[{"file":"/films/t.mp4"}],"tidy":"speech","captions":true,"even_sound":true}),talk()).unwrap();
+    assert!(p.pieces.len() == 2 && p.captions == 1 && p.notes[0].starts_with("Tidied: 2 pieces were kept"));
+    assert_eq!(p.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),["Hello king."]);
+    assert!(speech::srt(&p.labels).starts_with("1\n00:00:00,000 --> 00:00:02,430\nHello king.\n"));
+    // Quiet, then loud enough, and never so loud that it cracks.
+    let m = p.mix(0.2,0.8);
+    assert_eq!(m.len(),(0.6*48000.) as usize*2);
+    assert!((6000..=7200).contains(&m.iter().max().unwrap().unsigned_abs()));
+}
+#[test]
+fn faster_is_not_higher() {
+    let s = Sound::new(48000,tone(440.,4.,0.5));
+    for speed in [0.5,1.5,3.] {
+        let f = s.stretched(1.,3.,speed);
+        assert_eq!(f.samples.len(),(96000./speed) as usize);
+        let ups = f.samples.windows(2).filter(|w| w[0][0] < 0 && w[1][0] >= 0).count() as f64/(2./speed);
+        assert!((ups-440.).abs() < 8.,"{ups} at {speed}");
+        let mid = &f.samples[f.samples.len()/4..f.samples.len()*3/4];
+        for bit in mid.chunks_exact(480) { assert!(bit.iter().any(|s| s[0] > 13000),"a hole at {speed}") }
+    }
+}
+#[test]
+fn music_lies_under_all_of_it() {
+    let f = || vec![file("a.png",0.,(64,36),None),file("m.mp3",1.,(0,0),Some(Sound::new(44100,tone(220.,1.,0.5))))];
+    let p = make(json!({"clips":[{"file":"/films/a.png","to":4}],"music":"/films/m.mp3"}),f()).unwrap();
+    assert!(p.sound() && p.notes[0].contains("begins again each time its") && p.notes[0].contains("from the first second to the last"));
+    let top = |a: f64, b: f64| *p.mix(a,b).iter().max().unwrap();
+    assert!(top(0.,0.05) < 1500 && (11000..14500).contains(&top(1.5,2.)) && top(3.98,4.) < 1500);
+    assert!(make(json!({"clips":[{"file":"/films/m.mp3"}],"music":"/films/m.mp3"}),f()).err().unwrap().contains("no video or picture"));
+}

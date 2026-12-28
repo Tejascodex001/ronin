@@ -24,7 +24,7 @@ impl Did {
     }
 }
 /// Tools that change something, or work something out.
-const ACTS: [&str; 27] = ["terminal_command", "blender", "test_app", "add_event", "change_event", "add_reminder", "local_server", "test_page", "test_site", "write_sheet", "write_document", "write_slides", "notes_done", "run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
+const ACTS: [&str; 28] = ["edit_video", "terminal_command", "blender", "test_app", "add_event", "change_event", "add_reminder", "local_server", "test_page", "test_site", "write_sheet", "write_document", "write_slides", "notes_done", "run_command", "write_file", "edit_file", "move_file", "trash_file", "make_folder", "click", "type_text", "press_key", "do_steps", "drag", "draft_email", "take_note", "set_clipboard"];
 /// Tools that only look. Anything else may have made the change he speaks of.
 const LOOKS: [&str; 25] = ["test_app", "connections", "calendar_events", "find_contact", "recent_work", "gather", "start_research", "point_out", "test_page", "test_site", "read_document", "find_duplicates", "notes_todo", "read_file", "search_files", "list_folder", "find_files", "web_search", "read_page", "browser_page", "look_at_screen", "open_apps", "read_clipboard", "pc_status", "scroll"];
 

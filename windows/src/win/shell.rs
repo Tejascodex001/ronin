@@ -72,6 +72,18 @@ impl WinShell {
     }
 }
 impl Shell for WinShell {
+    fn film(&self, file: &Path, view: Option<crate::film::View>, stop: &crate::wire::Stop) -> Res<crate::film::Facts> {
+        media::open(file, view, stop)
+    }
+    fn sheet(&self, pics: &[crate::film::Picture]) -> Res<Vec<u8>> {
+        media::sheet(pics)
+    }
+    fn render(&self, plan: &crate::film::Plan, file: &Path, stop: &crate::wire::Stop, front: &dyn crate::tools::Front) -> Res<()> {
+        media::render(plan, file, stop, front)
+    }
+    fn record(&self, start: Option<(&Path, bool)>) -> Res<crate::recorder::State> {
+        record::act(start)
+    }
     fn programs(&self) -> Vec<(u32, u32, String, i64)> {
         let cmd = crate::commands::shell(r#"$session = (Get-Process -Id $PID).SessionId
 Get-CimInstance Win32_Process -Filter "SessionId=$session" -Property ProcessId,ParentProcessId,Name,CreationDate | ForEach-Object {

@@ -427,9 +427,9 @@ impl Book {
         let thumb = self.thumb(r.right, high, tall);
         self.board.sheet(|s| (s.top, s.thumb) = (top, thumb));
         let strip = RECT { left: r.right - self.p(12), ..r };
-        r.right = strip.left;
         unsafe {
-            ScrollWindowEx(self.board.h, 0, by, Some(&r), Some(&r), None, None, SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE);
+            // With a part given, Windows leaves every line outside of it where it was, and those never come into view.
+            ScrollWindowEx(self.board.h, 0, by, None, None, None, None, SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE);
             let _ = InvalidateRect(Some(self.board.h), Some(&strip), false);
             let _ = UpdateWindow(self.board.h);
         }

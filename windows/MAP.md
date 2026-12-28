@@ -56,7 +56,7 @@ Read from the code of both apps on 28 December 2026.
 | Sharp eyes: finds things without a name by their looks | Has | The same model, with any make of graphics card; slow without one. Not tried yet on a Windows PC with a card |
 | Learns the way that worked, and starts with it next time | Has | In plain text files, one for each program or site; ask "what have you learned?" |
 | Know-how you teach him ("learn this", "remember how to …") | Has | |
-| Record the screen | Missing | Medium |
+| Record the screen | Has | The whole main screen, with the microphone when asked. One you began in another program has to be ended there |
 
 ## Browser and web
 
@@ -83,7 +83,7 @@ Read from the code of both apps on 28 December 2026.
 | Make and change Excel files | Has | Tables, formulas, a chart, new sheets. Formulas are worked out when Excel opens the file. Not yet tried in Microsoft Office itself |
 | Make letters and invoices as Word or PDF, change words in a Word file | Has | |
 | Make presentations, with free pictures | Has | PowerPoint files. Keynote files can't exist on Windows |
-| Watch, cut and caption videos | Missing | Large. Other way: the Mac's video tools don't exist on Windows |
+| Watch, cut and caption videos | Has | With Windows' own video parts. New files end in .mp4; films of an iPhone need the HEVC extension from the Microsoft Store; what is said needs his hearing on this PC |
 
 ## Your day
 

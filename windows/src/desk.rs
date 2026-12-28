@@ -221,6 +221,19 @@ pub trait Desk {
 
 /// The rest of the computer. Can be used from any thread.
 pub trait Shell: Send + Sync {
+    /// Read the tracks. With a range, look for cuts and take pictures as well.
+    fn film(&self, _file: &Path, _view: Option<crate::film::View>, _stop: &crate::wire::Stop) -> Res<crate::film::Facts> {
+        Err("I can't open videos here.".into())
+    }
+    fn sheet(&self, _pics: &[crate::film::Picture]) -> Res<Vec<u8>> {
+        Err("I can't show the pictures here.".into())
+    }
+    fn render(&self, _plan: &crate::film::Plan, _file: &Path, _stop: &crate::wire::Stop, _front: &dyn crate::tools::Front) -> Res<()> {
+        Err("I can't make videos here.".into())
+    }
+    fn record(&self, _start: Option<(&Path, bool)>) -> Res<crate::recorder::State> {
+        Err("I can't record the screen here.".into())
+    }
     /// Programs in this desktop session, with parent and start time. Never their arguments.
     fn programs(&self) -> Vec<(u32, u32, String, i64)> { vec![] }
     /// Which programs have this local session file open.

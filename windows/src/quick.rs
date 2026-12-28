@@ -216,6 +216,9 @@ pub fn act(h: &mut Hands, said: &str) -> Option<String> {
         return None;
     }
     if !has(said.trim(), SECOND) {
+        if let Some(on) = crate::recorder::meant(&t) {
+            return Some(crate::recorder::run(h, on, false));
+        }
         if let Some(a) = files(h, &t) {
             return Some(a);
         }
@@ -378,6 +381,8 @@ fn understand(h: &mut Hands, t: &str, apps: &mut Apps) -> Option<Deed> {
     if let Some(g) = groups(t, r"^(play|pause|resume|next|previous|skip|stop)(?: (?:the |this )?(?:music|song|track|video|one))?$") {
         return Some(Deed::Media(match g[1].to_lowercase().as_str() {
             "stop" if t.len() < 5 => return None,
+            // While he records the screen, it can be the recording that is meant.
+            _ if t.contains(' ') && !has(t, "(?:music|song|track|one)$") && crate::recorder::ON.load(std::sync::atomic::Ordering::SeqCst) => return None,
             "pause" | "stop" => "pause",
             "next" | "skip" => "next",
             "previous" => "previous",

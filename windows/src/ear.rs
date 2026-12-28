@@ -238,6 +238,11 @@ pub fn wav(sound: &[i16]) -> Vec<u8> {
     sound.iter().for_each(|s| b.extend(s.to_le_bytes()));
     b
 }
+/// Three times as many samples, and the same on both sides: what a video wants.
+pub fn wide(b: &[i16]) -> Vec<i16> {
+    let next = |i: usize| b[(i + 1).min(b.len() - 1)] as i32;
+    (0..b.len() * 3).flat_map(|i| [((b[i / 3] as i32 * (3 - i as i32 % 3) + next(i / 3) * (i as i32 % 3)) / 3) as i16; 2]).collect()
+}
 /// The sound in a file of 16 bits, 16,000 samples a second, one channel. For the tests.
 pub fn unwav(b: &[u8]) -> Res<Vec<i16>> {
     if b.get(..4) != Some(b"RIFF") {
@@ -279,9 +284,6 @@ fn once(t: &str) -> String {
 }
 /// The words in this sound; nothing when nobody speaks.
 pub fn hear(sound: &[i16], names: &[String], stop: &Stop) -> Res<String> {
-    let mut g = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-    awake(&mut g, stop)?;
-    let l = g.as_mut().expect("just started");
     // It always looks at half a minute. Told how much of that is sound, it is five times as fast; the small one then needs some more, or it repeats itself.
     let need = sound.len() * 50 / RATE;
     let room = if need > 1400 { 0 } else if kind().name == "small" { (need + 64).clamp(256, 1500) } else { (need + 400).clamp(768, 1500) };
@@ -289,6 +291,21 @@ pub fn hear(sound: &[i16], names: &[String], stop: &Stop) -> Res<String> {
         ("response_format", "json".into()), ("temperature", "0".into()), ("temperature_inc", "0.2".into()), ("no_timestamps", "true".into()), ("suppress_nst", "true".into()),
         ("vad", "true".into()), ("audio_ctx", room.to_string()), ("prompt", hint(names)),
     ]);
+    let v = transcribe(kind, body, stop)?;
+    v["text"].as_str().map(once).ok_or("Hearing gave no answer.".into())
+}
+/// The same hearing, with the times left in. Never fetch anything for a video.
+pub fn timed(sound: &[i16], stop: &Stop) -> Res<serde_json::Value> {
+    let (kind, body) = form(sound, &[
+        ("response_format", "verbose_json".into()), ("temperature", "0".into()), ("suppress_nst", "true".into()),
+        ("no_timestamps", "false".into()), ("token_timestamps", "true".into()), ("split_on_word", "true".into()), ("max_len", "1".into()),
+    ]);
+    transcribe(kind, body, stop)
+}
+fn transcribe(kind: String, body: Vec<u8>, stop: &Stop) -> Res<serde_json::Value> {
+    let mut g = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    awake(&mut g, stop)?;
+    let l = g.as_mut().expect("just started");
     let r = wire::agent(stop, 0).post(format!("{}/inference", l.url)).config().timeout_global(Some(Duration::from_secs(120))).build().header("content-type", kind).send(&body[..]);
     let r = r.map_err(|e| format!("Hearing broke off: {e}"))?;
     let ok = r.status().is_success();
@@ -297,7 +314,7 @@ pub fn hear(sound: &[i16], names: &[String], stop: &Stop) -> Res<String> {
     l.used = Instant::now();
     let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
     match v["text"].as_str() {
-        Some(t) if ok => Ok(once(t)),
+        Some(_) if ok => Ok(v),
         _ => Err(format!("Hearing broke off: {}", crate::text::first(&t, 200))),
     }
 }

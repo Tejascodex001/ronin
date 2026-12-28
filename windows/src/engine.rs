@@ -747,6 +747,8 @@ fn begin(shell: Arc<dyn Shell>, make: Maker, config: fn() -> Config, file: std::
                         crate::sense::quit();
                         crate::eyes::quit();
                         crate::servers::end(None);
+                        // A recording is saved, not lost.
+                        let _ = crew.shell.record(None);
                         break;
                     }
                 }
@@ -786,7 +788,7 @@ fn tried(b: &mut Brain, t: &str, yours: bool, more: &str, swift: bool) -> Answer
             }
             // What you gave to one brain by name is for that brain.
             if let Some(did) = (swift && !b.named()).then(|| crate::quick::act(&mut b.hands, &job)).flatten() {
-                b.beside(t, &did);
+                b.beside(t, &crate::recorder::noted(&did));
                 return Answer { text: did, by: "Ronin".into(), ok: true };
             }
             if let Some(did) = (swift && !b.named()).then(|| crate::sense::act(b, &job)).flatten() {

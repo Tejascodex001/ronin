@@ -9,6 +9,7 @@ use std::sync::Mutex;
 pub struct TestShell {
     /// Where the tests put what is thrown away.
     pub bin: Option<std::path::PathBuf>,
+    recording: Mutex<Option<std::path::PathBuf>>,
     clip: Mutex<String>,
     sound: Mutex<(u32, bool)>,
     light: Mutex<u32>,
@@ -23,6 +24,18 @@ impl TestShell {
     }
 }
 impl Shell for TestShell {
+    fn record(&self, start: Option<(&Path, bool)>) -> Res<crate::recorder::State> {
+        use crate::recorder::State;
+        let mut on = self.recording.lock().unwrap();
+        Ok(match start {
+            Some(_) if on.is_some() => State::Busy,
+            Some((p, _)) => {
+                *on = Some(p.into());
+                State::Started
+            }
+            None => on.take().map_or(State::Off, |p| State::Saved(p, 2)),
+        })
+    }
     fn open_url(&self, url: &str) -> Res<()> {
         println!("  opened: {url}");
         Ok(())

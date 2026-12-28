@@ -1,0 +1,3 @@
+Make an edited video from one or more video files, pictures and music: cut, put together, tidy the speech, captions, titles, shape for a phone, speed, colours, sound, music, fades. Always use this to edit a video, not ffmpeg and not a video app, unless the user wants it done in that app. Call watch_video first to know what is in the files and when. The whole edit goes in one call; to change something later, send the whole plan again with the change. The originals stay as they are.
+The answer is measured in the finished file. Compare it with what was asked, word for word, before you say it is done. Don't measure it once more with commands.
+A slideshow is clips of pictures only, with music, dissolve and drift.

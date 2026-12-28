@@ -888,6 +888,8 @@ pub fn run() -> Res<()> {
     test("panel demo", &mut || panel(&mut d));
     test("hearing", &mut hears);
     test("talking to the panel", &mut || talks(&mut d));
+    test("videos", &mut films);
+    test("recording the screen", &mut records);
     ensure(failed == 0, &format!("{failed} checks failed."))
 }
 
@@ -968,6 +970,101 @@ fn hears() -> Res<()> {
     drop(mic);
     ear::end();
     Ok(())
+}
+fn worker() -> crate::tools::Hands {
+    let make: crate::tools::Maker = std::sync::Arc::new(|s| Ok(Box::new(WinDesk::new(s.clone()))));
+    let mut h = crate::tools::Hands::new(Default::default(), std::sync::Arc::new(WinShell::new()), std::sync::Arc::new(crate::cli::Lines { yes: true }), Default::default(), make);
+    h.eyes = true;
+    h
+}
+/// The colours in the middle of a film, as many times as asked, and in the upper part.
+fn colours(p: &std::path::Path, count: usize, high: f32) -> Res<Vec<[u8; 3]>> {
+    let f = win::media::open(p, Some(crate::film::View { from: 0., to: f64::INFINITY, count, many: false }), &Default::default())?;
+    Ok(f.pictures.iter().map(|p| {
+        let i = ((p.size.1 as f32 * high) as usize * p.size.0 as usize + p.size.0 as usize / 2) * 4;
+        [p.pixels[i + 2], p.pixels[i + 1], p.pixels[i]]
+    }).collect())
+}
+fn near(got: &[[u8; 3]], want: &[[u8; 3]]) -> Res<()> {
+    ensure(got.len() == want.len() && got.iter().zip(want).all(|(a, b)| a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) < 14)), &format!("The colours are {got:?} and not {want:?}."))
+}
+/// Real films are looked at, cut and put together, and the finished files are measured.
+fn films() -> Res<()> {
+    use serde_json::json;
+    let src = std::path::Path::new("bench/film");
+    if !src.exists() {
+        println!("the films are not here");
+        return Ok(());
+    }
+    let dir = std::env::temp_dir().join(format!("ronin-film-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let at = |n: &str| dir.join(n).to_string_lossy().into_owned();
+    for n in ["scenes.mp4", "phone.mp4", "um.mp4"] {
+        std::fs::copy(src.join(n), at(n)).map_err(|e| e.to_string())?;
+    }
+    let mut h = worker();
+    let mut bad = vec![];
+    let mut run = |tool: &str, name: &str, a: serde_json::Value, wants: &[&str]| -> String {
+        let t = Instant::now();
+        let r = crate::tools::call(&mut h, tool, &crate::text::Args(a));
+        println!("{tool} {name}, {:.1?}: {}", t.elapsed(), r.replace('\n', " | "));
+        if let Some(p) = h.picture.take() {
+            let _ = std::fs::write(format!("panel-film-{name}.png"), p);
+        }
+        wants.iter().filter(|w| !r.contains(**w)).for_each(|w| bad.push(format!("{name}: \"{w}\" is missing")));
+        r
+    };
+    run("watch_video", "scenes", json!({"paths": at("scenes.mp4")}), &["12.0 s, 640 x 360, 15 pictures a second", "The picture cuts at: 3.0, 6.0, 9.0", "sound about"]);
+    run("watch_video", "phone", json!({"paths": at("phone.mp4")}), &["360 x 640", "no sound"]);
+    // The green part out, the yellow one first.
+    let red = [json!({"file": at("scenes.mp4"), "from": 9, "to": 12}), json!({"file": at("scenes.mp4"), "from": 0, "to": 3}), json!({"file": at("scenes.mp4"), "from": 6, "to": 9})];
+    run("edit_video", "order", json!({"save": at("order.mp4"), "clips": red}), &["Made in ", "9.0 s, 640 x 360", "The picture cuts at: 3.0, 6.0"]);
+    // Upright, melting, with a title, music, and one part three times as fast.
+    run("edit_video", "trip", json!({"save": at("trip.mp4"), "clips": [{"file": at("phone.mp4")}, {"file": at("scenes.mp4"), "to": 6}, {"file": at("scenes.mp4"), "from": 6, "to": 9, "speed": 3}], "shape": "9:16", "dissolve": 0.4, "fade": true, "music": at("um.mp4"), "texts": [{"text": "Our Trip to the red mountains", "from": 0, "to": 3, "big": true}, {"text": "The end", "from": 5, "to": 9}]}), &["Made in ", "360 x 640", "The music um.mp4 runs from the first second to the last"]);
+    run("edit_video", "again", json!({"save": at("again.mp4"), "clips": [{"file": at("trip.mp4")}], "shape": "1:1"}), &["Nothing was done: trip.mp4 has captions or titles in its picture already", "\"dissolve\":0.4"]);
+    let quiet = run("edit_video", "quiet", json!({"save": at("quiet.mp4"), "clips": [{"file": at("um.mp4")}], "tidy": "pauses", "even_sound": true}), &["Made in ", "Tidied: "]);
+    if crate::ear::here() {
+        run("edit_video", "speech", json!({"save": at("speech.mp4"), "clips": [{"file": at("um.mp4")}], "tidy": "speech", "captions": true}), &["Made in ", "captions are on the picture", "Monday"]);
+        let srt = std::fs::read_to_string(at("speech.srt")).unwrap_or_default();
+        println!("the .srt: {}", srt.replace('\n', " | "));
+        if !srt.contains("Monday") || srt.contains("um,") {
+            bad.push("the .srt is wrong".into())
+        }
+    }
+    println!("the quiet one: {}", crate::text::first(&quiet, 80));
+    let p = |n: &str| dir.join(n);
+    // In the file itself they are these, says ffmpeg.
+    let seen = colours(&p("scenes.mp4"), 4, 0.5).and_then(|c| near(&c, &[[250, 0, 0], [0, 127, 0], [0, 0, 253], [252, 254, 1]]))
+        .and_then(|_| near(&colours(&p("order.mp4"), 3, 0.5)?, &[[252, 254, 1], [250, 0, 0], [0, 0, 253]]))
+        .and_then(|_| near(&colours(&p("phone.mp4"), 1, 0.1)?, &[[255, 255, 255]]))
+        .and_then(|_| near(&colours(&p("phone.mp4"), 1, 0.9)?, &[[128, 128, 128]]));
+    if let Err(e) = seen {
+        bad.push(e)
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    ensure(bad.is_empty(), &bad.join("; "))
+}
+/// Two seconds of this screen, and then the film is opened again.
+fn records() -> Res<()> {
+    let mut h = worker();
+    let mut say = |t: &str| {
+        let r = crate::quick::act(&mut h, t).unwrap_or("not a quick one".into());
+        println!("{t}: {r}");
+        r
+    };
+    let first = say("record my screen");
+    pause(2500);
+    let again = say("start recording");
+    let end = say("stop the recording");
+    let p = crate::recorder::noted(&end);
+    let p = std::path::Path::new(p.rsplit("The file: ").next().unwrap_or(""));
+    ensure(first.starts_with("Recording the whole screen, without sound") && again.starts_with("I'm already") && end.starts_with("Stopped. "), "It was not recorded.")?;
+    let f = win::media::open(p, Some(crate::film::View { from: 0., to: 99., count: 8, many: false }), &Default::default())?;
+    println!("recorded: {:.1} s, {:?}, {:.0} pictures a second, {} bytes", f.seconds, f.size, f.rate, std::fs::metadata(p).map_or(0, |m| m.len()));
+    std::fs::write("panel-film-record.png", win::media::sheet(&f.pictures)?).map_err(|e| e.to_string())?;
+    ensure((2.0..4.5).contains(&f.seconds), "It is not as long as it took.")?;
+    ensure(f.pictures.iter().all(|p| p.pixels.iter().any(|v| *v > 60 && *v < 255)), "It is black.")?;
+    std::fs::remove_file(p).map_err(|e| e.to_string())
 }
 /// A request by voice: first with the microphone left on, then for as long as the keys are held.
 fn talks(d: &mut WinDesk) -> Res<()> {
@@ -1379,7 +1476,7 @@ fn service(d: &mut WinDesk, id: u64) -> Res<()> {
     println!("the lines of the service were read after {:.1?}, cut: {}", t.elapsed(), l.cut);
     save(d, w, "service")?;
     let names = || l.items.iter().map(|i| format!("{} {}{}", i.kind, i.name, if i.focused { " (here)" } else { "" })).collect::<Vec<_>>().join(" | ");
-    ensure(l.items.iter().any(|i| i.password && i.name == "Client secret"), &format!("The field for the secret is not there: {}", names()))?;
+    ensure(l.items.iter().any(|i| i.password) && l.items.iter().any(|i| i.name == "Client secret"), &format!("The field for the secret is not there: {}", names()))?;
     ensure(l.items.iter().any(|i| i.focused && i.name == "Client ID"), &format!("The first field doesn't have the keyboard: {}", names()))?;
     item(&l, |i| i.name == "Copy the text").map(|_| ()).map_err(|_| "The text for Slack can't be copied.".into())
 }

@@ -21,6 +21,8 @@ mod helper;
 mod fake;
 mod fetch;
 mod files;
+mod film;
+mod recorder;
 mod glass;
 mod ics;
 mod index;
