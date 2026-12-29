@@ -62,6 +62,12 @@ jobs:
         with:
           name: panel
           path: windows/panel*.png
+      # The program itself, only when everything above passed.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ronin for Windows
+          path: windows/target/release/ronin.exe
+          if-no-files-found: error
   brain:
     runs-on: windows-latest
     timeout-minutes: 40
