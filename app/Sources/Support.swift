@@ -23,6 +23,7 @@ struct Config: Codable {
     var pointer = 1.0        // his own pointer: 0 is off, 1 normal, 2 slow
     var lend = false         // other agents may use his eyes and hands, see Lend
     var talk = ""            // live talk: which model hears and sees all the time, or empty for off, see Live
+    var updates = true       // looks for new versions once a day, see Update
     var onlyMe = false       // hands-free he only listens to your voice, see Owner
 
     static let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Ronin")
@@ -68,7 +69,7 @@ struct Config: Codable {
         overdrive = try c.decodeIfPresent(Bool.self, forKey: .overdrive) ?? z.overdrive
         pointer = try c.decodeIfPresent(Double.self, forKey: .pointer) ?? z.pointer
         lend = try c.decodeIfPresent(Bool.self, forKey: .lend) ?? z.lend
-        onlyMe = try c.decodeIfPresent(Bool.self, forKey: .onlyMe) ?? z.onlyMe; talk = try c.decodeIfPresent(String.self, forKey: .talk) ?? z.talk
+        onlyMe = try c.decodeIfPresent(Bool.self, forKey: .onlyMe) ?? z.onlyMe; updates = try c.decodeIfPresent(Bool.self, forKey: .updates) ?? z.updates; talk = try c.decodeIfPresent(String.self, forKey: .talk) ?? z.talk
     }
     private enum Was: String, CodingKey { case sense }
     /// Settings from before there was a list: one DeepSeek server, and Claude behind it. Both come over with their models, switches and "ask me" choices.

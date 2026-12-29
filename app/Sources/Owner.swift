@@ -39,14 +39,18 @@ import Sherpa
 /// Some seconds of sound with the silence taken out.
 struct Spoken: Sendable { var sound: [Float] = [], rate = 16000.0; var seconds: Double { Double(sound.count) / rate } }
 
-/// The last half minute from the microphone, by its place in the sound, so that a sentence can be looked up in it.
+/// The last part of what the microphone heard, by its place in the sound, so that a sentence can be looked up in it.
 final class Tape: @unchecked Sendable {
-    private let lock = NSLock(); private var sound: [Float] = [], gone = 0, rate = 16000.0
+    private let lock = NSLock(); private var sound: [Float] = [], gone = 0, rate = 16000.0, keep: Double
+    init(_ seconds: Double = 40) { keep = seconds }
     func add(_ b: AVAudioPCMBuffer) {
         let n = Int(b.frameLength); guard n > 0 else { return }; var x: [Float]
         if let d = b.floatChannelData?[0] { x = Array(UnsafeBufferPointer(start: d, count: n)) } else if let d = b.int16ChannelData?[0] { x = (0..<n).map { Float(d[$0]) / 32768 } } else { return }
-        lock.withLock { rate = b.format.sampleRate; sound += x; x = []; let most = Int(rate * 40); if sound.count > most + Int(rate * 5) { gone += sound.count - most; sound.removeFirst(sound.count - most) } }
+        lock.withLock { rate = b.format.sampleRate; sound += x; x = []; let most = Int(rate * keep); if sound.count > most + Int(rate * 5) { gone += sound.count - most; sound.removeFirst(sound.count - most) } }
     }
+    var end: Double { lock.withLock { Double(gone + sound.count) / rate } }
+    /// Everything since a moment, silence and all.
+    func since(_ t: Double) -> Spoken { lock.withLock { Spoken(sound: Array(sound[min(sound.count, max(0, Int(t * rate) - gone))...]), rate: rate) } }
     /// The loud parts between two moments, in seconds since the start. A quiet part is far below the loudest speech in the same stretch.
     func voiced(_ r: ClosedRange<Double>?) -> Spoken {
         let (x, hz): ([Float], Double) = lock.withLock {

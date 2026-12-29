@@ -9,6 +9,7 @@ import SwiftUI
 @main struct Main {
     static func main() {
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--voice-host" { VoiceHost.serve(URL(filePath: CommandLine.arguments[2])) }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--ear-host" { EarHost.serve(URL(filePath: CommandLine.arguments[2])) }
         if CommandLine.arguments.dropFirst().first == "--mcp" { Lend.pipe() }
         let a = Array(CommandLine.arguments.dropFirst()), app = NSApplication.shared
         MainActor.assumeIsolated {
@@ -29,7 +30,7 @@ import SwiftUI
         Hand.busy = { [weak ronin] in ronin?.working == true || Lend.shared.busy }
         Marks.busy = { [weak ronin] in ronin?.busy == true || ronin?.voice.busy == true }
         #if RONIN_TEST
-        if args.contains(where: { ["--learn", "--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--hears", "--mends", "--tool", "--guard", "--link", "--terminal-rule", "--apart", "--compose", "--heard", "--plain", "--instant", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--clicks", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--esc", "--pretend", "--connections", "--rights", "--day-test", "--numbers", "--letter"].contains($0) }) { Task { await headless() }; return }
+        if args.contains(where: { ["--learn", "--lend", "--draw", "--ask", "--pointer", "--say", "--hear", "--hears", "--mends", "--tool", "--guard", "--link", "--terminal-rule", "--apart", "--compose", "--heard", "--plain", "--instant", "--tools", "--memory", "--lists", "--talk", "--live", "--pages", "--sense", "--clicks", "--small", "--small-get", "--login", "--names", "--drop", "--accounts-list", "--show-config", "--check", "--near", "--keytest", "--fix", "--borrow", "--voice-url", "--schedule-test", "--remote", "--job", "--esc", "--pretend", "--connections", "--rights", "--day-test", "--numbers", "--letter", "--hearing-get", "--update", "--versions"].contains($0) }) { Task { await headless() }; return }
         #endif
         #if RONIN_TEST
         let shown = args.contains("--demo") || args.contains("--film")
@@ -60,12 +61,12 @@ import SwiftUI
         if shown { Task { await demo() }; return }
         #endif
         Overdrive.on = ronin.cfg.overdrive   // a setting that was only read doesn't tell anybody
-        Schedules.shared.start(ronin); Remote.shared.start(ronin); Task { await Recorder.tidy() }
+        Schedules.shared.start(ronin); Remote.shared.start(ronin); Update.shared.start { [weak self] in self?.ronin.cfg.updates == true }; Task { await Recorder.tidy() }
         if !ronin.cfg.welcomed { openSettings() }
     }
     /// Opening the app again, from Spotlight or the Dock, brings him back and opens the panel.
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if card != nil { type() }; return false }
-    func applicationWillTerminate(_ n: Notification) { Lend.shared.shut(); Remote.shared.quit(); Recorder.quit(); Sense.shared.quit(); Eyes.shared.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin?.sides.forEach { $0.brain.quitLogins() }; ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
+    func applicationWillTerminate(_ n: Notification) { Lend.shared.shut(); Remote.shared.quit(); Recorder.quit(); Sense.shared.quit(); Eyes.shared.quit(); EarHost.shared.quit(); Servers.quit(); Phone.quit(); Connect.shared.quit(); ronin?.sides.forEach { $0.brain.quitLogins() }; ronin?.brain.quitLogins(); ronin?.quietBrain?.quitLogins() }
     /// The icon sits where you left it, or in the bottom right corner. The panel opens towards the free side.
     func place() {
         let z = CGFloat(44), main = NSScreen.main?.visibleFrame ?? .zero; var p = NSPoint(x: main.maxX - z - 16, y: main.minY + 16)
@@ -118,8 +119,10 @@ import SwiftUI
     }
     func menuNeedsUpdate(_ m: NSMenu) {
         m.removeAllItems()
+        let new = Update.shared.new
         func add(_ t: String, _ a: Selector, on: Bool = false, tag: Int = 0, to: NSMenu? = nil) { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; i.state = on ? .on : .off; i.tag = tag; (to ?? m).addItem(i) }
         m.addItem(withTitle: "⌃⌥Space: tap to open or stop, hold to talk", action: nil, keyEquivalent: ""); m.addItem(.separator())
+        if let new { add("Update to Ronin \(new.version)…", #selector(update)); m.addItem(.separator()) }
         add("Stop", #selector(halt)); add("Type to Ronin…", #selector(type)); add(ronin.live ? "Turn microphone off" : "Turn microphone on", #selector(toggleMic)); add(icon.isVisible ? "Hide Ronin" : "Show Ronin", #selector(toggleShow)); m.addItem(.separator())
         add("Settings…", #selector(openSettings)); for (i, b) in ronin.cfg.minds.enumerated() { add("Use \(b.name)", #selector(toggleBrain(_:)), on: b.on, tag: i) }; add("Speak out loud", #selector(toggleVoice), on: ronin.cfg.speak); add("Show the steps", #selector(toggleSteps), on: ronin.cfg.showSteps)
         if ronin.cfg.overdrive { add("Turn Overdrive off", #selector(calm), on: true) }
@@ -132,6 +135,7 @@ import SwiftUI
         if settings == nil { let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 500), styleMask: [.titled, .closable], backing: .buffered, defer: false); w.title = "Ronin Settings"; w.isReleasedWhenClosed = false; w.center(); settings = w }
         settings?.contentView = NSHostingView(rootView: SettingsView(r: ronin, page: ronin.cfg.welcomed ? .general : .start)); NSApp.activate(); settings?.makeKeyAndOrderFront(nil)
     }
+    @objc func update() { openSettings() }
     @objc func halt() { ronin.stop() }
     @objc func toggleShow() { if icon.isVisible { ronin.close(); icon.orderOut(nil) } else { icon.orderFrontRegardless() } }
     @objc func toggleMic() { ronin.live ? ronin.endLive() : ronin.beginLive() }
@@ -310,6 +314,17 @@ IconPicture(mood: moods[i].0, glad: moods[i].1, level: 0.5, t: 1).frame(width: z
         if args.contains("--small-get") {
             print("folder", Sense.folder.path, "here", Sense.shared.here); Sense.shared.get(); while Sense.shared.part != nil { try? await Task.sleep(for: .milliseconds(100)) }
             print("here", Sense.shared.here, Sense.shared.trouble, (try? FileManager.default.contentsOfDirectory(atPath: Sense.folder.path)) ?? [])
+        }
+        // An update from a list of the test, the whole way to the new app in place of this one. "--versions FILE": only which one would be picked.
+        if let f = value("--versions"), let d = try? Data(contentsOf: URL(filePath: f)) { for v in (value("--over") ?? Update.mine).split(separator: ",") { print("over", v, Update.pick(d, over: String(v)).map { "\($0.version) \($0.file)" } ?? "none") } }
+        if args.contains("--update") {
+            print("signed", Update.signed); await Update.shared.look(); print("mine", Update.mine, "new", Update.shared.new?.version ?? "none", Update.shared.note, Update.shared.trouble); Update.shared.get()
+            while Update.shared.part != nil { try? await Task.sleep(for: .milliseconds(100)) }; print("trouble:", Update.shared.trouble)
+        }
+        // The download button of the better hearing.
+        if args.contains("--hearing-get") {
+            Parakeet.shared.get(); var n = 0.0; while let x = Parakeet.shared.part { if x > n + 0.2 { n = x; print("part", x) }; try? await Task.sleep(for: .milliseconds(100)) }
+            print("here", Parakeet.shared.here, Parakeet.shared.trouble, (try? FileManager.default.contentsOfDirectory(atPath: Parakeet.folder.path)) ?? [])
         }
         // Only says what the small model makes of each line; nothing is done.
         if let f = value("--sense") {

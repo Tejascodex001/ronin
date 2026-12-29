@@ -5,6 +5,7 @@ import Speech
 /// Hearing: Apple's on-device recogniser. Sound never leaves the Mac.
 /// The main one is the best at plain sentences, also in a noisy room, but it can't be told which names to expect. The dictation one can:
 /// it listens along and knows your apps, your own words and what the window in front shows. Names are taken from it, see Sound.
+/// When you have Parakeet, it hears each finished sentence again and its words take the place of the main one's.
 final class Ear: @unchecked Sendable {
     enum Problem: Error { case noMic, noSpeech }
     private var engine: AVAudioEngine?, feed: AsyncStream<AnalyzerInput>.Continuation?, analyzer: SpeechAnalyzer?, words: Task<String, Error>?, clock: Task<Void, Never>?, side: Task<Void, Never>?, also = Names(), tape: Tape?, held: Talk?
@@ -24,7 +25,7 @@ final class Ear: @unchecked Sendable {
     /// Starts listening. `hints` are names he should recognise, such as your apps.
     func start(hints: [String], partial: @escaping @Sendable (String) -> Void) async throws {
         guard await within(60, { await AVCaptureDevice.requestAccess(for: .audio) }) == true else { throw Problem.noMic }
-        let talk = Talk(); held = talk
+        let talk = Talk(); held = talk; if Parakeet.there { EarHost.shared.wake(); tape = Tape(600) }
         let (fmt, push) = try await open(hints: hints) { s, final, at in partial(talk.add(s, final: final, at)) }
         try mic(fmt, push, talk)
     }
@@ -80,14 +81,18 @@ final class Ear: @unchecked Sendable {
     /// With `mine`, a sentence in somebody else's voice goes to `other` instead.
     func live(hints: [String], file: URL?, mine: Bool = false, partial: @escaping @Sendable (String) -> Void, sentence: @escaping @Sendable (String) -> Void, other: @escaping @Sendable (String, Float) -> Void = { _, _ in }, quiet: @escaping @Sendable () -> Void) async throws {
         if file == nil { guard await within(60, { await AVCaptureDevice.requestAccess(for: .audio) }) == true else { throw Problem.noMic } }
-        let talk = Talk(); tape = mine && Print.mine != nil ? Tape() : nil; let tape = tape
+        let talk = Talk(); let mine = mine && Print.mine != nil, again = Parakeet.there; if again { EarHost.shared.wake() }; tape = mine || again ? Tape() : nil; let tape = tape
         let (fmt, push) = try await open(hints: hints) { s, final, at in partial(talk.add(s, final: final, at)) }
         if let file { play(file, fmt, push, talk) } else { try mic(fmt, push, talk) }
         clock = Task { [weak self] in
+            var past = 0.0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(80)); if Task.isCancelled { return }
                 if talk.over { try? await self?.analyzer?.finalize(through: nil); try? await Task.sleep(for: .milliseconds(60)); if Task.isCancelled { return }; let at = talk.place, t = talk.take(), n = self?.also.take() ?? ""; if t.isEmpty { continue }
-                    if let tape, let at, let v = Print.same(tape.voiced(at)), !v.yes { other(t, v.how); continue }; if let self { sentence(self.mend(t, n)) } }
+                    // A little before the first word he noticed, for in a noisy room Apple's misses the beginning, but nothing of the sentence before.
+                    let from = at.map { max(past, $0.lowerBound - 0.8) }; if let tape { past = tape.end }
+                    if mine, let tape, let at, let v = Print.same(tape.voiced(at)), !v.yes { other(t, v.how); continue }
+                    let b = again ? await Ear.again(tape, from) : nil; if Task.isCancelled { return }; if let self { sentence(self.mend(Ear.better(b, t), n)) } }
                 if talk.still > 180 { return quiet() }
             }
         }
@@ -105,14 +110,19 @@ final class Ear: @unchecked Sendable {
 
     /// Stops and returns everything that was said.
     func stop() async -> String {
-        clock?.cancel(); clock = nil
+        let whole = clock == nil ? tape : nil; clock?.cancel(); clock = nil
         engine?.inputNode.removeTap(onBus: 0); engine?.stop(); engine = nil
         feed?.finish(); feed = nil
+        async let again = Ear.again(whole, 0)
         try? await analyzer?.finalizeAndFinishThroughEndOfInput(); analyzer = nil; tape = nil
         defer { words = nil; side = nil }
         let t = ((try? await words?.value) ?? "").trimmed; await side?.value; let n = also.take(), along = held?.take() ?? ""; held = nil
-        return mend(Ear.best(t, along, n), n)
+        return await mend(Ear.better(again, Ear.best(t, along, n)), n)
     }
+    /// What Parakeet makes of the same sound. Nil when it isn't here or fails.
+    private static func again(_ t: Tape?, _ from: Double?) async -> String? { guard let t, let from else { return nil }; return (await EarHost.shared.words(t.since(from))).map(Words.tidy) }
+    /// Its words count, unless it heard hardly anything of what Apple's heard.
+    static func better(_ b: String?, _ apple: String) -> String { func n(_ s: String) -> Int { s.filter(\.isLetter).count }; guard let b, b.contains(where: { $0.isLetter || $0.isNumber }), n(b) * 3 >= n(apple) else { return apple }; return b }
     /// The final version is now and then empty or only dots, though the words stood there while you spoke. Then those count, and at last what the second recogniser heard: "I didn't catch that" is only for silence.
     static func best(_ final: String, _ along: String, _ second: String) -> String {
         func n(_ s: String) -> Int { s.filter(\.isLetter).count }
@@ -120,14 +130,14 @@ final class Ear: @unchecked Sendable {
     }
 
     /// The same path as the microphone, fed from a sound file (used by `--hear`).
-    func hear(file: URL, hints: [String]) async throws -> String { let b = try await both(file: file, hints: hints); return mend(Ear.best(b.0, "", b.1), b.1) }
+    func hear(file: URL, hints: [String]) async throws -> String { let t = Tape(600), b = try await both(file: file, hints: hints, tape: t); return mend(Ear.better(await Ear.again(t, 0), Ear.best(b.0, "", b.1)), b.1) }
     /// What each of the two recognisers heard.
-    func both(file: URL, hints: [String]) async throws -> (String, String) {
+    func both(file: URL, hints: [String], tape: Tape? = nil) async throws -> (String, String) {
         let f = try AVAudioFile(forReading: file), (fmt, push) = try await open(hints: hints) { _, _, _ in }
         guard let conv = AVAudioConverter(from: f.processingFormat, to: fmt) else { throw Problem.noSpeech }
         while f.framePosition < f.length {
             let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 2048)!; try f.read(into: b); if b.frameLength == 0 { break }
-            if let o = Ear.convert(b, conv, fmt) { push.yield(AnalyzerInput(buffer: o)) }
+            if let o = Ear.convert(b, conv, fmt) { tape?.add(o); push.yield(AnalyzerInput(buffer: o)) }
         }
         feed?.finish(); feed = nil; try? await analyzer?.finalizeAndFinishThroughEndOfInput(); analyzer = nil; let t = ((try? await words?.value) ?? "").trimmed; await side?.value; words = nil; side = nil
         return (t, also.take())

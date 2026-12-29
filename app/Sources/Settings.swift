@@ -50,6 +50,7 @@ struct SettingsView: View {
             LabeledContent("Open, stop or close him") { Text("Tap ⌃⌥Space").foregroundStyle(.secondary) }
             LabeledContent("Talk to him") { Text("Hold ⌃⌥Space").foregroundStyle(.secondary) }
         } header: { Text("Starting") }
+        UpdateView(r: r)
         SmallModelView(r: r)
         EyesView()
         Section { row("Let other agents use my Mac through him", "Claude Code, Codex and others get his eyes and hands: see a window, click, type, point.", $r.cfg.lend)
@@ -85,6 +86,7 @@ struct SettingsView: View {
         #if RONIN_TEST
         LiveView(r: r)   // the trial with Gemini; an open model of his own takes its place
         #endif
+        HearingView()
         OwnerView(r: r)
     }
     @ViewBuilder private var words: some View {

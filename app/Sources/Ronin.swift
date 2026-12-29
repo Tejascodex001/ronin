@@ -75,7 +75,7 @@ import SwiftUI
     /// Results to show, unless the answer they belong to was cut off.
     func found(_ h: [Hit]) { if Side.now != nil { return }; if !Task.isCancelled, quietBrain == nil { hits = h } }
     var userTalking: Bool { live && !heard.isEmpty }
-    func show(_ v: Bool) { hide?.cancel(); if v, !headless { brain.wake(cfg); Sense.shared.wake(cfg.small); if !open { Task { await Sense.shared.ahead(brain, cfg.small) } } }; if open != v { open = v; onOpen?(v) } }
+    func show(_ v: Bool) { hide?.cancel(); if v, !open, hint.isEmpty, let w = Update.shared.word() { hint = w; Task { try? await Task.sleep(for: .seconds(10)); if hint == w { hint = "" } } }; if v, !headless { brain.wake(cfg); Sense.shared.wake(cfg.small); if !open { Task { await Sense.shared.ahead(brain, cfg.small) } } }; if open != v { open = v; onOpen?(v) } }
     /// The names in the window in front go to the recogniser, again and again while you talk, for the window may change.
     private func listenFor() { guard !headless || Config.only != nil else { return }; Task { let l = await Screen.glance(); ear.expect(l) } }
     private func settle() {

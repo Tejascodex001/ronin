@@ -75,6 +75,8 @@ You need a computer with an Apple chip (M1 or newer), macOS 26, and one brain: a
 4. Allow **Accessibility** when macOS asks. Without it he can't click or type. Screen Recording is only for looking at pictures of a window.
 5. Press **Control+Option+Space** and try "open my browser", "what's on my calendar today?" or "find the PDF I downloaded yesterday".
 
+Once a day Ronin looks for a new version and tells you. He changes nothing until you click **Update now** in Settings, General, and takes only a version signed by the same maker.
+
 The Android app is a remote control for Ronin on your computer. It needs [Tailscale](https://tailscale.com) on both: [how to connect it](docs/guide.md#commands-from-your-phone). On an iPhone, use the browser.
 
 <details>
