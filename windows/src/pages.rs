@@ -205,6 +205,10 @@ pub enum Act {
     ForgetMe,
     Listen(bool),
     Hearing(Get),
+    Newer,
+    Update(Get),
+    Updates(bool),
+    News,
     /// The brain on this PC.
     Own(Get),
     Careful(String, Asks),
@@ -291,6 +295,9 @@ pub enum Deed {
     /// Learn your voice, or leave that off.
     Read(bool),
     Hearing(Get),
+    /// Look for a new version, fetch it, or leave that off.
+    Look,
+    Update(Get),
     Phone,
     Log,
     /// Pick a model file, and come back with it.
@@ -428,6 +435,13 @@ fn group(head: &str, rows: Vec<Row>, foot: &str) -> Group {
 /// What else the pages have to know, and the panel finds out.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rest {
+    /// A new version, how far its download is, and whether he is looking for one.
+    pub new: Option<crate::update::New>,
+    pub coming: Option<f64>,
+    pub looking: bool,
+    pub newest: bool,
+    /// He is working, so this is no time to start again.
+    pub busy: bool,
     /// How far the download of his hearing is.
     pub hearing: Option<String>,
     pub files: bool,
@@ -645,6 +659,7 @@ impl Pages {
                 row("His place on screen", "").with(when("Back to the corner", c.spot.is_some(), Act::Corner)),
             ], ""),
             group("Starting", starting, ""),
+            self.updates(),
             self.everyday(),
             self.sharp(),
             group("Files", files, ""),
@@ -656,6 +671,18 @@ impl Pages {
         }
         l.push(group("Other agents", lend, "Each one needs your Yes when it starts and for every app, and he asks before anything is sent, bought or deleted, in Overdrive too. Your own requests come first, and Esc twice stops them. What they see goes to the company behind that agent."));
         l
+    }
+    /// Which version this is, and the way to the next one.
+    fn updates(&self) -> Group {
+        let (r, mine) = (&self.rest, crate::update::MINE);
+        let mut l = vec![match (&r.new, r.coming) {
+            (Some(n), Some(x)) => going(&format!("Getting Ronin {}", n.version), x, Act::Update(Get::Leave)),
+            (Some(n), None) => row(format!("Ronin {} is here", n.version), if r.busy { "He is working. Update when he is done.".into() } else { format!("You have {mine}. He fetches it and starts again.") }).with(button("What's new", Act::News)).with(when("Update now", !r.busy, Act::Update(Get::Get))),
+            _ => row(format!("Ronin {mine}"), if r.newest { "This is the newest version." } else { "" }).with(when("Look now", !r.looking, Act::Newer)),
+        }];
+        l.extend(self.trouble("update"));
+        l.push(row("Look for new versions", "Once a day. He asks GitHub for the list of versions and tells it nothing about you.").on(self.config.updates, Act::Updates));
+        group("Updates", l, "Nothing is changed before you click. He makes sure that a new version comes from the maker of Ronin. Your settings stay.")
     }
     /// Which small model understands everyday words. Ours, a file of yours, any server, or none.
     fn everyday(&self) -> Group {
@@ -1371,6 +1398,14 @@ impl Pages {
             }
             Act::Listen(v) => self.keep(&mut d, |c| c.listen = v),
             Act::Hearing(g) => d.push(Deed::Hearing(g)),
+            Act::Newer => d.push(Deed::Look),
+            Act::Update(g) => d.push(Deed::Update(g)),
+            Act::Updates(v) => self.keep(&mut d, |c| c.updates = v),
+            Act::News => {
+                if let Some(n) = &self.rest.new {
+                    let _ = self.shell.open_url(&n.page);
+                }
+            }
             Act::Own(Get::Leave) | Act::LeaveOff => self.send(Order::Unfetch),
             Act::Own(g) => {
                 self.trouble.clear();

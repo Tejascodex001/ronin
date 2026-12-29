@@ -888,6 +888,7 @@ pub fn run() -> Res<()> {
     });
     test("Edge", &mut || edge(&mut d));
     test("panel demo", &mut || panel(&mut d));
+    test("updates", &mut updates);
     test("hearing", &mut hears);
     test("his voice", &mut speaks);
     test("talking to the panel", &mut || talks(&mut d));
@@ -1018,6 +1019,42 @@ fn speaks() -> Res<()> {
     voice::say("This is cut off before it is over, whatever comes after it.", &c);
     voice::hush();
     ensure(!voice::busy() && !voice::sounds(), "He didn't fall silent.")
+}
+/// A copy of this program is replaced while it runs, and the old one goes as soon as it has ended.
+fn updates() -> Res<()> {
+    use crate::update;
+    let new = update::look(&Default::default())?;
+    println!("Newer than {} on GitHub: {:?}", update::MINE, new.map(|n| n.version));
+    let bad = |e: std::io::Error| e.to_string();
+    let dir = std::env::temp_dir().join(format!("ronin-update-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(bad)?;
+    let exe = dir.join("ronin.exe");
+    let (fresh, old) = (update::beside(&exe, ".new"), update::beside(&exe, ".old"));
+    std::fs::copy(std::env::current_exe().map_err(bad)?, &exe).map_err(bad)?;
+    std::fs::write(&fresh, "the new one").map_err(bad)?;
+    let mut run = std::process::Command::new(&exe).arg("--fixture").spawn().map_err(bad)?;
+    pause(1000);
+    let went = (|| {
+        ensure(run.try_wait().map_err(bad)?.is_none(), "The copy didn't stay open.")?;
+        update::swap(&exe, &fresh)?;
+        ensure(std::fs::read(&exe).map_err(bad)? == b"the new one" && old.exists() && !fresh.exists(), "The new one isn't in the old one's place.")?;
+        ensure(run.try_wait().map_err(bad)?.is_none(), "The running one ended when it was replaced.")?;
+        let (at, pid) = (Instant::now(), run.id());
+        std::thread::scope(|s| {
+            let w = s.spawn(|| update::after(&exe, pid));
+            pause(1000);
+            let waited = !w.is_finished() && old.exists();
+            let _ = run.kill();
+            let _ = w.join();
+            ensure(waited, "It didn't wait for the old one.")
+        })?;
+        println!("Replaced while running; the old one was gone after {} ms", at.elapsed().as_millis());
+        ensure(!old.exists(), "The old one is still there.")
+    })();
+    let _ = run.kill();
+    let _ = run.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    went
 }
 fn hears() -> Res<()> {
     use crate::ear;

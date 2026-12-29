@@ -67,6 +67,10 @@ enum What {
     Read(f64),
     Learned(Res<()>),
     Voices(Res<Vec<String>>),
+    /// What GitHub has, and whether you asked.
+    New(Res<Option<crate::update::New>>, bool),
+    Coming(f64),
+    Came(Res<()>),
 }
 pub(super) struct Hearing {
     h: HWND,
@@ -82,6 +86,9 @@ pub(super) struct Hearing {
     getting: Option<crate::wire::Stop>,
     packing: Option<crate::wire::Stop>,
     reading: Option<crate::wire::Stop>,
+    updating: Option<crate::wire::Stop>,
+    /// The version you were told about.
+    told: String,
     /// The voice was tried at this time.
     pub tried: Option<Instant>,
     /// You hold the key and talk.
@@ -90,7 +97,7 @@ pub(super) struct Hearing {
 impl Hearing {
     pub fn new(h: HWND) -> Hearing {
         let (tx, rx) = mpsc::channel();
-        Hearing { h, mic: None, live: false, run: 0, gone: vec![], tx, rx, names: Default::default(), getting: None, packing: None, reading: None, tried: None, held: false }
+        Hearing { h, mic: None, live: false, run: 0, gone: vec![], tx, rx, names: Default::default(), getting: None, packing: None, reading: None, updating: None, told: String::new(), tried: None, held: false }
     }
     pub fn on(&self) -> bool {
         self.mic.is_some()
@@ -182,6 +189,62 @@ impl Panel {
                 }
                 self.feel()
             }
+        }
+    }
+    /// A minute after the start, and then once a day.
+    pub(super) fn daily(&self) {
+        let tell = self.ears.teller();
+        let _ = thread::Builder::new().stack_size(1 << 20).spawn(move || {
+            thread::sleep(Duration::from_secs(60));
+            loop {
+                if crate::config::Config::load().updates {
+                    tell(What::New(crate::update::look(&Default::default()), false))
+                }
+                thread::sleep(Duration::from_secs(86_400));
+            }
+        });
+    }
+    pub(super) fn look_for_new(&mut self) {
+        if self.pages.rest.looking || self.ears.updating.is_some() {
+            return;
+        }
+        (self.pages.rest.looking, self.pages.rest.newest, self.pages.rest.trouble) = (true, false, None);
+        let tell = self.ears.teller();
+        let _ = thread::Builder::new().stack_size(1 << 20).spawn(move || tell(What::New(crate::update::look(&Default::default()), true)));
+        self.leaf(false)
+    }
+    pub(super) fn get_new(&mut self) {
+        let Some(new) = self.pages.rest.new.clone().filter(|_| self.ears.updating.is_none()) else { return };
+        if self.busy() {
+            return;
+        }
+        (self.pages.rest.trouble, self.pages.rest.coming) = (None, Some(0.0));
+        let stop = crate::wire::Stop::default();
+        self.ears.updating = Some(stop.clone());
+        let tell = self.ears.teller();
+        let _ = thread::Builder::new().stack_size(1 << 20).spawn(move || {
+            let mut last = 0.0;
+            let r = crate::update::get(&new, &stop, &mut |x| if x > last + 0.01 {
+                last = x;
+                tell(What::Coming(x))
+            });
+            tell(What::Came(r))
+        });
+        self.leaf(false)
+    }
+    pub(super) fn leave_new(&mut self) {
+        if let Some(s) = &self.ears.updating {
+            s.store(true, Ordering::SeqCst)
+        }
+    }
+    /// Said once for each version, when you open him.
+    pub(super) fn word(&mut self) {
+        if self.open || !self.hint.0.is_empty() {
+            return;
+        }
+        if let Some(v) = self.pages.rest.new.as_ref().map(|n| n.version.clone()).filter(|v| *v != self.ears.told && self.ears.updating.is_none()) {
+            self.hint = (format!("Ronin {v} is here. Get it in Settings, General."), std::time::Instant::now());
+            self.ears.told = v
         }
     }
     pub(super) fn get_hearing(&mut self) {
@@ -309,6 +372,36 @@ impl Panel {
                     self.pages.rest.hearing = None;
                     self.pages.rest.trouble = r.err().filter(|_| !left).map(|e| ("hearing", e));
                     self.leaf(false)
+                }
+                What::New(r, asked) => {
+                    self.pages.rest.looking = false;
+                    if asked {
+                        self.pages.rest.newest = matches!(r, Ok(None));
+                        self.pages.rest.trouble = r.as_ref().err().map(|e| ("update", e.clone()));
+                    }
+                    if let (Ok(n), None) = (r, &self.ears.updating) {
+                        self.pages.rest.new = n
+                    }
+                    self.leaf(false)
+                }
+                What::Coming(x) => {
+                    self.pages.rest.coming = self.ears.updating.is_some().then_some(x);
+                    self.leaf(false)
+                }
+                What::Came(r) => {
+                    let left = self.ears.updating.take().is_some_and(|s| s.load(Ordering::SeqCst));
+                    self.pages.rest.coming = None;
+                    let r = r.and_then(|_| {
+                        crate::trail::add("  updated himself, and starts again");
+                        crate::update::again(&std::env::current_exe().map_err(|e| e.to_string())?)
+                    });
+                    match r {
+                        Ok(()) => unsafe { PostQuitMessage(0) },
+                        Err(e) => {
+                            self.pages.rest.trouble = (!left).then_some(("update", e));
+                            self.leaf(false)
+                        }
+                    }
                 }
                 _ if self.ears.gone.contains(&run) => {}
                 What::Over if run != self.ears.run => {}

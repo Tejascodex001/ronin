@@ -96,6 +96,12 @@ mod platform {
         }
     }
 }
+/// The SHA-256 of something small.
+pub fn sum(b: &[u8]) -> Res<[u8; 32]> {
+    let mut h = platform::Hash::new()?;
+    h.add(b)?;
+    h.finish()
+}
 fn ioerr(e: io::Error) -> String {
     e.to_string()
 }

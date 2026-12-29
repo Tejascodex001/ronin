@@ -505,6 +505,10 @@ impl Panel {
         if self.open && idle && self.quiet.elapsed().as_secs() >= if self.hits.is_empty() { 14 } else { 40 } && unsafe { GetForegroundWindow() } != self.h {
             self.hide()
         }
+        if self.pages.rest.busy != self.busy() {
+            self.pages.rest.busy ^= true;
+            self.leaf(false)
+        }
         if self.book.is_some() && self.pages.tick() {
             self.leaf(false)
         }
@@ -595,6 +599,7 @@ impl Panel {
     // Opening and closing.
 
     fn put_up(&mut self) {
+        self.word();
         self.open = true;
         self.draw();
         unsafe {
@@ -1017,6 +1022,9 @@ impl Panel {
                 Deed::Voices => self.voices(),
                 Deed::Pack(p, g) => self.pack(p, g),
                 Deed::Read(on) => self.read(on),
+                Deed::Look => self.look_for_new(),
+                Deed::Update(Get::Get) => self.get_new(),
+                Deed::Update(_) => self.leave_new(),
                 Deed::Hearing(Get::Get) => self.get_hearing(),
                 Deed::Hearing(Get::Leave) => self.leave_hearing(),
                 Deed::Hearing(Get::Drop) => self.lose_hearing(),
@@ -1118,7 +1126,7 @@ pub fn run(link: Link) -> Res<()> {
         let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
         let plans = link.plans.clone();
         let (orders, events, phones) = forward(link, h);
-        let hidden = std::env::args().any(|a| a == "--hidden");
+        let hidden = std::env::args().any(|a| a == "--hidden" || a == "--after");
         let now = Instant::now();
         let spot = config.spot;
         let welcomed = config.welcomed;
@@ -1172,6 +1180,7 @@ pub fn run(link: Link) -> Res<()> {
             at.store(w.0 as _, Ordering::Relaxed);
         }
         panel.phone();
+        panel.daily();
         DragAcceptFiles(h, true);
         if win::menu::on() {
             // He may have been moved to another folder since.

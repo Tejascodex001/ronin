@@ -75,6 +75,7 @@ mod tools;
 mod trail;
 mod twice;
 mod web;
+mod update;
 #[cfg(windows)]
 mod win;
 mod wire;
@@ -142,7 +143,11 @@ fn main() {
         return;
     }
     #[cfg(windows)]
-    if std::env::args().skip(1).all(|a| a == "--hidden") || std::env::args().nth(1).as_deref() == Some("--about") {
+    if let (Some("--after"), Some(pid), Ok(exe)) = (std::env::args().nth(1).as_deref(), std::env::args().nth(2), std::env::current_exe()) {
+        update::after(&exe, pid.parse().unwrap_or(0));
+    }
+    #[cfg(windows)]
+    if std::env::args().skip(1).all(|a| a == "--hidden") || matches!(std::env::args().nth(1).as_deref(), Some("--about" | "--after")) {
         let went = engine::start(std::sync::Arc::new(win::WinShell::new()), std::sync::Arc::new(|stop| Ok(Box::new(win::WinDesk::new(stop.clone()))))).and_then(panel::run);
         std::process::exit(went.is_err() as i32);
     }

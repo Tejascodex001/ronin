@@ -84,6 +84,7 @@ Read from the code of both apps on 28 December 2026.
 | Make letters and invoices as Word or PDF, change words in a Word file | Has | |
 | Make presentations, with free pictures | Has | PowerPoint files. Keynote files can't exist on Windows |
 | Watch, cut and caption videos | Has | With Windows' own video parts. New files end in .mp4; films of an iPhone need the HEVC extension from the Microsoft Store; what is said needs his hearing on this PC |
+| Look for new versions once a day, and update after a click | Has | With a signature of its own, for Windows knows no maker of ronin.exe |
 
 ## Your day
 

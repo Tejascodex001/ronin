@@ -14,6 +14,10 @@ the C++ build tools and the Windows SDK. In this folder, run
 Try “volume 30”, “open Downloads” or “set a timer for five minutes”.
 These work without a brain. Keep Ronin running for timers.
 
+Once a day he looks for a new version and tells you. He changes nothing until
+you click **Update now** on the page **General**, and takes only a version that
+is signed by his maker. `sign-update.py` makes that signature.
+
 For longer requests Ronin needs a brain. The first time, the settings open at
 **Set up**. Choose one there: your Claude or ChatGPT login, a small free one
 on this PC, a key from an AI company, or a model you run yourself. The logins

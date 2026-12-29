@@ -17,6 +17,7 @@ enum Do {
     Mic,
     Icon,
     Settings,
+    New,
     Brain(usize),
     Speak,
     Steps,
@@ -37,6 +38,10 @@ impl Panel {
         let line = |add: &mut dyn FnMut(&str, bool, Do)| add("", false, Do::Nothing);
         add(&format!("{}: tap to open or stop, hold to talk", crate::pages::keys(&c.hotkey)), false, Do::Nothing);
         line(&mut add);
+        if let Some(n) = &self.pages.rest.new {
+            add(&format!("Update to Ronin {}…", n.version), false, Do::New);
+            line(&mut add);
+        }
         add("Stop", false, Do::Stop);
         add("Type to Ronin…", false, Do::Type);
         add(if self.ears.live { "Turn microphone off" } else { "Turn microphone on" }, false, Do::Mic);
@@ -78,6 +83,7 @@ impl Panel {
                 self.icon.draw(&self.look)
             }
             Do::Settings => self.settings(None),
+            Do::New => self.settings(Some(Page::General)),
             Do::Brain(i) => {
                 if let Some(m) = self.pages.config.minds.get_mut(i) {
                     m.off = !m.off
