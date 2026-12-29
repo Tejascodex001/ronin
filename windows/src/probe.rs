@@ -1025,18 +1025,42 @@ fn hears() -> Res<()> {
         println!("His hearing is not on this PC, so it is left out.");
         return Ok(());
     }
-    let t = Instant::now();
-    ear::get(&Default::default(), &mut |_| {})?;
-    println!("hearing ({}) was here and ready after {:.1?}", ear::size(), t.elapsed());
-    let names = ["Zerodha".to_string(), "Design sync".into()];
-    for (say, want) in [("Open the settings and scroll down.", "open the settings and scroll down"), ("What is the weather in London tomorrow?", "what is the weather in london tomorrow"), ("Click on design sync.", "design sync"), ("Close this window.", "close this window")] {
-        let sound = spoken(say)?;
-        let t = Instant::now();
-        let got = ear::hear(&sound, &names, &Default::default())?;
-        println!("heard in {:.0?} of {:.1} s: {got}", t.elapsed(), sound.len() as f32 / ear::RATE as f32);
-        ensure(got.to_lowercase().contains(want), &format!("He heard \"{got}\" for \"{say}\"."))?;
+    // First as on a PC with little memory, then with the good one, which takes the place of the small one.
+    let github = std::env::var("GITHUB_ACTIONS").is_ok();
+    for weak in [true, false] {
+        if weak && !github {
+            continue;
+        }
+        ear::WEAK.store(weak, std::sync::atomic::Ordering::SeqCst);
+        let (t, size) = (Instant::now(), ear::size());
+        let mut last = String::new();
+        ear::get(&Default::default(), &mut |t| last = t)?;
+        println!("{} ({size}) was here and ready after {:.1?}, last step: {last}", ear::name(), t.elapsed());
+        ensure(!github || ear::best() != weak, "That is not the one this PC should have.")?;
+        let names = ["Zerodha".to_string(), "Design sync".into()];
+        for (say, want) in [("Open the settings and scroll down.", "open the settings and scroll down"), ("What is the weather in London tomorrow?", "what is the weather in london tomorrow"), ("Click on design sync.", "design sync"), ("Close this window.", "close this window")] {
+            let sound = spoken(say)?;
+            let t = Instant::now();
+            let got = ear::hear(&sound, &names, &Default::default())?;
+            println!("heard in {:.0?} of {:.1} s: {got}", t.elapsed(), sound.len() as f32 / ear::RATE as f32);
+            ensure(got.to_lowercase().contains(want), &format!("He heard \"{got}\" for \"{say}\"."))?;
+        }
+        ensure(ear::hear(&vec![0; ear::RATE * 2], &names, &Default::default())?.is_empty(), "He heard words in silence.")?;
+        // A room with a hiss and nobody in it, and half a word.
+        let mut n = 1u32;
+        let hiss: Vec<i16> = (0..ear::RATE * 3).map(|_| { n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (n >> 24) as i16 - 128 }).collect();
+        ensure(ear::hear(&hiss, &names, &Default::default())?.is_empty(), "He heard words in a hiss.")?;
+        ear::hear(&spoken("Stop.")?[..ear::RATE * 6 / 10], &names, &Default::default())?;
     }
-    ensure(ear::hear(&vec![0; ear::RATE * 2], &names, &Default::default())?.is_empty(), "He heard words in silence.")?;
+    if ear::best() {
+        // Longer than it takes in one go.
+        let one = spoken("The report is ready, and your train leaves at nine.")?;
+        let long = one.repeat(8);
+        let t = Instant::now();
+        let got = ear::hear(&long, &[], &Default::default())?;
+        println!("{:.0} s in one go, heard in {:.1?}", long.len() as f32 / ear::RATE as f32, t.elapsed());
+        ensure(got.to_lowercase().matches("report").count() == 8 && got.to_lowercase().matches("train").count() == 8, &format!("Of eight sentences he heard: {got}"))?;
+    }
     // The microphone itself. A server has none, and must say so in plain words.
     let ((tx, rx), (why, reason)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
     let mic = win::mic::Mic::open(tx, move |e| {

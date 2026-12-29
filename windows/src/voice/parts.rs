@@ -1,4 +1,4 @@
-//! Both models use the same small CPU library. The MT build includes the Microsoft C++ runtime.
+//! The models for his voice, for yours and for hearing use the same small CPU library. The MT build includes the Microsoft C++ runtime.
 use crate::{config, desk::Res, fetch::{self, File}, wire::Stop};
 use std::{fs, io::Read, path::{Path, PathBuf}, sync::{atomic::Ordering::SeqCst, Mutex}, time::Instant};
 
@@ -24,8 +24,15 @@ const OWNER: File = File {
     size: 28_281_165,
     sha256: "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
 };
+/// Parakeet Ultra by Moondream, made from NVIDIA's Parakeet TDT 0.6B v3, CC-BY-4.0.
+const EARS: File = File {
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8.tar.bz2",
+    size: 487_805_035,
+    sha256: "daf0c8a415d98707b4d0815387d9fce02449725710f7447062578a5dd823d50b",
+};
 const DLLS: &[&str] = &["sherpa-onnx-c-api.dll", "onnxruntime.dll", "onnxruntime_providers_shared.dll"];
 const FILES: &[&str] = &["duration_predictor.int8.onnx", "text_encoder.int8.onnx", "vector_estimator.int8.onnx", "vocoder.int8.onnx", "tts.json", "unicode_indexer.bin", "voice.bin", "LICENSE"];
+const HEARS: &[&str] = &["encoder.int8.onnx", "encoder.int8.weights", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt", "ort.config", "README.md"];
 static BUSY: Mutex<()> = Mutex::new(());
 
 pub fn folder() -> PathBuf {
@@ -36,24 +43,29 @@ pub fn folder() -> PathBuf {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pack { Ronin, Owner }
+pub enum Pack { Ronin, Owner, Ears }
 fn complete(dir: &Path, files: &[&str]) -> bool {
     files.iter().all(|name| dir.join(name).metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
 }
 pub fn engine() -> PathBuf { folder().join("sherpa-2.0.4") }
 impl Pack {
     pub fn path(self) -> PathBuf {
-        folder().join(match self { Self::Ronin => "supertonic", Self::Owner => "owner" })
+        match self {
+            Self::Ronin => folder().join("supertonic"),
+            Self::Owner => folder().join("owner"),
+            Self::Ears => crate::ear::dir().join("parakeet"),
+        }
     }
     fn ready(self) -> bool {
         match self {
             Self::Ronin => complete(&self.path(), FILES),
+            Self::Ears => complete(&self.path(), HEARS),
             Self::Owner => self.path().join("owner.onnx").metadata().is_ok_and(|m| m.len() == OWNER.size),
         }
     }
     pub fn here(self) -> bool { self.ready() && complete(&engine(), DLLS) }
     fn bytes(self, need_engine: bool, need_model: bool) -> u64 {
-        let model = if self == Self::Ronin { RONIN.size } else { OWNER.size };
+        let model = match self { Self::Ronin => RONIN.size, Self::Owner => OWNER.size, Self::Ears => EARS.size };
         need_engine as u64 * ENGINE.size + need_model as u64 * model
     }
     pub fn size(self) -> String {
@@ -76,6 +88,7 @@ impl Pack {
             let mut progress = |n| far(n + if need { ENGINE.size } else { 0 });
             match self {
                 Self::Ronin => install(&RONIN, &self.path(), FILES, stop, &mut progress)?,
+                Self::Ears => install(&EARS, &self.path(), HEARS, stop, &mut progress)?,
                 Self::Owner => fetch::get(&OWNER, &self.path().join("owner.onnx"), stop, &mut progress)?,
             }
         }
@@ -123,7 +136,7 @@ fn the_two_share_one_engine() {
     assert_eq!(Pack::Ronin.bytes(true, true) + Pack::Owner.bytes(false, true), ENGINE.size + 157_055_483);
     assert_eq!(Pack::Owner.bytes(true, false), ENGINE.size);
     assert_eq!(Pack::Owner.bytes(false, false), 0);
-    for f in [ENGINE, RONIN, OWNER] {
+    for f in [ENGINE, RONIN, OWNER, EARS] {
         assert!(f.url.starts_with("https://github.com/k2-fsa/") && f.sha256.len() == 64);
     }
 }

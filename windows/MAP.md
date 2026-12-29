@@ -9,7 +9,7 @@ Read from the code of both apps on 28 December 2026.
 | On the Mac | Windows | What is missing, and how it could be done |
 | --- | --- | --- |
 | Type a request | Has | |
-| Hold a key and talk, heard on the device | Has | A small Whisper model on the PC, fetched once (200 MB, or 70 MB on a weak PC). Hold the shortcut that opens him |
+| Hold a key and talk, heard on the device | Has | Parakeet Ultra on the PC, as on the Mac, fetched once (500 MB; a PC with under 7 GB of memory or fewer than 4 cores gets a small Whisper model, 70 MB). Hold the shortcut that opens him |
 | Hands-free: the microphone stays on, a pause ends a sentence | Has | "Keep listening", said, typed or in the menu at his icon. Off by itself after three quiet minutes |
 | Talk over him, and he falls silent | Has | Not tried with loud speakers in a real room |
 | Knows the names in the window, your apps and your words when he hears | Has | |

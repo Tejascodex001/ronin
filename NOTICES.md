@@ -13,6 +13,8 @@ These are not in this repo. `app/get-parts.sh` fetches them, and `app/build.sh` 
 
 Not in the app, but fetched by it when you click "Get it" in Settings: [Ronin Quick](https://huggingface.co/Tejascodex001/ronin-quick-0.6b-GGUF), the small model that understands everyday words, Apache-2.0, made from [Qwen3 0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) by the Qwen team, Apache-2.0, and [Holo 3.1 4B](https://huggingface.co/Hcompany/Holo-3.1-4B) by H Company, the model that finds things by their looks, Apache-2.0, in the [GGUF form](https://huggingface.co/mradermacher/Holo-3.1-4B-GGUF) made by mradermacher.
 
+Also fetched only when you click "Get it": [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra), which turns speech into text. Made by Moondream from [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, both under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/), in the smaller 8-bit form made by the k2-fsa team for sherpa-onnx. Ronin uses it as it is.
+
 The `LICENSE` file that comes with the voice files is only about the code.
 
 ## In the Windows app

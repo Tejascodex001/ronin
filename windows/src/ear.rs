@@ -1,6 +1,7 @@
-//! Hearing, on this PC alone: a small Whisper model in a program of its own, fetched once, started when you talk and ended when it has been quiet.
-//! A second, tiny model tells speech from noise. Without it, silence turns into "Thanks for watching".
-use crate::{config, desk::Res, fetch, local, served::Served, terms, wire::{self, Stop}};
+//! Hearing, on this PC alone: Parakeet in the helper that also runs his voice, fetched once, started when you talk and ended when it has been quiet.
+//! A PC with little memory gets a small Whisper model in a program of its own instead, and who had one before keeps it until Parakeet is here.
+//! With Whisper, a second, tiny model tells speech from noise. Without it, silence turns into "Thanks for watching".
+use crate::{config, desk::Res, fetch, local, served::Served, terms, voice::Pack, wire::{self, Stop}};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
@@ -13,15 +14,12 @@ pub const RATE: usize = 16_000;
 const QUIET: Duration = Duration::from_secs(600);
 const BUILD: &str = "b5907";
 struct Kind {
-    /// Bytes of memory and real cores the computer must have.
-    needs: (u64, usize),
     name: &'static str,
     file: fetch::File,
 }
-/// The better one first: it gets most names right and takes twice as long.
+/// The better one first. It is no longer fetched: a PC that can run it can run Parakeet.
 const KINDS: [Kind; 2] = [
     Kind {
-        needs: (7 << 30, 4),
         name: "small",
         file: fetch::File {
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
@@ -30,7 +28,6 @@ const KINDS: [Kind; 2] = [
         },
     },
     Kind {
-        needs: (0, 1),
         name: "base",
         file: fetch::File {
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin",
@@ -56,7 +53,7 @@ const ENGINE: fetch::File = fetch::File {
     size: 4_379_517,
     sha256: "4e522946827dcbc517d3cd7ee8d6cfe760e8143076924ac8513622694aa3ccfd",
 };
-fn dir() -> PathBuf {
+pub fn dir() -> PathBuf {
     // A test that talks to him uses the real ones.
     if let Some(t) = config::trial().filter(|_| std::env::var_os("RONIN_MIC").is_none()) {
         return t.join("hearing");
@@ -84,18 +81,36 @@ impl Kind {
     }
 }
 fn kind() -> &'static Kind {
-    if let Some(k) = KINDS.iter().find(|k| whole(k.path(), &k.file)) {
-        return k;
-    }
+    KINDS.iter().find(|k| whole(k.path(), &k.file)).unwrap_or(&KINDS[1])
+}
+/// Parakeet is here.
+pub fn best() -> bool {
+    Pack::Ears.here()
+}
+/// The tests also try what a small PC gets.
+pub static WEAK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// This PC has the memory and the cores for Parakeet.
+pub fn strong() -> bool {
     let p = crate::pc::now();
-    KINDS.iter().find(|k| p.memory >= k.needs.0 && p.cores >= k.needs.1).unwrap_or(&KINDS[1])
+    cfg!(windows) && !WEAK.load(SeqCst) && p.memory >= 7 << 30 && p.cores >= 4
+}
+/// Which one he hears with, or would.
+pub fn name() -> &'static str {
+    if best() || !small() && strong() { "Parakeet Ultra" } else { "Whisper" }
 }
 /// He can hear on this PC.
 pub fn here() -> bool {
+    best() || small()
+}
+/// One of the Whisper models is here.
+fn small() -> bool {
     server().is_file() && whole(gate(), &GATE) && KINDS.iter().any(|k| whole(k.path(), &k.file))
 }
 /// How much there is to fetch, in words.
 pub fn size() -> String {
+    if strong() {
+        return Pack::Ears.size();
+    }
     format!("{} MB", (kind().file.size + ENGINE.size + GATE.size) / 1_000_000)
 }
 /// The parts of the engine that he needs, and the folder they came in. Every file for a processor stays: it picks the one that suits this computer.
@@ -108,6 +123,9 @@ fn unpack(zip: &std::path::Path, new: &std::path::Path) -> Res<PathBuf> {
 }
 /// Fetches what is missing and tries it once. What is here already is not fetched again.
 pub fn get(stop: &Stop, tell: &mut dyn FnMut(String)) -> Res<()> {
+    if strong() {
+        return parakeet(stop, tell);
+    }
     let (k, all) = (kind(), (kind().file.size + ENGINE.size + GATE.size) as f64);
     std::fs::create_dir_all(dir()).map_err(|e| format!("I can't make the folder for it: {e}"))?;
     let mut before = 0;
@@ -136,6 +154,25 @@ pub fn get(stop: &Stop, tell: &mut dyn FnMut(String)) -> Res<()> {
     // Started once, so a part that is missing on this computer is known now and not when you talk.
     hear(&vec![0; RATE], &[], stop).map(|_| ())
 }
+/// Fetches Parakeet and tries it once. Then the Whisper model that was here before has nothing left to do.
+fn parakeet(stop: &Stop, tell: &mut dyn FnMut(String)) -> Res<()> {
+    if !best() {
+        Pack::Ears.get(stop, &mut |x| tell(if x < 1.0 { format!("Getting his hearing: {} %", (x * 100.0) as u32) } else { "Unpacking it".into() }))?;
+    }
+    tell("Trying it out".into());
+    let r = pieces(&vec![9; RATE], stop);
+    if r.is_err() {
+        // He goes on with the one he had.
+        let _ = std::fs::remove_dir_all(Pack::Ears.path());
+        return r.map(|_| ());
+    }
+    end();
+    for p in KINDS.iter().map(Kind::path).chain([gate()]) {
+        let _ = std::fs::remove_file(p);
+    }
+    let _ = std::fs::remove_dir_all(engine());
+    Ok(())
+}
 pub fn remove() -> Res<()> {
     end();
     match std::fs::remove_dir_all(dir()) {
@@ -154,10 +191,55 @@ struct Live {
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
 pub fn end() {
     *LIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    #[cfg(windows)]
+    crate::win::sherpa::deaf();
+}
+/// What Parakeet makes of at most forty seconds: the words, and when they were said.
+fn pieces(_sound: &[i16], _stop: &Stop) -> Res<serde_json::Value> {
+    #[cfg(windows)]
+    return crate::win::sherpa::words(_sound, _stop);
+    #[cfg(not(windows))]
+    Err("Parakeet only runs on Windows.".into())
+}
+/// Long speech is cut in quiet places: half a minute at a time is what Parakeet is good at.
+fn parts(x: &[i16]) -> Vec<&[i16]> {
+    let (mut l, mut x) = (vec![], x);
+    while x.len() > 25 * RATE {
+        let loud = |a: usize| x[a..a + RATE / 10].iter().map(|v| (*v as i64).pow(2)).sum::<i64>();
+        let at = (15 * RATE..25 * RATE - RATE / 10).step_by(RATE / 20).min_by_key(|a| loud(*a)).unwrap() + RATE / 20;
+        l.push(&x[..at]);
+        x = &x[at..];
+    }
+    l.push(x);
+    l
+}
+/// Its pieces of words put together, in the form Whisper gives them for videos.
+fn spelled(v: &serde_json::Value) -> serde_json::Value {
+    let mut l: Vec<(String, f64, f64)> = vec![];
+    let num = |k: &str, i: usize| v[k][i].as_f64().unwrap_or(0.0);
+    for (i, p) in v["pieces"].as_array().into_iter().flatten().enumerate() {
+        let (p, at) = (p.as_str().unwrap_or(""), num("at", i));
+        if l.is_empty() || p.starts_with([' ', '\u{2581}']) {
+            l.push((String::new(), at, at));
+        }
+        let w = l.last_mut().unwrap();
+        w.0 += p.trim_start_matches([' ', '\u{2581}']);
+        // The pause before a comma belongs to nobody.
+        if p.chars().any(char::is_alphanumeric) {
+            w.2 = at + num("long", i);
+        }
+    }
+    let words: Vec<_> = l.iter().map(|w| serde_json::json!({"word": format!(" {}", w.0), "start": w.1, "end": w.2, "t_dtw": w.2 * 100.0})).collect();
+    let (a, b) = (l.first().map_or(0.0, |w| w.1), l.last().map_or(0.0, |w| w.2));
+    let text = v["text"].as_str().unwrap_or("").trim();
+    serde_json::json!({"text": text, "segments": if l.is_empty() { vec![] } else { vec![serde_json::json!({"text": text, "start": a, "end": b, "words": words})] }})
 }
 /// Gets ready while you still take a breath.
 pub fn warm() {
     let _ = std::thread::Builder::new().stack_size(512 << 10).spawn(|| {
+        if best() && pieces(&[9; RATE / 2], &Stop::default()).is_ok() {
+            return;
+        }
         let _ = awake(&mut LIVE.lock().unwrap_or_else(|e| e.into_inner()), false, &Stop::default());
     });
 }
@@ -292,6 +374,12 @@ fn once(t: &str) -> String {
 }
 /// The words in this sound; nothing when nobody speaks.
 pub fn hear(sound: &[i16], names: &[String], stop: &Stop) -> Res<String> {
+    if best() {
+        let l: Res<Vec<_>> = parts(sound).into_iter().map(|p| Ok(pieces(p, stop)?["text"].as_str().unwrap_or("").trim().to_string())).collect();
+        if l.is_ok() || !small() || stop.load(SeqCst) {
+            return l.map(|l| l.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" "));
+        }
+    }
     // It always looks at half a minute. Told how much of that is sound, it is five times as fast; the small one then needs some more, or it repeats itself.
     let need = sound.len() * 50 / RATE;
     let room = if need > 1400 { 0 } else if kind().name == "small" { (need + 64).clamp(256, 1500) } else { (need + 400).clamp(768, 1500) };
@@ -304,6 +392,12 @@ pub fn hear(sound: &[i16], names: &[String], stop: &Stop) -> Res<String> {
 }
 /// The same hearing, with the times left in. Never fetch anything for a video.
 pub fn timed(sound: &[i16], stop: &Stop) -> Res<serde_json::Value> {
+    if best() {
+        let r = pieces(sound, stop).map(|v| spelled(&v));
+        if r.is_ok() || !small() || stop.load(SeqCst) {
+            return r;
+        }
+    }
     let (kind, body) = form(sound, &[
         ("response_format", "verbose_json".into()), ("temperature", "0".into()), ("suppress_nst", "true".into()),
         ("no_timestamps", "false".into()), ("token_timestamps", "true".into()), ("split_on_word", "true".into()), ("max_len", "1".into()),
@@ -533,6 +627,21 @@ mod tests {
         }
         assert!(hint(&[]).starts_with("Stop.") && hint(&["Zerodha".into()]).starts_with("Names: Zerodha. Stop."));
         assert!(hint(&vec!["abcdefghij".into(); 90]).len() < 560);
+    }
+    #[test]
+    fn pieces_make_words() {
+        let v = spelled(&serde_json::json!({"text": " So, um, Obsidian.", "pieces": [" So", ",", " um", ",", " Ob", "sidi", "an", "."], "at": [0.0, 0.4, 0.56, 0.9, 1.2, 1.4, 1.6, 1.8], "long": [0.32, 0.08, 0.32, 0.08, 0.16, 0.16, 0.08, 0.08]}));
+        let w = v["segments"][0]["words"].as_array().unwrap();
+        assert_eq!(w.iter().map(|w| w["word"].as_str().unwrap()).collect::<Vec<_>>(), [" So,", " um,", " Obsidian."]);
+        assert!((w[0]["end"].as_f64().unwrap() - 0.32).abs() < 1e-6 && w[2]["start"] == 1.2 && (w[2]["end"].as_f64().unwrap() - 1.68).abs() < 1e-6);
+        assert_eq!(v["text"], "So, um, Obsidian.");
+        assert_eq!(spelled(&serde_json::json!({"text": ""}))["segments"], serde_json::json!([]));
+        // Long speech is cut where it is quiet, and nothing is lost.
+        let long = [some(20.0, true), some(0.5, false), some(25.0, true)].concat();
+        let l = parts(&long);
+        assert_eq!(l.iter().map(|p| p.len()).sum::<usize>(), long.len());
+        assert!(l.len() == 3 && (20 * RATE..20 * RATE + RATE / 2 + 1).contains(&l[0].len()), "{:?}", l.iter().map(|p| p.len()).collect::<Vec<_>>());
+        assert_eq!(parts(&long[..RATE]).len(), 1);
     }
     #[test]
     fn what_was_held_is_one_request() {

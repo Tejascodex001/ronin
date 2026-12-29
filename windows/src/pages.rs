@@ -772,10 +772,13 @@ impl Pages {
     fn ears(&self) -> Group {
         let r = match &self.rest.hearing {
             Some(far) => row("Getting it", &**far).with(button("Stop", Act::Hearing(Get::Leave))),
-            None if ear::here() => Row { tone: Tone::Green, ..row("Ready", "Runs on this PC only.") }.mark(Mark::Done).with(button("Delete the files", Act::Hearing(Get::Drop))),
-            None => row("Whisper", "Free. Your voice stays on this PC.").with(button(&format!("Get it, {}", ear::size()), Act::Hearing(Get::Get))),
+            None if ear::here() => Row { tone: Tone::Green, ..row("Ready", format!("{}, runs on this PC only.", ear::name())) }.mark(Mark::Done).with(button("Delete the files", Act::Hearing(Get::Drop))),
+            None => row(ear::name(), "Free. Your voice stays on this PC.").with(button(&format!("Get it, {}", ear::size()), Act::Hearing(Get::Get))),
         };
-        group("His hearing", [Some(r), self.trouble("hearing")].into_iter().flatten().collect(), &format!("Turns your speech into text. Then hold {} and talk.", keys(&self.config.hotkey)))
+        // Who has the small one may have the good one as well.
+        let more = (self.rest.hearing.is_none() && ear::here() && !ear::best() && ear::strong()).then(|| row("Parakeet Ultra", "Hears you better, above all in a noisy room.").with(button(&format!("Get it, {}", ear::size()), Act::Hearing(Get::Get))));
+        let foot = if ear::best() || ear::strong() { " Takes about 1.3 GB of memory while he listens, and gives it back after ten quiet minutes. Made by Moondream and NVIDIA." } else { "" };
+        group("His hearing", [Some(r), more, self.trouble("hearing")].into_iter().flatten().collect(), &format!("Turns your speech into text. Then hold {} and talk.{foot}", keys(&self.config.hotkey)))
     }
     fn safety(&self) -> Vec<Group> {
         let mut l: Vec<Row> = self.config.minds.iter().map(|m| row(format!("While {} answers", m.name), "").with(asks(m.ask, |v| Act::Careful(m.name.clone(), v)))).collect();
