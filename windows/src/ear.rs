@@ -87,12 +87,17 @@ fn kind() -> &'static Kind {
 pub fn best() -> bool {
     Pack::Ears.here()
 }
-/// The tests also try what a small PC gets.
-pub static WEAK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The tests try both, whatever PC they run on. 1: as on a small PC, 2: as on a strong one.
+pub static AS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// This PC has the memory and the cores for Parakeet.
 pub fn strong() -> bool {
-    let p = crate::pc::now();
-    cfg!(windows) && !WEAK.load(SeqCst) && p.memory >= 7 << 30 && p.cores >= 4
+    match AS.load(SeqCst) {
+        0 => {
+            let p = crate::pc::now();
+            cfg!(windows) && p.memory >= 7 << 30 && p.cores >= 4
+        }
+        n => n == 2,
+    }
 }
 /// Which one he hears with, or would.
 pub fn name() -> &'static str {

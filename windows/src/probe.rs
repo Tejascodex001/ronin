@@ -1068,7 +1068,7 @@ fn hears() -> Res<()> {
         if weak && !github {
             continue;
         }
-        ear::WEAK.store(weak, std::sync::atomic::Ordering::SeqCst);
+        ear::AS.store(if !github { 0 } else if weak { 1 } else { 2 }, std::sync::atomic::Ordering::SeqCst);
         let (t, size) = (Instant::now(), ear::size());
         let mut last = String::new();
         ear::get(&Default::default(), &mut |t| last = t)?;
