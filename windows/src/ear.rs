@@ -89,12 +89,12 @@ pub fn best() -> bool {
 }
 /// The tests try both, whatever PC they run on. 1: as on a small PC, 2: as on a strong one.
 pub static AS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-/// This PC has the memory and the cores for Parakeet.
+/// This PC has the memory and the cores for Parakeet. With two cores it still takes half as long as Whisper.
 pub fn strong() -> bool {
     match AS.load(SeqCst) {
         0 => {
             let p = crate::pc::now();
-            cfg!(windows) && p.memory >= 7 << 30 && p.cores >= 4
+            cfg!(windows) && p.memory >= 7 << 30 && p.cores >= 2
         }
         n => n == 2,
     }
@@ -165,7 +165,8 @@ fn parakeet(stop: &Stop, tell: &mut dyn FnMut(String)) -> Res<()> {
         Pack::Ears.get(stop, &mut |x| tell(if x < 1.0 { format!("Getting his hearing: {} %", (x * 100.0) as u32) } else { "Unpacking it".into() }))?;
     }
     tell("Trying it out".into());
-    let r = pieces(&vec![9; RATE], stop);
+    // Loud enough that it isn't skipped as silence.
+    let r = pieces(&vec![30; RATE], stop);
     if r.is_err() {
         // He goes on with the one he had.
         let _ = std::fs::remove_dir_all(Pack::Ears.path());

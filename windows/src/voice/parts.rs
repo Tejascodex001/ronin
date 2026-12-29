@@ -36,10 +36,13 @@ const HEARS: &[&str] = &["encoder.int8.onnx", "encoder.int8.weights", "decoder.i
 static BUSY: Mutex<()> = Mutex::new(());
 
 pub fn folder() -> PathBuf {
-    config::trial().unwrap_or_else(|| match std::env::var_os("LOCALAPPDATA") {
+    config::trial().map_or_else(real, |t| t.join("voice"))
+}
+fn real() -> PathBuf {
+    match std::env::var_os("LOCALAPPDATA") {
         Some(p) if cfg!(windows) => PathBuf::from(p).join("Ronin"),
         _ => config::dir(),
-    }).join("voice")
+    }.join("voice")
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -47,7 +50,8 @@ pub enum Pack { Ronin, Owner, Ears }
 fn complete(dir: &Path, files: &[&str]) -> bool {
     files.iter().all(|name| dir.join(name).metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
 }
-pub fn engine() -> PathBuf { folder().join("sherpa-2.0.4") }
+/// A test that talks to him uses the real one, as it does the real hearing.
+pub fn engine() -> PathBuf { if std::env::var_os("RONIN_MIC").is_some() { real() } else { folder() }.join("sherpa-2.0.4") }
 impl Pack {
     pub fn path(self) -> PathBuf {
         match self {
